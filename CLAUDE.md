@@ -29,6 +29,49 @@ cmake -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE
 Új .cpp fájlt fel kell venni a `CMakeLists.txt`-be (`xacore`: SDL/GL nélküli adat- és szimulációs kód; `openassault`: a többi).
 Külső kód: `third_party/stb_vorbis.c`, `third_party/stb_image.h` (HD textúrák JPEG-je).
 
+## Windowson (a felhasználó gépén)
+A projekt eddig Linuxon készült (natív build + MinGW kereszt-fordítás a Windows-exe-hez, tesztelés Xvfb-vel és wine-nal).
+**MSVC-vel még nem volt lefordítva** – az első Windowsos fordításnál számíts apró javítanivalóra (figyelmeztetések, hiányzó
+`#include`-ok, `M_PI` stb.). A MinGW-build bizonyítottan működik.
+
+Telepítendő (PowerShell, `winget`):
+```
+winget install Git.Git
+winget install Kitware.CMake
+winget install Ninja-build.Ninja
+winget install Python.Python.3.12
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive"
+pip install capstone numpy pillow          # re\ szkriptek és tools\hdtex
+# csak ha Ghidra kell: JDK 21 (winget install EclipseAdoptium.Temurin.21.JDK) + Ghidra 11.1.2 kicsomagolva, GHIDRA környezeti változó
+```
+Alternatíva MSVC helyett: MSYS2 / WinLibs MinGW-w64 (`g++`), ugyanazokkal a CMake parancsokkal.
+
+Fordítás a „Developer PowerShell for VS 2022”-ből (az első fordítás letölti és statikusan befordítja az SDL2 2.30.9-et, ehhez internet kell):
+```
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build                     # -> build\openassault.exe, build\xa_check.exe
+```
+
+Tesztelés – **mindig külön mentési mappával**, hogy ne írd felül a felhasználó beállításait és mentéseit:
+```
+$env:XA_SAVEDIR = "$env:TEMP\oa-test"
+.\build\openassault.exe --game "D:\ai\Extreme Assault" --level 1 --brief 10 --shot "$env:TEMP\b.bmp"
+.\build\openassault.exe --game "D:\ai\Extreme Assault" --level 1 --autoaim --fly 0.3,0,0.3,0,6 --shot "$env:TEMP\t.bmp"
+$env:XA_AUTOGOAL = "2"; .\build\openassault.exe --game "D:\ai\Extreme Assault" --pilot 1 --level 3 --fly 0,0,0,0,900 --shot "$env:TEMP\x.bmp"
+Remove-Item Env:XA_AUTOGOAL
+```
+Az `--shot` futás rejtett ablakban fut, a képet elmenti és kilép; a kimenet (pl. `Saved ... (heli x,y,z ...)`, a küldetéslánc
+sorai) a konzolra megy. A BMP-t nézd meg PNG-re alakítva: `python -c "from PIL import Image; Image.open(r'$env:TEMP\b.bmp').save(r'$env:TEMP\b.png')"`, majd Read. Az `XA_*` változókat PowerShellben `$env:NÉV = "érték"` adja.
+
+Telepítés a felhasználónak (exe a két helyre + a terjeszthető `OpenAssault.zip` frissítése):
+```
+python tools\deploy.py build\openassault.exe "D:\ai\Extreme Assault"
+```
+Ha fut a játék, az exe zárolva van – előbb a felhasználónak ki kell lépnie belőle.
+
+Visszafejtés Windowson: `re\obj2.asm`-ban `Select-String` / grep, `python re\disx.py <tól> <ig>`, Ghidra: `re\ghidra\run.bat out.c c3b67b`.
+Git: a `.gitattributes` LF sorvégeket ír elő (a `*.bat` CRLF).
+
 ## Forrásszerkezet
 | Fájl | Tartalom |
 |---|---|
