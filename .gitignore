@@ -1,0 +1,8 @@
+build/
+build-*/
+SAVEGAME/
+*.bmp
+re/ghidra/proj.*
+tools/hdtex/in/
+tools/hdtex/out/
+tools/hdtex/*.pth

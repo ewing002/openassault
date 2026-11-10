@@ -1,0 +1,47 @@
+#pragma once
+#include "../assets/model.h"
+#include "../assets/world.h"
+#include "../assets/typ.h"
+#include "../render/math.h"
+#include <vector>
+#include <unordered_map>
+#include <cstdint>
+
+namespace xa {
+
+// Static triangle soup of the level (all placed objects at rest pose), bucketed
+// in a 2D grid for fast queries. Includes the invisible collision surfaces.
+class CollisionWorld {
+public:
+    struct Tri { Vec3 a, b, c, n; int owner; };   // owner = world object index
+    void build(const World& world, const ModelLib& lib, const TypeDB& types, float unitScale, int skipWorldIndex);
+    // Highest surface below 'from' (z), or -1e9 if none.
+    float groundBelow(Vec3 from) const;
+    // Pushes a sphere out of all geometry. Returns true if it touched anything.
+    bool resolveSphere(Vec3& center, float radius, Vec3* velocity, Vec3* contactNormal = nullptr) const;
+    // First hit along the segment a->b (ignores disabled owners). Returns false if nothing.
+    bool raycast(Vec3 a, Vec3 b, Vec3& hit, int& owner, Vec3* normal = nullptr) const;
+    // Destroyed objects stop colliding.
+    void setOwnerEnabled(int owner, bool enabled);
+    size_t triangleCount() const { return tris_.size(); }
+    // Moving walls / blocks: shift all triangles of an owner (re-bucketed in the grid).
+    void moveOwner(int owner, Vec3 delta);
+    // owner of the last triangle resolveSphere pushed against (-1: none); reading clears it
+    int takeContact() const { int o = lastContact_; lastContact_ = -1; return o; }
+private:
+    int64_t key(int cx, int cy) const { return (int64_t(cx) << 32) ^ uint32_t(cy); }
+    int cell(float v) const { return int(std::floor(v / cellSize_)); }
+    void gather(float x0, float y0, float x1, float y1, std::vector<uint32_t>& out) const;
+    float cellSize_ = 40.f;
+    std::vector<Tri> tris_;
+    std::unordered_map<int64_t, std::vector<uint32_t>> grid_;
+    std::vector<uint8_t> ownerDisabled_;
+    std::unordered_map<int, std::vector<uint32_t>> ownerTris_;
+    void bucket(uint32_t id, bool add);
+    bool enabled(const Tri& t) const { return t.owner < 0 || size_t(t.owner) >= ownerDisabled_.size() || !ownerDisabled_[size_t(t.owner)]; }
+    mutable std::vector<uint32_t> stamp_;
+    mutable uint32_t frame_ = 0;
+    mutable int lastContact_ = -1;
+};
+
+} // namespace xa

@@ -1,0 +1,1631 @@
+#include "enemies.h"
+#include "pose.h"
+#include <algorithm>
+#include <cmath>
+#include <cctype>
+#include <set>
+#include <cstdio>
+#include <cstdlib>
+
+namespace xa {
+
+namespace {
+const float kTick = 60.f;            // game ticks per second (RE: mission timer unit = 1/60 s)
+const float kShotSpeedScale = 1.0f;  // DEF shoot_speed is units per tick
+const float kTwoPi = 6.2831853f;
+
+std::string base(const std::string& b) { auto d = b.find('.'); return d == std::string::npos ? b : b.substr(0, d); }
+
+float wrapAngle(float a) { while (a > 3.14159265f) a -= kTwoPi; while (a < -3.14159265f) a += kTwoPi; return a; }
+}
+
+void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& defs, PathDB& paths,
+                       Renderer& renderer, Combat& combat, CollisionWorld& coll) {
+    renderer_ = &renderer; combat_ = &combat; coll_ = &coll; unitScale_ = renderer.unitScale; world_ = &world; types_ = &types;
+    static const std::set<std::string> air = {"WESPE_ENEMY", "MOSQUITO_ENEMY", "KOLIBRI_ENEMY", "BIENEN_ENEMY",
+        "DEATHSTORM_ENEMY", "BIENENSTOCK_ENEMY", "MARS_ENEMY", "TUNNELPATH", "FLOH_ENEMY", "BANDIT_ENEMY", "KILLER_ENEMY"};
+    static const std::set<std::string> ground = {"BLITZ_ENEMY", "BUGGY_ENEMY", "PANTHER_ENEMY", "ESEL_ENEMY", "ESEL_AS_ENEMY",
+        "CAMEL_ENEMY", "SPITFIRE_ENEMY", "NERO_ENEMY", "SPIDER_ENEMY", "SPIDER360_ENEMY", "BARRACUDA_ENEMY",
+        "AMBUSH", "MOVINGWALL", "BLOCK_ENEMY", "BLOCK_NO_GRND_ENEMY"};
+    static const std::set<std::string> turrets = {"G_TURM", "R_TURM", "BUILDING_ENEMY", "ADLER_ENEMY", "IMPERATOR_ENEMY", "TERROR_GOD_ENEMY"};
+    const auto& objs = world.objects();
+    byWorld_.assign(objs.size(), -1);
+    for (size_t i = 0; i < objs.size(); i++) {
+        const ObjectType* t = types.get(objs[i].objClass);
+        if (!t || isTemplateSet(objs[i].set)) continue;
+        std::string b = base(t->behavior);
+        for (auto& c : b) c = char(std::toupper((unsigned char)c));
+        Enemy e;
+        if (air.count(b)) e.cat = Air;
+        else if (ground.count(b)) e.cat = Ground;
+        else if (turrets.count(b)) e.cat = Static;
+        else continue;
+        const std::string& bh = t->behavior;
+        e.wi = int(i);
+        e.friendly = defs.get(bh, "adv_friend", 0) != 0;
+        e.armed = !e.friendly && (defs.get(bh, "shoot_speed", 0) > 0 || defs.get(bh, "shoot_salven", 0) > 0 || b == "G_TURM");
+        if (e.cat == Static && !e.armed) continue;
+        e.home = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
+        e.baseRot = worldObjectRotation(objs[i].angle);
+        e.homeYaw = objs[i].angle[4] * kTwoPi / 4096.f;
+        e.speed = float(defs.get(bh, "speed", e.cat == Air ? 600 : 250)) * kTick * unitScale_;
+        e.turn = float(defs.get(bh, "rotatespeed", 10)) * kTick * kTwoPi / 4096.f;
+        const char* goodKey = b == "WESPE_ENEMY" ? "wespe_good_r" : b == "PANTHER_ENEMY" ? "panther_good_r" :
+                              b == "BUGGY_ENEMY" ? "buggy_good_r" : "tank_good_r";
+        e.goodR = float(defs.get(bh, goodKey, e.cat == Air ? 90000 : 50000)) * unitScale_;
+        int act = defs.get(bh, "activation_r", -1);
+        // OBJECT.TYP areas are stored * 1600 (RE 0x4fca0), i.e. 1.6 GL units per TYP unit
+        const float kArea = 1.6f;
+        e.activation = t->activation >= 0 ? float(t->activation) * kArea : act > 0 ? float(act) * unitScale_ : 250.f;
+        if (e.activation > 3300.f) e.activation = 3300.f;
+        e.actBox = t->activation >= 0 ? float(t->activation) * kArea : -1.f;     // no ACTIVATIONAREA: only hits / alerts wake the unit
+        e.pathActivation = t->pathActivation >= 0 ? float(t->pathActivation) * kArea : 1e9f;   // no PATHACTIVATIONAREA: path runs from the start
+        e.shootRange = t->shootActivation >= 0 ? float(t->shootActivation) * kArea : 220.f;
+        e.kind = b == "WESPE_ENEMY" ? KWespe : b == "MOSQUITO_ENEMY" ? KMosquito : b == "BLITZ_ENEMY" ? KBlitz : b == "PANTHER_ENEMY" ? KPanther : b == "BUGGY_ENEMY" ? KBuggy :
+                 (b == "DEATHSTORM_ENEMY" || b == "BIENENSTOCK_ENEMY") ? KDeathstorm :
+                 (b == "FLOH_ENEMY" || b == "BANDIT_ENEMY") ? KFloh : b == "KILLER_ENEMY" ? KKiller :
+                 b == "AMBUSH" ? KAmbush : b == "TUNNELPATH" ? KTunnel : b == "MARS_ENEMY" ? KMars :
+                 (b == "SPIDER_ENEMY" || b == "SPIDER360_ENEMY") ? KSpider :
+                 b == "TERROR_GOD_ENEMY" ? KTerror : b == "IMPERATOR_ENEMY" ? KImperator :
+                 (b == "MOVINGWALL" || b == "BLOCK_ENEMY" || b == "BLOCK_NO_GRND_ENEMY") ? KMover : KOther;
+        e.radius = std::max(1.f, float(objs[i].radius) * unitScale_);
+        e.rawSpeed = float(defs.get(bh, "speed", 0));
+        e.rotSpeed = float(defs.get(bh, "rotatespeed", 0));
+        e.accel = float(defs.get(bh, "accelerate", 300));
+        e.brake = float(defs.get(bh, "brake", 500));
+        e.otherActR = float(defs.get(bh, "other_activation_r", 0)) * unitScale_;
+        e.minAlpha = float(defs.get(bh, "minalpha", -256));
+        e.maxAlpha = float(defs.get(bh, "maxalpha", 768));
+        if (e.kind == KMosquito) {
+            e.glEndR = float(defs.get(bh, "gl_end_attack_r", 80000)) * unitScale_;
+            e.glGoHigherT = float(defs.get(bh, "gl_go_higher_t", 50));
+            e.glMinR = float(defs.get(bh, "gl_min_r", 15000)) * unitScale_;
+            e.glNeigung = float(defs.get(bh, "gl_neigung_faktor", 16));
+            e.glMaxWait = float(std::max(1, defs.get(bh, "gl_max_wait", 50)));
+            e.glDirekt = float(defs.get(bh, "gl_attack_direkt", 0)) * unitScale_;
+        }
+        if (e.kind == KFloh || e.kind == KKiller) {
+            e.bandit = b == "BANDIT_ENEMY";
+            e.mineOfs = float(defs.get(bh, "mine_coll_ofset", 0)) * unitScale_;
+            e.causeDmg = float(defs.get(bh, "cause_damage", 1000));
+            e.armed = false;
+        }
+        if (e.kind == KAmbush || e.kind == KTunnel) {
+            e.goOnGround = defs.get(bh, "go_on_ground", e.kind == KAmbush ? 1 : 0) != 0;
+            e.cat = e.goOnGround ? Ground : Air;
+            e.strictPath = defs.get(bh, "strict_path", 0) != 0;
+            e.hiShootT = defs.get(bh, "hi_shoot_t", 400);
+            e.hiWaitT = defs.get(bh, "hi_wait_t", 300);
+            e.hiReactionT = defs.get(bh, "hi_reaction_t", 0);
+            e.noWaitShoot = defs.get(bh, "hi_no_wait_shoot", 0) != 0;
+            e.tuFreeGo = defs.get(bh, "tu_free_go", 0);
+            e.tuShootT = defs.get(bh, "tu_shoot_t", 400);
+            e.tuTurnBefore = float(defs.get(bh, "tu_turn_before_go", 200));
+            e.tuTurnToEnemy = defs.get(bh, "tu_turn_to_enemy", 1) != 0;
+            e.tuMinR = float(defs.get(bh, "tu_min_radius", 30000)) * unitScale_;
+        }
+        if (e.kind == KTerror) {
+            e.tgRocketT = defs.get(bh, "terror_rocket_t", 600); e.tgTransT = defs.get(bh, "terror_trans_t", 200); e.tgNotTransT = defs.get(bh, "terror_not_trans_t", 800);
+            e.startZ = e.home.z; e.tgBob = 200;
+        }
+        if (e.kind == KImperator) {
+            e.imSmokeT = defs.get(bh, "imper_smoke_t", 50); e.imBeamT = defs.get(bh, "imper_beam_t", 150);
+            e.imBeamEndT = defs.get(bh, "imper_beam_end_t", 300); e.imEndT = defs.get(bh, "imper_end_t", 400);
+        }
+        if (e.kind == KSpider) e.spFlags = b == "SPIDER_ENEMY" ? 0xb : 0xc;
+        if (e.kind == KDeathstorm) {
+            e.pGood = float(defs.get(bh, "tank_good_r", 100000)) * unitScale_;
+            e.pEsc = float(defs.get(bh, "tank_escape_ofset", 100000)) * unitScale_;
+        }
+        if (e.kind == KBlitz) {
+            e.pGood = float(defs.get(bh, "tank_good_r", 80000)) * unitScale_;
+            e.pEsc = float(defs.get(bh, "tank_escape_ofset", 20000)) * unitScale_;
+            e.pShootT = defs.get(bh, "tank_shoot_t", 300);
+        } else if (e.kind == KPanther || e.kind == KMars) {
+            e.pGood = float(defs.get(bh, "panther_good_r", 80000)) * unitScale_;
+            e.pMax = float(defs.get(bh, "panther_max_r", 150000)) * unitScale_;
+            e.pMin = float(defs.get(bh, "panther_min_r", 40000)) * unitScale_;
+        } else if (e.kind == KBuggy) {
+            e.pGood = float(defs.get(bh, "buggy_good_r", 70000)) * unitScale_;
+            e.pEsc = float(defs.get(bh, "buggy_escape_ofset", 60000)) * unitScale_;
+            e.pShootT = defs.get(bh, "buggy_shoot_t", 300);
+            e.pEscapeT = defs.get(bh, "buggy_escape_t", 450);
+            e.rocketT = defs.get(bh, "buggy_rocket_t", 500);
+        }
+        if (e.shootRange <= 0) e.armed = false;
+        // WESPE parameters (game units / ticks)
+        e.maxR = float(defs.get(bh, "wespe_max_r", 120000)) * unitScale_;
+        e.minR = float(defs.get(bh, "wespe_min_r", 32000)) * unitScale_;
+        e.deltaR = float(defs.get(bh, "wespe_delta_r", 16000)) * unitScale_;
+        e.highOffset = float(defs.get(bh, "wespe_high_offset", 0)) * unitScale_;
+        e.shootT = defs.get(bh, "wespe_shoot_t", 100);
+        e.flyLeftT = defs.get(bh, "wespe_fly_left_t", 80);
+        e.waitShootT = defs.get(bh, "wespe_wait_shoot_t", 60);
+        e.hitReaction = defs.get(bh, "hit_reaction", 40);
+        e.rotRate = float(defs.get(bh, "rotatespeed", 20));
+        e.wDir = (i % 2) ? 1.f : -1.f;
+        e.interval = defs.get(bh, "shoot_salven", 15);                 // ticks between shots
+        e.shootNumber = defs.get(bh, "shoot_number", 0);               // shots per burst (0: no pause)
+        e.notShootT = defs.get(bh, "not_shoot_t", 0);                  // pause after a burst (ticks)
+        e.shootRandom = defs.get(bh, "shoot_random", 0);               // per mille per tick when not attacking
+        e.turretRate = float(defs.get(bh, "turm_rotate_speed", 0));
+        e.salvo = std::max(1, e.interval);
+        e.salvoPause = float(defs.get(bh, "not_shoot_t", defs.get(bh, "wespe_shoot_t", defs.get(bh, "tank_shoot_t", 90)))) / kTick;
+        e.shotSpeed = std::max(40.f, float(defs.get(bh, "shoot_speed", 900)) * kTick * unitScale_ * kShotSpeedScale);
+        // shoot_typ (ENEM_PAR.DEF param 5, RE 0x8915a): 0 ENEMY_SHOOT_SMALL, 1 ENEMY_SHOOT, otherwise the default (ENEMY_SHOOT3);
+        // rocket launchers are the behaviours with rocket timing parameters.
+        {
+            int st = defs.get(bh, "shoot_typ", 0);
+            e.rockets = defs.get(bh, "rocket_min_range", -1) >= 0 || defs.get(bh, "buggy_rocket_t", -1) >= 0;   // TERROR_GOD rockets: terrorAI
+            const char* shotName = e.rockets ? "SMALL_ROCKET_ENEMY" : st <= 0 ? "ENEMY_SHOOT_SMALL" : st == 1 ? "ENEMY_SHOOT" : "ENEMY_SHOOT3";
+            e.shotDamage = float(defs.get(shotName, "cause_damage", e.rockets ? 1000 : st <= 0 ? 150 : 300));
+        }
+        if (!t->path.empty()) e.path = paths.get(t->path);
+        if (e.kind == KBuggy) { e.interval = e.rocketT; e.shootNumber = 0; e.rockets = true; e.armed = !e.friendly; }   // only rockets, every buggy_rocket_t
+        for (const auto& part : t->parts) {
+            std::string n = part.name; for (auto& c : n) c = char(std::tolower((unsigned char)c));
+            if (n.rfind("turm", 0) == 0) e.hasTurret = true;
+        }
+        if (int ts = defs.get(bh, "turm_rotate_speed", 0); ts > 0) e.turretSpeed = float(ts) * kTick * kTwoPi / 4096.f;
+        e.aimYaw = e.homeYaw;
+        e.strafeDir = (i % 2) ? 1.f : -1.f;
+        e.circle = float(i % 7) * 0.9f;
+        e.hover = 12.f + float(i % 5) * 3.f;
+        if (std::getenv("XA_DEBUG") && e.kind >= KMosquito) std::printf("RE AI %d %s kind %d act %.0f pathact %.0f path %s at %.0f %.0f\n", int(i), bh.c_str(), int(e.kind), e.actBox, e.pathActivation, t->path.c_str(), e.home.x, e.home.y);
+        byWorld_[i] = int(enemies_.size());
+        enemies_.push_back(e);
+    }
+    // DEF "soundeffekt x.wav" (+ SOUNDEFFEKT_ONLY_WHEN_MOVING): looping unit sounds (0x4d219, played by 0x39757)
+    loops_.clear();
+    for (size_t i = 0; i < objs.size(); i++) {
+        const ObjectType* t = types.get(objs[i].objClass);
+        if (!t || isTemplateSet(objs[i].set)) continue;
+        std::string snd = defs.str(t->behavior, "soundeffekt");
+        if (snd.empty()) continue;
+        Loop l; l.wi = int(i); l.name = snd; l.onlyMoving = defs.get(t->behavior, "soundeffekt_only_when_moving", 0) != 0;
+        l.last = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
+        loops_.push_back(l);
+    }
+    // Height of each ground unit's origin above the terrain. All units are taken out of the
+    // collision world while measuring: alternative enemy sets place twins at the same spot,
+    // whose roofs would otherwise count as ground (moving units then sank into the terrain).
+    for (const Enemy& e : enemies_) if (e.cat == Ground) coll.setOwnerEnabled(e.wi, false);
+    for (Enemy& e : enemies_) {
+        if (e.cat != Ground || e.kind == KMover) continue;
+        float g = coll.groundBelow(e.home + Vec3{0, 0, 30});
+        e.groundSnap = g > -1e8f && g <= e.home.z + 1.f;      // boats / units under bridges keep their height
+        e.groundOffset = e.groundSnap ? std::min(e.home.z - g, 10.f) : 0.f;
+        if (std::getenv("XA_DEBUG")) std::printf("ground unit %d offset %.2f (z %.1f ground %.1f)\n", e.wi, e.groundOffset, e.home.z, g);
+    }
+    for (const Enemy& e : enemies_) if (e.cat == Ground) coll.setOwnerEnabled(e.wi, true);
+    // Turrets built into the rock (e.g. inside the hidden base, behind its door) have solid
+    // terrain above them; they are left off the radar and the target lists.
+    for (Enemy& e : enemies_) {
+        if (e.cat != Static) continue;
+        coll.setOwnerEnabled(e.wi, false);
+        Vec3 hit; int owner = -1;
+        e.enclosed = coll.raycast(e.home + Vec3{0, 0, 3}, e.home + Vec3{0, 0, 400}, hit, owner);
+        coll.setOwnerEnabled(e.wi, true);
+        if (e.enclosed && std::getenv("XA_DEBUG")) std::printf("enclosed turret %d at %.0f %.0f %.0f\n", e.wi, e.home.x, e.home.y, e.home.z);
+    }
+}
+
+void EnemySystem::setActive(int wi, bool active) {
+    if (wi < 0 || size_t(wi) >= byWorld_.size() || byWorld_[size_t(wi)] < 0) return;
+    Enemy& e = enemies_[size_t(byWorld_[size_t(wi)])];
+    e.active = active;
+    if (active && e.kind >= KMosquito && std::getenv("XA_DEBUG")) std::printf("activate ground AI %d kind %d\n", wi, int(e.kind));
+    if (e.kind == KMover && dot(e.pos - e.home, e.pos - e.home) > 0) coll_->moveOwner(wi, e.home - e.pos);
+    // behaviour state of the reverse engineered units starts over
+    e.gs = 0; e.gNext = 0; e.gTimer = 0; e.gVel = {}; e.gWant = {}; e.collided = false; e.pathStarted = false; e.pathDone = false;
+    e.hitLatched = false; e.gInactive = true; e.alertT = 0; e.waitT = 0; e.hitAct = false; e.mState = 0; e.mInit = false;
+    e.aState = 0; e.aIdx = 1; e.aTimer = 0; e.mvState = 0; e.mvIdx = 0; e.mvDir = 1; e.tgT = 0; e.tgRocket = 0; e.imC = 0; e.spSpeed = 0;
+    e.pitch = 0;
+    if (e.tNode >= 0 && e.path) { TunnelGraph& g = graphFor(e.path); if (size_t(e.tNode) < g.occ.size()) g.occ[size_t(e.tNode)] = 0; } e.tNode = -1;
+    e.state = Idle; e.pos = e.home; e.prevPos = e.home; e.vel = {}; e.crashing = false; e.roll = 0;
+    e.yaw = e.homeYaw; e.pathIdx = 0; e.pathEnd = false; e.salvoLeft = 0; e.burst = 0; e.pauseLeft = 0; e.intervalLeft = float(e.interval); e.ws = WNone; e.drift = {};
+    e.shotTimer = e.salvoPause * 0.5f;
+    if (e.moving) { coll_->setOwnerEnabled(wi, active); combat_->setDynamic(wi, false); e.moving = false; }
+    if (Renderer::Instance* in = renderer_->instanceForWorldObject(wi)) { in->pos = e.home; in->rot = e.baseRot; }
+}
+
+bool EnemySystem::pathEndReached(int wi) const {
+    if (wi < 0 || size_t(wi) >= byWorld_.size() || byWorld_[size_t(wi)] < 0) return false;
+    return enemies_[size_t(byWorld_[size_t(wi)])].pathEnd;
+}
+
+int EnemySystem::activeCount() const {
+    int n = 0;
+    for (const auto& e : enemies_) if (e.active) { const auto* t = combat_->target(e.wi); if (t && t->alive) n++; }
+    return n;
+}
+
+bool EnemySystem::nearest(Vec3 from, Vec3& out) const {
+    float best = 1e30f; bool found = false;
+    for (const auto& e : enemies_) {
+        if (!e.active || hiddenFromPlayer(e)) continue;
+        const auto* t = combat_->target(e.wi); if (!t || !t->alive) continue;
+        Vec3 d = e.pos - from; float d2 = dot(d, d);
+        if (d2 < best) { best = d2; out = e.pos; found = true; }
+    }
+    return found;
+}
+
+void EnemySystem::contacts(std::vector<std::pair<Vec3, Vec3>>& out, std::vector<int>* ids) const {
+    out.clear();
+    if (ids) ids->clear();
+    for (const auto& e : enemies_) {
+        if (!e.active || e.friendly || e.crashing || hiddenFromPlayer(e)) continue;
+        const auto* t = combat_->target(e.wi);
+        if (!t || !t->alive) continue;
+        out.push_back({e.pos, e.vel});
+        if (ids) ids->push_back(e.wi);
+    }
+}
+
+void EnemySystem::friends(std::vector<Vec3>& out, std::vector<int>& ids) const {
+    out.clear(); ids.clear();
+    for (const auto& e : enemies_) {
+        if (!e.active || !e.friendly || e.crashing || hiddenFromPlayer(e)) continue;
+        const auto* t = combat_->target(e.wi);
+        if (t && !t->alive) continue;
+        out.push_back(e.pos); ids.push_back(e.wi);
+    }
+}
+
+bool EnemySystem::startCrash(int wi) {
+    if (wi < 0 || size_t(wi) >= byWorld_.size() || byWorld_[size_t(wi)] < 0) return false;
+    Enemy& e = enemies_[size_t(byWorld_[size_t(wi)])];
+    if (e.cat != Air || !e.active) return false;
+    e.crashing = true;
+    e.spin = (e.wi % 2 ? 1.f : -1.f) * (2.5f + float(e.wi % 3));
+    e.vel.z = std::max(e.vel.z, 4.f);       // short hop from the blast
+    e.smokeT = 0;
+    e.anim = renderer_->currentTicks; e.animRate = 1;     // own clock: the rotor winds down during the fall
+    if (std::getenv("XA_DEBUG")) std::printf("crash start %d at %.1f %.1f %.1f\n", wi, e.pos.x, e.pos.y, e.pos.z);
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// WESPE_ENEMY attack behaviour, reverse engineered from 0x7d970 (states are the original bit values):
+//   0x80  approach  fly at the player (speed*3) until closer than the target distance (starts at max_r)
+//   0x400 climb     to the player's height + wespe_high_offset (speed*1), max 300 ticks
+//   0x800 hover     face the player for wespe_wait_shoot_t ticks
+//   0x100 aim       face the player and shoot for wespe_shoot_t ticks; then strafe (first time)
+//                   or approach again with target distance = distance - delta_r in [good_r, max_r]
+//   0x1000 strafe   fly sideways around the player for wespe_fly_left_t ticks, alternating sides
+//   0x200 retreat   closer than wespe_min_r or hit (hit_reaction %): back off facing the player (speed*-2)
+//                   until distance + delta_r is reached
+void EnemySystem::wespeThink(Enemy& e, Vec3 player, float dist, float dt) {
+    const float ticks = dt * kTick;
+    if (e.ws == WNone) { e.ws = WApproach; e.wTimer = 3000; e.wTarget = e.maxR; e.wCount = 0; }
+    e.wTimer -= ticks;
+    const float dz = (e.pos.z) - (player.z + e.highOffset);
+    switch (e.ws) {
+    case WApproach:
+        if (dist < e.wTarget) { e.ws = WClimb; e.wTimer = 300; e.wCount = 1; }
+        else if (e.wTimer < 0) { e.wTimer = 3000; }
+        break;
+    case WClimb:
+        if (std::fabs(dz) < 5.f || e.wTimer < 0) { e.ws = WHover; e.wTimer = float(e.waitShootT); }
+        break;
+    case WHover:
+        if (e.wTimer < 0) { e.ws = WAim; e.wTimer = float(e.shootT); }
+        break;
+    case WAim:
+        if (e.wTimer < 0) {
+            if (e.wCount < 2) { e.ws = WStrafe; e.wDir = -e.wDir; e.wTimer = float(e.flyLeftT); e.wCount++; }
+            else { e.ws = WApproach; e.wTimer = 3000; e.wTarget = std::min(std::max(dist - e.deltaR, e.goodR), e.maxR); }
+        }
+        break;
+    case WStrafe:
+        if (e.wTimer < 0) { e.ws = WHover; e.wTimer = float(e.waitShootT); e.wCount++; }
+        break;
+    case WRetreat:
+        if (dist > e.wTarget || e.wTimer < 0) { e.ws = WApproach; e.wTimer = 3000; e.wTarget = std::min(dist, e.maxR); }
+        break;
+    default: break;
+    }
+    // too close: back off
+    if (dist < e.minR && e.ws != WRetreat) { e.ws = WRetreat; e.wTimer = 300; e.wTarget = std::min(dist + e.deltaR, e.maxR); }
+    // hit reaction: escape with hit_reaction % chance
+    if (e.wasHit) {
+        e.wasHit = false;
+        if (int(nextRnd() % 100) < e.hitReaction && e.ws != WRetreat) {
+            e.ws = WRetreat; e.wTimer = 300; e.wTarget = std::min(dist + e.deltaR, e.maxR);
+        }
+    }
+}
+
+void EnemySystem::wespeMove(Enemy& e, Vec3 player, float dt) {
+    Vec3 toP = player - e.pos;
+    Vec3 flat{toP.x, toP.y, 0}; float fl = std::sqrt(dot(flat, flat));
+    Vec3 dirP = fl > 1e-3f ? flat * (1.f / fl) : Vec3{0, 1, 0};
+    Vec3 side{-dirP.y, dirP.x, 0};
+    const float sp = e.speed;                  // GL units / s
+    Vec3 want{0, 0, 0};
+    float wantZ = player.z + e.highOffset;
+    switch (e.ws) {
+    case WApproach: { Vec3 d = player + Vec3{0, 0, e.highOffset} - e.pos; float l = std::sqrt(dot(d, d)); if (l > 1e-3f) want = d * (sp * 3.f / l); break; }
+    case WClimb: want = {0, 0, std::clamp((wantZ - e.pos.z) * 2.f, -sp, sp)}; break;
+    case WStrafe: want = side * (sp * e.wDir); want.z = std::clamp((wantZ - e.pos.z), -sp * 0.5f, sp * 0.5f); break;
+    case WRetreat: want = dirP * (-2.f * sp); want.z = std::clamp((wantZ - e.pos.z), -sp * 0.5f, sp * 0.5f); break;
+    default: break;                           // hover / aim: stand still
+    }
+    // velocity approaches the wanted one with limited acceleration (0x7bb0c)
+    Vec3 dv = want - e.drift; float dl = std::sqrt(dot(dv, dv)); float maxA = sp * 2.f * dt;
+    if (dl > maxA && dl > 0) dv = dv * (maxA / dl);
+    e.drift = e.drift + dv;
+    e.pos = e.pos + e.drift * dt;
+    // keep above the ground
+    float g = coll_->groundBelow(e.pos + Vec3{0, 0, 200});
+    if (g > -1e8f && e.pos.z < g + 6.f) { e.pos.z = g + 6.f; if (e.drift.z < 0) e.drift.z = 0; }
+    // nose on the player (approach: towards the flight direction, which is the same)
+    float wantYaw = std::atan2(-toP.x, toP.y);
+    float k = std::min(1.f, std::clamp(e.rotRate * dt * kTick, 2.f, 480.f) / 512.f);
+    e.yaw += wrapAngle(wantYaw - e.yaw) * std::max(k, std::min(1.f, dt * 2.f));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ground vehicles: BLITZ_ENEMY (0x7f99c), PANTHER_ENEMY (0x818bc), BUGGY_ENEMY (0x82950).
+// Angles are in the original 4096-per-turn units, speeds in raw units per tick, distances in
+// GL units (raw / 1000). Distance tests against areas are axis boxes like in the original.
+namespace {
+const float kU = 6.2831853f / 4096.f;                       // one original angle unit in radians
+float yawOf(Vec3 d) { return std::atan2(-d.x, d.y); }
+bool inBox2(Vec3 a, Vec3 b, float r) { return std::fabs(a.x - b.x) < r && std::fabs(a.y - b.y) < r; }
+// 0x7d448: per frame, cur approaches want by clamp(diff, +-16r) * r / 512 with r = clamp(rotatespeed *
+// ticks, 2, 480). The diff clamp makes the turn speed depend on the frame length; it is evaluated for
+// the original's frame of kOrigFrame ticks and scaled to the real frame.
+const float kOrigFrame = 2.f;
+float turnToward(float cur, float want, float rot, float ticks) {
+    float r = std::clamp(rot * kOrigFrame, 2.f, 480.f);
+    float d = wrapAngle(want - cur) / kU;
+    float step = std::clamp(d, -16.f * r, 16.f * r) * r / 512.f * (ticks / kOrigFrame);
+    if (std::fabs(step) > std::fabs(d)) step = d;
+    return wrapAngle(cur + step * kU);
+}
+// 0x7bb0c: each axis approaches the wanted velocity by at most accelerate (speeding up) or
+// brake (slowing down / reversing) * ticks / 60
+float approachAxis(float v, float want, float acc, float brk, float ticks) {
+    float d = want - v;
+    float lim = (v * d < 0 ? brk : acc) * ticks / 60.f;
+    return v + std::clamp(d, -lim, lim);
+}
+}
+
+// 0x7f6b4: is the line from the unit along yaw+angle (length factor * 4096 raw units) blocked?
+bool EnemySystem::probe(const Enemy& e, float angleUnits, float factor) const {
+    float y = e.yaw + angleUnits * kU;
+    Vec3 dir{-std::sin(y), std::cos(y), 0};
+    Vec3 a = e.pos + Vec3{0, 0, 3.f};
+    Vec3 b = a + dir * (factor * 4096.f * unitScale_);
+    Vec3 hit; int owner = -1;
+    return coll_->raycast(a, b, hit, owner);
+}
+
+// 0x7a860: a hit wakes the unit for 350 ticks and alerts the idle units around it that have the
+// hit unit inside their other_activation_r box
+void EnemySystem::groundAlert(const Enemy& hit) {
+    for (Enemy& f : enemies_) {
+        if (&f == &hit || !f.active || f.kind < KBlitz || !f.gInactive || f.otherActR <= 0) continue;
+        Vec3 d = f.pos - hit.pos;
+        if (std::fabs(d.x) < f.otherActR && std::fabs(d.y) < f.otherActR && std::fabs(d.z) < f.otherActR) {
+            f.alertT = 350;
+            if (!f.hitLatched) { f.gs = 0; f.hitLatched = true; }
+        }
+    }
+}
+
+// Path part shared by the three behaviours. Returns 0: no path movement (attack logic runs),
+// 1: drive to wp, 2: stand still this frame.
+bool EnemySystem::groundPath(Enemy& e, Vec3 player, float ticks, float& speed, float& rot, Vec3& wp) {
+    (void)ticks;
+    if (!e.path || e.path->empty() || e.pathDone) return false;
+    const auto& P = *e.path;
+    if (!e.pathStarted) {
+        Vec3 first{P[0].pos[0] * unitScale_, P[0].pos[1] * unitScale_, 0};
+        if (inBox2(first, player, e.pathActivation)) e.pathStarted = true;
+        else if (!e.hitAct) return false;
+    }
+    if (e.pathIdx >= P.size()) {
+        if (P.back().flag & 8) e.pathIdx = 0;                                // loop
+        else { e.pathDone = true; e.pathEnd = true; return false; }
+    }
+    const PathPoint& pp = P[e.pathIdx];
+    if ((pp.flag & 0x20) && inBox2(e.pos, player, e.actBox) && pp.time == 0) return false;   // player near: fight
+    rot *= 2;
+    e.noShootPoint = (pp.flag & 4) != 0;
+    if (pp.flag & 1) speed /= 2;
+    if (pp.flag & 0x10) speed = float(pp.speed);
+    if (pp.flag & 2) speed *= 2;
+    wp = {pp.pos[0] * unitScale_, pp.pos[1] * unitScale_, pp.pos[2] * unitScale_};
+    if (std::fabs(e.pos.x - wp.x) < 2 * e.radius && std::fabs(e.pos.y - wp.y) < 2 * e.radius) {
+        e.pathIdx++;
+        if (pp.time > 0) { e.waitT = float(pp.time); }
+    }
+    return true;
+}
+
+void EnemySystem::groundAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    if (e.alertT > 0) e.alertT -= ticks;
+    float speed = e.rawSpeed, rot = e.rotSpeed;
+    bool hit = e.wasHit; e.wasHit = false;
+    if (hit) {
+        e.alertT = 350;
+        if (!e.hitLatched) { e.gs = 0; e.hitLatched = true; }
+        groundAlert(e);
+    }
+    Vec3 fwd{-std::sin(e.yaw), std::cos(e.yaw), 0};
+    bool onPath = false;
+    if (e.waitT > 0) {                                     // waiting at a waypoint: no movement at all
+        e.waitT -= ticks;
+        if (e.waitT <= 0) e.waitT = 0;
+        e.gVel = {};
+        return;
+    }
+    Vec3 wp;
+    // a path that has not been started yet keeps the unit where it is
+    if (e.path && !e.path->empty() && !e.pathDone && !e.pathStarted) {
+        Vec3 first{(*e.path)[0].pos[0] * unitScale_, (*e.path)[0].pos[1] * unitScale_, 0};
+        if (!inBox2(first, player, e.pathActivation) && !e.hitAct) { e.gVel = {}; return; }
+    }
+    if (groundPath(e, player, ticks, speed, rot, wp)) {
+        onPath = true;
+        e.state = OnPath;
+        if (e.waitT > 0) { e.gVel = {}; return; }
+        if (!e.collided) e.yaw = turnToward(e.yaw, yawOf(wp - e.pos), rot, ticks);
+        else { e.yaw = wrapAngle(e.yaw + rot * ticks * kU); e.collided = false; }
+        fwd = {-std::sin(e.yaw), std::cos(e.yaw), 0};
+        e.gVel = fwd * speed;
+    } else {
+        e.noShootPoint = false;
+        bool woke = (playerAlive && inBox2(e.pos, player, e.actBox)) || e.alertT > 0;
+        if (woke) { if (e.gs == 0) { e.gs = 8; e.gDist = e.kind == KPanther ? e.pGood : e.pGood; e.gInactive = false; } }
+        else { e.gs = 0; e.gInactive = true; e.hitLatched = false; }
+        if (e.gs == 0) e.gVel = {};
+        e.state = e.gInactive ? Idle : Attack;
+        if (!e.gInactive) {
+            Vec3 d = player - e.pos; d.z = 0;
+            const float dist = std::sqrt(dot(d, d));
+            Vec3 steerDir = d;                       // direction the steering heads for
+            bool steer = false, useTargetYaw = false;
+            e.gWant = e.gVel;
+            auto faceP = [&]() { e.yaw = turnToward(e.yaw, yawOf(d), rot, ticks); fwd = {-std::sin(e.yaw), std::cos(e.yaw), 0}; };
+            auto randYaw = [&]() { e.gTargetYaw = wrapAngle(e.yaw + (float(int(nextRnd() % 2000)) - 1000.f) * kU); };
+            if (e.kind == KBlitz) {
+                if (hit && int(nextRnd() % 100) < e.hitReaction) { e.gTimer = 1000; e.gs = 0x10; e.gDist = e.pEsc + dist; }
+                if ((e.gs & 8) && dist < e.gDist) { e.gs = 2; e.gTimer = float(e.pShootT); }
+                if (e.gs & 2) {
+                    if (e.gTimer < 0) { e.gTimer = 1000; e.gs = 0x10; e.gDist = e.pGood + e.pEsc; }
+                    else { e.gWant = {}; e.gTimer -= ticks; }
+                }
+                if (e.gs & 0x10) {
+                    if (e.gDist < dist || e.gTimer < 0) { e.gs = 8; e.gDist = e.pGood; }
+                    else {
+                        e.gTimer -= ticks; steerDir = d * -1.f;               // turn round and drive away
+                        if (e.collided) { e.collided = false; e.gs = 2; e.gTimer = float(e.pShootT); }
+                    }
+                }
+                steer = (e.gs & 0x18) != 0;
+            } else if (e.kind == KPanther) {
+                if ((e.gs & 8) && dist < e.gDist) e.gs = 2;
+                if (e.gs & 0x10) {                                           // back off facing the player
+                    if (e.gDist < dist) e.gs = 2;
+                    else { faceP(); e.gWant = fwd * -speed; }
+                }
+                if (e.gs & 2) {
+                    if (dist > e.pMax) { e.gs = 8; e.gDist = e.pGood; }
+                    else if (dist < e.pMin) { e.gs = 0x10; e.gDist = e.pGood; }
+                    else {
+                        e.gWant = {};
+                        if (e.cantAim) { e.gs = (nextRnd() % 128) < 64 ? 0x80 : 0x100; e.gTimer = 200; }   // gun cannot reach: move
+                    }
+                }
+                if (e.gs & 0x180) {
+                    if (e.gTimer < 0) e.gs = 2;
+                    else { e.gTimer -= ticks; faceP(); e.gWant = fwd * ((e.gs & 0x80) ? speed : -speed); }
+                }
+                steer = (e.gs & 8) != 0;
+            } else {                                                          // BUGGY
+                if (hit && int(nextRnd() % 100) < e.hitReaction) {
+                    if (!(e.gs & 2)) { e.gs = 0x40; e.gTimer = float(e.pEscapeT); randYaw(); }
+                    else { e.gs = 0x20; e.gNext = 0x40; e.gTimer = 1400; }
+                }
+                if ((e.gs & 8) && dist < e.gDist) { e.gs = 2; e.gNext = 0x20; e.gTimer = float(e.pShootT); }
+                if (e.gs & 2) {
+                    if (e.gTimer < 0) { e.gs = 0x20; e.gTimer = 1400; e.gNext = 0x10; e.gDist += e.pEsc; }
+                    else { e.gWant = {}; e.gTimer -= ticks; }
+                }
+                if (e.gs & 0x20) {                                           // reverse while turning round
+                    if (e.gTimer < 0) {
+                        e.gs = e.gNext;
+                        if (e.gs & 0x40) { e.gTimer = float(e.pEscapeT); randYaw(); }
+                        if (e.gs & 0x10) e.gTimer = 1000;
+                    } else {
+                        e.gWant = fwd * -speed;
+                        e.yaw = wrapAngle(e.yaw - rot * ticks * kU);
+                        e.gTimer -= rot * ticks;
+                    }
+                }
+                if (e.gs & 0x40) {                                           // zig-zag escape after a hit
+                    if (e.gTimer < 0 || e.collided) { e.gs = 0x80; e.gTimer = 150; }
+                    else { e.gTimer -= ticks; if (float(nextRnd() % 16384) < ticks * 128.f) randYaw(); }
+                }
+                if (e.gs & 0x80) {                                           // creep towards the player
+                    if (e.gTimer < 0) { e.gNext = 0x20; e.gs = 2; e.gTimer = float(e.pShootT); }
+                    else { e.gTimer -= ticks; e.gWant = fwd * (speed / 4); faceP(); }
+                }
+                if (e.gs & 0x10) {
+                    if (e.gDist < dist || e.gTimer < 0) { e.gs = 8; e.gDist = e.pGood; }
+                    else { e.gTimer -= ticks; steerDir = d * -1.f; }
+                }
+                steer = (e.gs & 0x58) != 0;
+                useTargetYaw = (e.gs & 0x40) != 0;
+            }
+            if (steer) {
+                // 0x7f8b0: obstacle feelers ahead (0, +-280) and to the sides (+-500)
+                const bool front = probe(e, 0, 7);
+                const bool l9d = front && probe(e, -280, 9), r9e = front && probe(e, 280, 11);
+                const bool l9f = probe(e, -500, 4), ra0 = probe(e, 500, 4);
+                fwd = {-std::sin(e.yaw), std::cos(e.yaw), 0};
+                e.gWant = fwd * speed;
+                auto div = [&](int c) { if (e.gTurnCase == c) e.gTurnDiv *= 0.5f; else { e.gTurnDiv = 32; e.gTurnCase = c; } if (e.gTurnDiv < 1) e.gTurnDiv = 1; };
+                if (!front && !e.collided) {
+                    e.gRandDir = (nextRnd() % 128) < 64 ? 1 : -1;
+                    if (!l9f && !ra0) {
+                        e.gTurnCase = 0;
+                        e.yaw = turnToward(e.yaw, useTargetYaw ? e.gTargetYaw : yawOf(steerDir), rot, ticks);
+                    } else {
+                        if (l9f) { div(1); e.yaw = wrapAngle(e.yaw + rot * ticks / e.gTurnDiv * kU); }
+                        if (ra0) { div(2); e.yaw = wrapAngle(e.yaw - rot * ticks / e.gTurnDiv * kU); }
+                    }
+                } else {
+                    e.gWant = e.gWant * 0.5f;
+                    if (!e.collided) {
+                        if (!l9d) {
+                            div(3); e.yaw = wrapAngle(e.yaw - rot * ticks / e.gTurnDiv * kU);
+                            if (!r9e && float(nextRnd() % 1024) < ticks) e.gRandDir = (nextRnd() % 128) < 64 ? 1 : -1;
+                        } else if (!r9e) { div(4); e.yaw = wrapAngle(e.yaw + rot * ticks / e.gTurnDiv * kU); }
+                        else { div(5); e.yaw = wrapAngle(e.yaw + float(e.gRandDir) * rot * ticks / e.gTurnDiv * kU); }
+                    } else { e.yaw = wrapAngle(e.yaw + float(e.gRandDir) * rot * ticks * kU); e.collided = false; }
+                }
+            }
+            e.gVel.x = approachAxis(e.gVel.x, e.gWant.x, e.accel, e.brake, ticks);
+            e.gVel.y = approachAxis(e.gVel.y, e.gWant.y, e.accel, e.brake, ticks);
+        }
+    }
+    (void)onPath;
+    // move; a blocked move is undone (0x7afb8) and remembered for the next frame's steering
+    Vec3 step = e.gVel * (ticks * unitScale_);
+    if (dot(step, step) < 1e-10f) return;
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    Vec3 next = e.pos + step;
+    Vec3 dir = normalize(Vec3{step.x, step.y, 0});
+    Vec3 a = e.pos + Vec3{0, 0, 3.f}, b = next + Vec3{0, 0, 3.f} + dir * (e.radius * 0.7f);
+    Vec3 hp; int owner = -1;
+    if (coll_->raycast(a, b, hp, owner)) { e.collided = true; return; }
+    e.pos = next;
+}
+
+// ---------------------------------------------------------------------------------------------
+// MOSQUITO_ENEMY (0x7ec44): a glider that always flies forward at 'speed' along its nose; only
+// the target angles change. First it flies its PATH; the last path point is its home.
+//   2    loiter: turn back to the home point when farther than gl_min_r
+//   4    player in the ACTIVATIONAREA box: wait rand(gl_max_wait) ticks, then
+//   0x10 attack run at the player (fires only here) until closer than gl_end_attack_r (2D), then
+//   0x20 pull up (pitch 150) and turn for gl_go_higher_t ticks, then
+//   0x40 fly back home (zig-zag for 100 ticks after a hit) until within gl_min_r / 40 units -> 2
+//   0x80 player within gl_attack_direkt of the home point: ram the player (1500 damage, unit destroyed)
+// Yaw / roll / pitch follow their targets via 0x7d4d8 at rotatespeed; the roll target is
+// gl_neigung_faktor * remaining yaw error per tick. Velocity approaches the nose direction * speed
+// with accelerate / brake (0x7bb0c).
+void EnemySystem::mosquitoAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    const float rot = e.rotSpeed, speed = e.rawSpeed;
+    const auto* P = e.path && !e.path->empty() ? e.path : nullptr;
+    if (!e.mInit) {
+        e.mInit = true;
+        e.pathIdx = (P && P->size() >= 2) ? 0 : 1;
+        e.mYawT = e.yaw; e.mPitchT = 0; e.mRollT = 0; e.pitch = 0; e.roll = 0; e.gVel = {};
+        e.mState = 0;
+        e.mHome = P ? Vec3{P->back().pos[0] * unitScale_, P->back().pos[1] * unitScale_, P->back().pos[2] * unitScale_} : e.home;
+    }
+    auto aimAt = [&](Vec3 to) {               // 0x7d568: target yaw / pitch towards a point
+        Vec3 d = to - e.pos;
+        e.mYawT = yawOf(d);
+        float p = std::atan2(d.z, std::sqrt(d.x * d.x + d.y * d.y));
+        e.mPitchT = std::clamp(p, -1023.f * kU, 1023.f * kU);
+        e.mRollT = 0;
+    };
+    auto dist2 = [](Vec3 a, Vec3 b) { float x = a.x - b.x, y = a.y - b.y; return std::sqrt(x * x + y * y); };
+    bool hit = e.wasHit; e.wasHit = false;
+    bool ram = false;
+    e.mOnPath = P && e.pathIdx < P->size();
+    if (e.mOnPath) {
+        const PathPoint& pp = (*P)[e.pathIdx];
+        Vec3 wp{pp.pos[0] * unitScale_, pp.pos[1] * unitScale_, pp.pos[2] * unitScale_};
+        aimAt(wp);
+        Vec3 d = e.pos - wp;
+        if (std::fabs(d.x) < 2 * e.radius && std::fabs(d.y) < 2 * e.radius && std::fabs(d.z) < 2 * e.radius) e.pathIdx++;
+        e.state = OnPath;
+        if (e.pathIdx >= P->size()) e.pathEnd = true;
+    } else {
+        e.state = Attack;
+        if (e.mState == 0) e.mState = 2;
+        if (hit && !e.hitLatched) { e.hitLatched = true; if (e.mState != 2) { e.mTimer = 0; e.mState = 0x40; } }
+        const bool inBox = playerAlive && inBox2(e.pos, player, e.actBox);
+        if (inBox) {
+            if (e.mState == 2) {
+                e.mState = 4;
+                e.mDir = (nextRnd() % 128) < 64 ? 1 : -1;
+                e.mTimer = float(int(nextRnd()) % int(e.glMaxWait));
+                e.gInactive = false;
+            }
+        } else {
+            if (e.mState != 2) { e.mTimer = 0; e.mState = 0x40; }
+            e.gInactive = true; e.hitLatched = false;
+        }
+        if (playerAlive && e.glDirekt > 0 && dist2(player, e.mHome) < e.glDirekt) { if (!e.gInactive) e.mState = 0x80; }
+        else if (e.mState == 0x80) { e.mState = 0x40; e.mTimer = 0; }
+        if (e.mState == 0x80) {
+            // straight at the player; the nose itself turns fast (0x73a10, rate 16 per tick)
+            aimAt(player);
+            float k = std::min(1.f, std::clamp(16.f * kOrigFrame, 2.f, 480.f) / 512.f * (ticks / kOrigFrame));
+            e.yaw = wrapAngle(e.yaw + wrapAngle(e.mYawT - e.yaw) * k);
+            e.pitch += (e.mPitchT - e.pitch) * k;
+            Vec3 d = player - e.pos;
+            if (dot(d, d) < std::pow(e.radius + 4.f, 2.f)) ram = true;
+        }
+        if (e.mState == 2 || e.mState == 4) {
+            if (e.mState == 4) { if (e.mTimer < 0) e.mState = 8; else e.mTimer -= ticks; }
+            if (dist2(e.pos, e.mHome) > e.glMinR) aimAt(e.mHome);
+        }
+        if (e.mState == 8) e.mState = 0x10;
+        if (e.mState == 0x10) {
+            if (dist2(e.pos, player) < e.glEndR) { e.mState = 0x20; e.mPitchT = 150.f * kU; e.mTimer = e.glGoHigherT; }
+            else aimAt(player);
+        }
+        if (e.mState == 0x20) {
+            if (e.mTimer < 0) { e.mState = 0x40; e.mTimer = 0; }
+            else { e.mTimer -= ticks; e.mYawT = wrapAngle(e.mYawT + float(e.mDir) * rot * ticks * kU); }
+        }
+        if (e.mState == 0x40) {
+            float hd = dist2(e.pos, e.mHome);
+            if (hit) { e.mDir = (nextRnd() % 128) < 64 ? 1 : -1; e.mTimer = 100; }
+            if (e.mTimer > 0) {
+                if (e.mTimer < 50) { e.mYawT = wrapAngle(e.mYawT + float(e.mDir) * rot * ticks * kU); e.mTimer -= ticks; if (e.mTimer < 0) e.mTimer = 0; }
+                else { e.mYawT = wrapAngle(e.mYawT - float(e.mDir) * rot * ticks * kU); e.mTimer -= ticks; }
+            }
+            if (hd < e.glMinR || hd < 40.f) e.mState = 2;
+            else if (e.mTimer == 0) aimAt(e.mHome);
+        }
+    }
+    if (ram) {
+        if (std::getenv("XA_DEBUG")) std::printf("mosquito %d rams the player\n", e.wi);
+        combat_->ramPlayer(e.wi, 1500.f, e.pos);
+        return;
+    }
+    // 0x7d4d8 smoothing of yaw, then roll (banking into the turn), then pitch
+    if (e.mState != 0x80 || e.mOnPath) e.yaw = turnToward(e.yaw, e.mYawT, rot, ticks);
+    float err = wrapAngle(e.mYawT - e.yaw) / kU;
+    e.mRollT = -std::clamp(e.glNeigung * err / kOrigFrame, -768.f, 768.f) * kU;   // left turn: left wing down
+    e.roll = turnToward(e.roll, e.mRollT, rot, ticks);
+    if (e.mState != 0x80 || e.mOnPath) e.pitch = turnToward(e.pitch, e.mPitchT, rot, ticks);
+    Vec3 nose{-std::sin(e.yaw) * std::cos(e.pitch), std::cos(e.yaw) * std::cos(e.pitch), std::sin(e.pitch)};
+    Vec3 want = nose * speed;
+    e.gVel.x = approachAxis(e.gVel.x, want.x, e.accel, e.brake, ticks);
+    e.gVel.y = approachAxis(e.gVel.y, want.y, e.accel, e.brake, ticks);
+    e.gVel.z = approachAxis(e.gVel.z, want.z, e.accel, e.brake, ticks);
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    e.pos = e.pos + e.gVel * (ticks * unitScale_);
+    // only the surface right below counts (paths may lead under overhangs and bridges)
+    float g = coll_->groundBelow(e.pos + Vec3{0, 0, 3});
+    if (g > -1e8f && e.pos.z < g + 1.f) { e.pos.z = g + 1.f; if (e.gVel.z < 0) e.gVel.z = 0; }
+    e.drift = e.gVel * (kTick * unitScale_);
+}
+
+// ---------------------------------------------------------------------------------------------
+// DEATHSTORM_ENEMY / BIENENSTOCK_ENEMY (0x8093c): the flying BLITZ. Path like the ground units (3D
+// boxes, z half size; a point counts as reached within 1.5 radius). Attack: 8 approach in 3D until
+// tank_good_r (2D), then - if tank_escape_ofset > 0 - 0x10 turn away for 1000 ticks or until
+// distance + escape_ofset, climbing/diving with a random slope (+-16/32), else hover there.
+// Same feelers as the ground units; pitch is limited to +-400 units; fires whenever awake.
+void EnemySystem::deathstormAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    if (e.alertT > 0) e.alertT -= ticks;
+    float speed = e.rawSpeed, rot = e.rotSpeed;
+    bool hit = e.wasHit; e.wasHit = false;
+    if (hit) { e.alertT = 350; if (!e.hitLatched) { e.gs = 0; e.hitLatched = true; } groundAlert(e); }
+    auto box3 = [](Vec3 a, Vec3 b, float r) { return std::fabs(a.x - b.x) < r && std::fabs(a.y - b.y) < r && std::fabs(a.z - b.z) < r / 2; };
+    auto nose = [&]() { return Vec3{-std::sin(e.yaw) * std::cos(e.pitch), std::cos(e.yaw) * std::cos(e.pitch), std::sin(e.pitch)}; };
+    auto pitchOf = [](Vec3 d) { return std::clamp(std::atan2(d.z, std::sqrt(d.x * d.x + d.y * d.y)), -400.f * kU, 400.f * kU); };
+    if (e.waitT > 0) { e.waitT -= ticks; if (e.waitT < 0) e.waitT = 0; e.gVel = {}; return; }
+    const auto* P = e.path && !e.path->empty() && !e.pathDone ? e.path : nullptr;
+    bool onPath = false;
+    if (P) {
+        if (!e.pathStarted) {
+            Vec3 first{(*P)[0].pos[0] * unitScale_, (*P)[0].pos[1] * unitScale_, (*P)[0].pos[2] * unitScale_};
+            if (box3(first, player, e.pathActivation)) e.pathStarted = true;
+            else if (!e.hitAct) { e.gVel = {}; return; }
+        }
+        if (e.pathIdx >= P->size()) {
+            if (P->back().flag & 8) e.pathIdx = 0; else { e.pathDone = true; e.pathEnd = true; }
+        }
+        if (!e.pathDone) {
+            const PathPoint& pp = (*P)[e.pathIdx];
+            bool fight = (pp.flag & 0x20) && box3(e.pos, player, e.actBox) && pp.time == 0;
+            if (!fight) {
+                onPath = true; e.state = OnPath;
+                rot *= 2;
+                e.noShootPoint = (pp.flag & 4) != 0;
+                if (pp.flag & 1) speed /= 2;
+                if (pp.flag & 0x10) speed = float(pp.speed);
+                if (pp.flag & 2) speed *= 2;
+                Vec3 wp{pp.pos[0] * unitScale_, pp.pos[1] * unitScale_, pp.pos[2] * unitScale_};
+                Vec3 d = e.pos - wp; float r = e.radius * 1.5f;
+                if (std::fabs(d.x) < r && std::fabs(d.y) < r && std::fabs(d.z) < r) { e.pathIdx++; if (pp.time > 0) e.waitT = float(pp.time); }
+                if (!e.collided) { e.yaw = turnToward(e.yaw, yawOf(wp - e.pos), rot, ticks); e.pitch = turnToward(e.pitch, pitchOf(wp - e.pos), rot, ticks); }
+                else { e.yaw = wrapAngle(e.yaw + rot * ticks * kU); e.collided = false; }
+                e.roll = 0;
+                e.gVel = nose() * speed;
+            }
+        }
+    }
+    if (!onPath) {
+        e.noShootPoint = false;
+        bool woke = (playerAlive && inBox2(e.pos, player, e.actBox)) || e.alertT > 0;
+        if (woke) { if (e.gs == 0) { e.gs = 8; e.gDist = e.pGood; e.gInactive = false; } }
+        else { e.gs = 0; e.gInactive = true; e.hitLatched = false; }
+        if (e.gs == 0) e.gVel = {};
+        e.state = e.gInactive ? Idle : Attack;
+        if (!e.gInactive) {
+            Vec3 d = player - e.pos;
+            const float dist = std::sqrt(d.x * d.x + d.y * d.y);
+            Vec3 steerDir = d;
+            if ((e.gs & 8) && dist < e.gDist) {
+                if (e.pEsc < 1e-3f) speed = 0;                                // hover at good_r
+                else { e.gs = 0x10; e.gTimer = 1000; e.gDist = e.pEsc + dist; e.gTargetYaw = float(int(nextRnd() % 32) - 16); }
+            }
+            if (e.gs & 0x10) {
+                if (e.gDist < dist || e.gTimer < 0) { e.gs = 8; e.gDist = e.pGood; }
+                else {
+                    e.gTimer -= ticks;
+                    if (float(nextRnd() % 256) < ticks) e.gTargetYaw = float(int(nextRnd() % 32) - 16);
+                    steerDir = Vec3{-d.x, -d.y, e.gTargetYaw * dist / 32.f};      // away, random climb / dive
+                }
+            }
+            e.gWant = {};
+            if (e.gs & 0x18) {
+                const bool front = probe(e, 0, 7);
+                const bool l9d = front && probe(e, -280, 9), r9e = front && probe(e, 280, 11);
+                const bool l9f = probe(e, -500, 4), ra0 = probe(e, 500, 4);
+                e.gWant = nose() * speed;
+                auto div = [&](int c) { if (e.gTurnCase == c) e.gTurnDiv *= 0.5f; else { e.gTurnDiv = 32; e.gTurnCase = c; } if (e.gTurnDiv < 1) e.gTurnDiv = 1; };
+                if (!front && !e.collided) {
+                    e.gRandDir = (nextRnd() % 128) < 64 ? 1 : -1;
+                    if (!l9f && !ra0) {
+                        e.gTurnCase = 0;
+                        e.yaw = turnToward(e.yaw, yawOf(steerDir), rot, ticks);
+                        e.pitch = turnToward(e.pitch, pitchOf(steerDir), rot, ticks);
+                    } else {
+                        if (l9f) { div(1); e.yaw = wrapAngle(e.yaw + rot * ticks / e.gTurnDiv * kU); }
+                        if (ra0) { div(2); e.yaw = wrapAngle(e.yaw - rot * ticks / e.gTurnDiv * kU); }
+                    }
+                } else {
+                    e.gWant = e.gWant * 0.5f;
+                    if (!e.collided) {
+                        if (!l9d) {
+                            div(3); e.yaw = wrapAngle(e.yaw - rot * ticks / e.gTurnDiv * kU);
+                            if (!r9e && float(nextRnd() % 1024) < ticks) e.gRandDir = (nextRnd() % 128) < 64 ? 1 : -1;
+                        } else if (!r9e) { div(4); e.yaw = wrapAngle(e.yaw + rot * ticks / e.gTurnDiv * kU); }
+                        else { div(5); e.yaw = wrapAngle(e.yaw + float(e.gRandDir) * rot * ticks / e.gTurnDiv * kU); }
+                    } else { e.yaw = wrapAngle(e.yaw + float(e.gRandDir) * rot * ticks * kU); e.collided = false; }
+                }
+            }
+            e.gVel.x = approachAxis(e.gVel.x, e.gWant.x, e.accel, e.brake, ticks);
+            e.gVel.y = approachAxis(e.gVel.y, e.gWant.y, e.accel, e.brake, ticks);
+            e.gVel.z = approachAxis(e.gVel.z, e.gWant.z, e.accel, e.brake, ticks);
+        }
+    }
+    e.pitch = std::clamp(e.pitch, -400.f * kU, 400.f * kU);
+    Vec3 step = e.gVel * (ticks * unitScale_);
+    if (dot(step, step) < 1e-10f) return;
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    Vec3 next = e.pos + step;
+    Vec3 hp; int owner = -1;
+    Vec3 dir = normalize(step);
+    if (coll_->raycast(e.pos, next + dir * (e.radius * 0.7f), hp, owner)) { e.collided = true; return; }
+    float g = coll_->groundBelow(next + Vec3{0, 0, 3});
+    if (g > -1e8f && next.z < g + 2.f) { e.collided = true; return; }
+    e.pos = next;
+    e.drift = e.gVel * (kTick * unitScale_);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mines. FLOH_ENEMY / BANDIT_ENEMY (0x78f00): only act while the player is inside the
+// ACTIVATIONAREA box (z half). FLOH stays put; BANDIT drifts at 100 units per tick towards the
+// player, re-aiming every 20 ticks (pitch = height difference / 50, max +-256). Touching the
+// player (player radius * 7/8) blows the mine up. KILLER_ENEMY (0x85b0c): wakes for good when the
+// player enters the ACTIVATIONAREA box around its first path point (or itself), then homes in at
+// 'speed' with accelerate / brake; contact (player radius + mine_coll_ofset) deals cause_damage;
+// hitting anything else destroys it too.
+void EnemySystem::mineAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    Vec3 d = player - e.pos;
+    const float playerR = 4.f;
+    if (e.kind == KFloh) {
+        bool in = playerAlive && ((std::fabs(d.x) < e.actBox && std::fabs(d.y) < e.actBox && std::fabs(d.z) < e.actBox / 2) || e.hitAct);
+        e.state = in ? Attack : Idle;
+        if (e.bandit && in) {
+            if (e.mTimer <= 0) {
+                e.yaw = yawOf(d);
+                e.pitch = std::clamp(d.z * 1000.f / 50.f, -256.f, 256.f) * kU;
+                e.mTimer = 20;
+            }
+            e.mTimer -= ticks;
+            if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+            Vec3 nose{-std::sin(e.yaw) * std::cos(e.pitch), std::cos(e.yaw) * std::cos(e.pitch), std::sin(e.pitch)};
+            Vec3 next = e.pos + nose * (100.f * ticks * unitScale_);
+            Vec3 hp; int owner = -1;
+            if (!coll_->raycast(e.pos, next, hp, owner)) e.pos = next;
+            d = player - e.pos;
+        }
+        // contact check also without an ACTIVATIONAREA (touching a mine always sets it off)
+        float r = playerR * 7.f / 8.f + e.radius + e.mineOfs;
+        if (playerAlive && dot(d, d) < r * r) {
+            if (std::getenv("XA_DEBUG")) std::printf("mine %d explodes on the player\n", e.wi);
+            combat_->ramPlayer(e.wi, e.causeDmg, e.pos);
+        }
+        return;
+    }
+    // KILLER
+    if (e.gs == 0) {
+        Vec3 c = e.pos;
+        if (e.path && !e.path->empty()) c = {(*e.path)[0].pos[0] * unitScale_, (*e.path)[0].pos[1] * unitScale_, 0};
+        if (playerAlive && inBox2(c, player, e.actBox)) { e.gs = 8; e.gVel = {}; }
+    }
+    e.state = e.gs ? Attack : Idle;
+    if (!(e.gs & 8)) return;
+    float l = std::sqrt(dot(d, d));
+    Vec3 want = l > 1e-3f ? d * (e.rawSpeed / l) : Vec3{};
+    e.gVel.x = approachAxis(e.gVel.x, want.x, e.accel, e.brake, ticks);
+    e.gVel.y = approachAxis(e.gVel.y, want.y, e.accel, e.brake, ticks);
+    e.gVel.z = approachAxis(e.gVel.z, want.z, e.accel, e.brake, ticks);
+    if (dot(e.gVel, e.gVel) > 1e-6f) e.yaw = yawOf(e.gVel);
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    Vec3 next = e.pos + e.gVel * (ticks * unitScale_);
+    float r = playerR + e.mineOfs + e.radius;
+    Vec3 dn = player - next;
+    if (dot(dn, dn) < r * r) {
+        if (std::getenv("XA_DEBUG")) std::printf("killer %d hits the player\n", e.wi);
+        combat_->ramPlayer(e.wi, e.causeDmg, next);
+        return;
+    }
+    Vec3 hp; int owner = -1;
+    float g = coll_->groundBelow(next + Vec3{0, 0, 2});
+    if (coll_->raycast(e.pos, next, hp, owner) || (g > -1e8f && next.z < g + 0.5f)) {   // crashed into something
+        if (std::getenv("XA_DEBUG")) { const char* nm = "?"; if (owner >= 0 && size_t(owner) < world_->objects().size()) { const auto* t = types_->get(world_->objects()[size_t(owner)].objClass); if (t) nm = t->name.c_str(); }
+            std::printf("killer %d crashed (owner %d %s, ground %.1f z %.1f)\n", e.wi, owner, nm, g, next.z); }
+        combat_->ramPlayer(e.wi, 0.f, e.pos);
+        return;
+    }
+    e.pos = next;
+}
+
+// ---------------------------------------------------------------------------------------------
+// AMBUSH (0x839c8): hides at the first point of its PATH. 2: when the player is inside the
+// ACTIVATIONAREA box (or after an alert) and the wait timer is over, 8: drive the path out to its
+// last point at 'speed', 0x10: stay there hi_shoot_t ticks (a hit cuts it to hi_reaction_t), then
+// back along the path (strict_path: first turn its back to the path, 0x40) reversing (0x20) to
+// the start, 2 again with hi_wait_t. go_on_ground 0: flies (vertical speed max 200, pitch +-400).
+void EnemySystem::ambushAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    const float speed = e.rawSpeed, rot = std::max(e.rotSpeed, 1.f);
+    if (e.alertT > 0) e.alertT -= ticks;
+    bool hit = e.wasHit; e.wasHit = false;
+    if (hit) { e.alertT = 350; groundAlert(e); }
+    if (!e.path || e.path->size() < 2) { e.state = Idle; return; }
+    const auto& P = *e.path;
+    auto pt = [&](int i) { i = std::clamp(i, 0, int(P.size()) - 1); return Vec3{P[i].pos[0] * unitScale_, P[i].pos[1] * unitScale_, P[i].pos[2] * unitScale_}; };
+    if (e.aState == 0) { e.aState = 2; e.aIdx = 1; e.aTimer = 0; }
+    Vec3 want{};
+    float wantYaw = e.yaw, wantPitch = 0;
+    if (e.aState == 2) {
+        e.aTimer -= ticks;
+        if ((playerAlive && inBox2(e.pos, player, e.actBox) && e.aTimer < 0) || e.alertT > 0) e.aState = 8;
+    }
+    if (e.aState == 0x10) {
+        if (hit && e.hiReactionT < e.aTimer) e.aTimer = float(e.hiReactionT);
+        if (e.aTimer < 0) e.aState = e.strictPath ? 0x40 : 0x20;
+        else {
+            e.aTimer -= ticks;
+            Vec3 d = player - e.pos;
+            wantYaw = yawOf(d); wantPitch = std::atan2(d.z, std::sqrt(d.x * d.x + d.y * d.y));
+        }
+    }
+    if (e.aState == 0x40) {
+        Vec3 d = e.pos - pt(e.aIdx);
+        wantYaw = yawOf(d);
+        if (std::fabs(wrapAngle(wantYaw - e.yaw)) / kU < 200.f) e.aState = 0x20;
+    }
+    auto drive = [&](int dirStep) {
+        Vec3 wp = pt(e.aIdx);
+        Vec3 d = wp - e.pos;
+        if (e.goOnGround) d.z = 0;
+        float l = std::sqrt(dot(d, d));
+        float stepLen = speed * ticks * unitScale_;
+        want = l > 1e-4f ? d * (speed / l) : Vec3{};
+        wantYaw = dirStep > 0 ? yawOf(d) : yawOf(d * -1.f);
+        if (l <= stepLen) {
+            want = ticks > 0 ? d * (1.f / (ticks * unitScale_)) : Vec3{};
+            e.aIdx += dirStep;
+            return true;
+        }
+        return false;
+    };
+    if (e.aState == 8) {
+        if (drive(1) && e.aIdx >= int(P.size())) { e.aState = 0x10; e.aTimer = float(e.hiShootT); e.aIdx = int(P.size()) - 2; }
+    } else if (e.aState == 0x20) {
+        if (drive(-1) && e.aIdx < 0) { e.aState = 2; e.aIdx = 1; e.aTimer = float(e.hiWaitT); }
+    }
+    e.state = e.aState == 2 ? Idle : Attack;
+    if (!e.goOnGround) {
+        want.z = std::clamp(want.z, -200.f, 200.f);
+        wantPitch = (e.aState == 0x10) ? std::clamp(wantPitch, -400.f * kU, 400.f * kU) : 0.f;
+        e.pitch = turnToward(e.pitch, wantPitch, rot, ticks);
+    }
+    e.yaw = turnToward(e.yaw, wantYaw, rot, ticks);
+    e.gVel = want;
+    Vec3 step = want * (ticks * unitScale_);
+    if (dot(step, step) < 1e-10f) return;
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    e.pos = e.pos + step;
+    e.drift = want * (kTick * unitScale_);
+}
+
+// TUNNELPATH (0x84b4c): the points of its PATH form a graph (neighbours along the path; points
+// within 7 units are merged, 0x88a88). A unit walks node to node: 4 picks the next free node -
+// with tu_free_go % a random one, otherwise the neighbour that gets closer to the player but not
+// within tu_min_radius, or, when the player is already that close, one that leads away from him
+// (cos < 0.4; tu_escape_back: driving backwards). 2 drives there (turning on the spot while the
+// heading is off by more than tu_turn_before_go; strict_path: exact straight line), 8 stays
+// tu_shoot_t ticks facing the player (tu_turn_to_enemy). Woken by the player inside the
+// PATHACTIVATIONAREA box or an alert. Always fires.
+EnemySystem::TunnelGraph& EnemySystem::graphFor(const std::vector<PathPoint>* path) {
+    auto it = graphs_.find(path);
+    if (it != graphs_.end()) return it->second;
+    TunnelGraph& g = graphs_[path];
+    const size_t n = path->size();
+    std::vector<int> canon(n);
+    std::vector<Vec3> pts(n);
+    for (size_t i = 0; i < n; i++) pts[i] = {(*path)[i].pos[0] * unitScale_, (*path)[i].pos[1] * unitScale_, (*path)[i].pos[2] * unitScale_};
+    for (size_t i = 0; i < n; i++) {
+        canon[i] = int(i);
+        for (size_t j = 0; j < i; j++) { if (canon[j] != int(j)) continue; Vec3 d = pts[i] - pts[j]; if (dot(d, d) < 7.f * 7.f) { canon[i] = int(j); break; } }
+    }
+    std::vector<int> id(n, -1);
+    for (size_t i = 0; i < n; i++) if (canon[i] == int(i)) { id[i] = int(g.pos.size()); g.pos.push_back(pts[i]); }
+    g.nb.resize(g.pos.size()); g.occ.assign(g.pos.size(), 0);
+    auto link = [&](int a, int b) { if (a == b) return; for (int x : g.nb[size_t(a)]) if (x == b) return; g.nb[size_t(a)].push_back(b); };
+    for (size_t i = 0; i + 1 < n; i++) { int a = id[size_t(canon[i])], b = id[size_t(canon[i + 1])]; link(a, b); link(b, a); }
+    return g;
+}
+
+void EnemySystem::tunnelAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    const float rot = std::max(e.rotSpeed, 1.f);
+    if (e.alertT > 0) e.alertT -= ticks;
+    bool hit = e.wasHit; e.wasHit = false;
+    if (hit) { e.alertT = 350; groundAlert(e); }
+    if (!e.path || e.path->empty()) { e.state = Idle; return; }
+    TunnelGraph& g = graphFor(e.path);
+    if (e.tNode < 0) {       // start at the nearest node
+        float best = 1e30f;
+        for (size_t i = 0; i < g.pos.size(); i++) { Vec3 d = g.pos[i] - e.pos; float d2 = dot(d, d); if (d2 < best && !g.occ[i]) { best = d2; e.tNode = int(i); } }
+        if (e.tNode < 0) e.tNode = 0;
+        g.occ[size_t(e.tNode)] = 1;
+        e.aState = 0;
+    }
+    const bool woke = (playerAlive && inBox2(e.pos, player, e.pathActivation)) || e.alertT > 0;
+    float speed = e.rawSpeed;
+    Vec3 want{};
+    if (e.aState == 0 && woke) e.aState = 4;
+    if (e.aState == 2) {
+        Vec3 node = g.pos[size_t(e.tNode)];
+        Vec3 d = node - e.pos;
+        if (e.goOnGround) d.z = 0;                       // height follows the ground
+        float dist = std::sqrt(dot(d, d));
+        Vec3 face = e.tBack ? d * -1.f : d;
+        e.yaw = turnToward(e.yaw, yawOf(face), rot, ticks);
+        if (!e.goOnGround) e.pitch = turnToward(e.pitch, std::clamp(std::atan2(face.z, std::sqrt(face.x * face.x + face.y * face.y)), -1023.f * kU, 1023.f * kU), rot, ticks);
+        if (!e.strictPath) {
+            Vec3 nose{-std::sin(e.yaw) * std::cos(e.pitch), std::cos(e.yaw) * std::cos(e.pitch), std::sin(e.pitch)};
+            want = nose * (e.tBack ? -speed : speed);
+        } else if (dist > 1e-4f) want = d * (speed / dist);
+        if (std::fabs(wrapAngle(yawOf(face) - e.yaw)) / kU > e.tuTurnBefore) want = {};
+        bool arrived = e.strictPath ? dist <= speed * ticks * unitScale_ : dist < 10.f;
+        if (arrived) {
+            if (e.strictPath && ticks > 0) want = d * (1.f / (ticks * unitScale_));
+            e.aState = 8; e.aTimer = float(e.tuShootT);
+        }
+    }
+    if (e.aState == 8 && woke) {
+        if (e.aTimer < 0) e.aState = 4;
+        else {
+            if (e.tuTurnToEnemy) {
+                Vec3 d = player - e.pos;
+                e.yaw = turnToward(e.yaw, yawOf(d), rot, ticks);
+                if (!e.goOnGround) e.pitch = turnToward(e.pitch, std::clamp(std::atan2(d.z, std::sqrt(d.x * d.x + d.y * d.y)), -512.f * kU, 512.f * kU), rot, ticks);
+            }
+            want = {};
+            e.aTimer -= ticks;
+        }
+    }
+    if (e.aState == 4) {
+        const auto& nbs = g.nb[size_t(e.tNode)];
+        Vec3 dp = player - e.pos;
+        float pd = std::sqrt(dot(dp, dp));
+        int pick = -1; bool back = false;
+        if (int(nextRnd() % 100) < e.tuFreeGo) {
+            if (!nbs.empty()) { int c = nbs[nextRnd() % nbs.size()]; if (!g.occ[size_t(c)]) pick = c; }
+        } else {
+            float bestD = pd, bestCos = 1.f;
+            for (int c : nbs) {
+                if (g.occ[size_t(c)]) continue;
+                Vec3 dn = g.pos[size_t(c)] - player;
+                float nd = std::sqrt(dot(dn, dn));
+                if (e.tuMinR < pd) { if (nd < bestD && nd > e.tuMinR) { pick = c; bestD = nd; } }
+                else if (nd > bestD) {
+                    float cs = nd > 0 && pd > 0 ? dot(dp, dn) / (nd * pd) : 1.f;
+                    if (cs < bestCos && cs < 0.4f) { pick = c; bestD = nd; bestCos = cs; back = e.strictPath; }
+                }
+            }
+        }
+        if (pick < 0) { e.aState = 8; e.aTimer = 50; }
+        else { g.occ[size_t(e.tNode)] = 0; e.tNode = pick; g.occ[size_t(pick)] = 1; e.aState = 2; e.tBack = back; }
+    }
+    e.state = e.aState == 0 ? Idle : Attack;
+    if (!e.strictPath) {
+        e.gVel.x = approachAxis(e.gVel.x, want.x, e.accel, e.brake, ticks);
+        e.gVel.y = approachAxis(e.gVel.y, want.y, e.accel, e.brake, ticks);
+        e.gVel.z = approachAxis(e.gVel.z, want.z, e.accel, e.brake, ticks);
+    } else {
+        e.gVel = want;
+        if (e.goOnGround) e.gVel.z = std::clamp(e.gVel.z, -200.f, 200.f);
+    }
+    Vec3 step = e.gVel * (ticks * unitScale_);
+    if (dot(step, step) < 1e-10f) return;
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    e.pos = e.pos + step;
+    e.drift = e.gVel * (kTick * unitScale_);
+}
+
+// MARS_ENEMY (0x85e44): flies its PATH straight from point to point (reached within 3 radius),
+// then hovers (8, fires only here). Closer than panther_min_r or hit: 2 dash in a random
+// direction (vertical +-speed/8) for 50 (hit: 100) ticks; farther than panther_max_r: 0x10 dash
+// at the player for 50 ticks. Stays between 10 below and 50 above the player's height.
+void EnemySystem::marsAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    float speed = e.rawSpeed;
+    bool hit = e.wasHit; e.wasHit = false;
+    if (e.waitT > 0) { e.waitT -= ticks; if (e.waitT < 0) e.waitT = 0; e.gVel = {}; return; }
+    const auto* P = e.path && !e.path->empty() && !e.pathDone ? e.path : nullptr;
+    bool onPath = false;
+    Vec3 want{};
+    if (P) {
+        if (!e.pathStarted) {
+            Vec3 f{(*P)[0].pos[0] * unitScale_, (*P)[0].pos[1] * unitScale_, (*P)[0].pos[2] * unitScale_};
+            Vec3 d = f - player;
+            if (std::fabs(d.x) < e.pathActivation && std::fabs(d.y) < e.pathActivation && std::fabs(d.z) < e.pathActivation / 2) e.pathStarted = true;
+            else if (!e.hitAct) return;
+        }
+        if (e.pathIdx >= P->size()) { if (P->back().flag & 8) e.pathIdx = 0; else { e.pathDone = true; e.pathEnd = true; } }
+        if (!e.pathDone) {
+            const PathPoint& pp = (*P)[e.pathIdx];
+            if (pp.flag & 1) speed /= 2;
+            if (pp.flag & 0x10) speed = float(pp.speed);
+            if (pp.flag & 2) speed *= 2;
+            Vec3 wp{pp.pos[0] * unitScale_, pp.pos[1] * unitScale_, pp.pos[2] * unitScale_};
+            Vec3 d = wp - e.pos; float l = std::sqrt(dot(d, d));
+            if (l > 1e-4f) want = d * (speed / l);
+            float r = 3 * e.radius;
+            if (std::fabs(d.x) < r && std::fabs(d.y) < r && std::fabs(d.z) < r) { e.pathIdx++; if (pp.time > 0) e.waitT = float(pp.time); }
+            onPath = true; e.state = OnPath; e.gs = 8;
+        }
+    }
+    if (!onPath) {
+        e.state = Attack;
+        Vec3 dp = player - e.pos; float dist = std::sqrt(dot(dp, dp));
+        if (e.gs == 0) e.gs = 8;
+        want = e.gWant;
+        if (e.gs == 8) {
+            want = {};
+            if (dist < e.pMin) { e.gs = 2; e.gTimer = 50; }
+            if (dist > e.pMax) { e.gs = 0x10; e.gTimer = 50; }
+            if (hit) { e.gs = 2; e.gTimer = 100; }
+        }
+        if (e.gs & 0x10) { if (dist > 0) want = dp * (speed / dist); e.gs = 4; }
+        if (e.gs & 2) {
+            float a = float(nextRnd() % 4096) * kU;
+            want = {-std::sin(a) * speed, std::cos(a) * speed, speed > 0 ? speed / 8 - float(int(nextRnd()) % int(std::max(1.f, speed))) / 4 : 0};
+            e.gs = 4;
+        }
+        if (e.gs & 4) {
+            if (e.gTimer < 0) e.gs = 0;
+            e.gTimer -= ticks;
+            if (e.collided) { e.gs = 2; e.collided = false; }
+        }
+        e.gWant = want;
+        if (dot(dp, dp) > 0) e.yaw = turnToward(e.yaw, yawOf(dp), std::max(e.rotSpeed, 10.f), ticks);
+    }
+    e.gVel.x = approachAxis(e.gVel.x, want.x, e.accel, e.brake, ticks);
+    e.gVel.y = approachAxis(e.gVel.y, want.y, e.accel, e.brake, ticks);
+    e.gVel.z = approachAxis(e.gVel.z, want.z, e.accel, e.brake, ticks);
+    Vec3 next = e.pos + e.gVel * (ticks * unitScale_);
+    if (!onPath) {
+        if (next.z < player.z - 10.f) { next.z = player.z - 10.f; if (e.gs & 8) { e.gs = 2; e.gTimer = 50; } }
+        if (next.z > player.z + 50.f) { e.gVel.z = 0; next.z = e.pos.z; }
+    }
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    Vec3 hp; int owner = -1;
+    float g = coll_->groundBelow(next + Vec3{0, 0, 3});
+    if (coll_->raycast(e.pos, next, hp, owner) || (g > -1e8f && next.z < g + 2.f)) { e.collided = true; e.gVel = {}; e.gWant = {}; return; }
+    e.pos = next;
+    e.drift = e.gVel * (kTick * unitScale_);
+}
+
+// SPIDER_ENEMY / SPIDER360_ENEMY (0x77534): legged walkers. PATH first (2D, point within 2 radius).
+// Then, while the player is inside the ACTIVATIONAREA box, every segment (100 ticks) a new goal:
+// the player (+ jitter); below 2001 hit points it runs away (50 ticks); closer than ~32 units it
+// backs off with up to 3x speed (5 ticks). Hits: SPIDER360 (flag 8) turns by a random angle for
+// 64..256 ticks. Outside the box it walks back to where it started. Speed eases towards 'speed'
+// by ticks*24/512 per frame. Always fires.
+void EnemySystem::spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    const float rot = std::max(e.rotSpeed, 1.f);
+    bool hit = e.wasHit; e.wasHit = false;
+    if (e.waitT > 0) { e.waitT -= ticks; if (e.waitT < 0) e.waitT = 0; return; }
+    float speed = e.rawSpeed;
+    Vec3 goal = e.pos; bool haveGoal = false;
+    Vec3 wp;
+    float pathSpeed = speed, pathRot = e.rotSpeed;
+    if (groundPath(e, player, ticks, pathSpeed, pathRot, wp)) {
+        e.state = OnPath;
+        if (e.waitT > 0) return;
+        goal = wp; haveGoal = true; speed = pathSpeed;
+        e.gTimer = 0;
+    } else {
+        const bool woke = playerAlive && (inBox2(e.pos, player, e.actBox) || e.hitAct);
+        e.state = woke ? Attack : Idle;
+        if (!woke) {
+            Vec3 d = e.home - e.pos; d.z = 0;
+            if (std::fabs(d.x) >= 2 * e.radius || std::fabs(d.y) >= 2 * e.radius) { goal = e.home; haveGoal = true; }
+            e.gTimer = 0;
+        } else {
+            e.gTimer -= ticks;
+            if (hit && (e.spFlags & 8)) { e.gTargetYaw = wrapAngle(e.yaw + (float(int(nextRnd() % 1001) + 500) * ((nextRnd() & 1) ? 1.f : -1.f)) * kU); e.gTimer = float(int(nextRnd() % 193) + 64); e.gs = 3; }
+            if (e.gTimer <= 0) {
+                const Combat::Target* tg = combat_->target(e.wi);
+                Vec3 jitter{float(int(nextRnd() % 2001) - 1000) * unitScale_ * 10.f, float(int(nextRnd() % 2001) - 1000) * unitScale_ * 10.f, 0};
+                Vec3 pj = player + jitter;
+                if (tg && tg->hp < 2001.f) { e.gWant = e.pos * 3.f - pj * 2.f; e.gTimer = 50; e.gs = 1; }     // run away
+                else { e.gWant = pj; e.gTimer = 100; e.gs = 0; }
+                Vec3 dd = e.pos - player; dd.z = 0;
+                if (dot(dd, dd) < 32.f * 32.f) {                                                        // too close: back off fast
+                    e.gWant = e.pos + dd * 2.f;
+                    speed += (1.f - std::sqrt(dot(dd, dd)) / 32.f) * speed * 2.f;
+                    e.gTimer = 5; e.gs = 2;
+                }
+            }
+            if (e.gs == 3) { goal = e.pos + Vec3{-std::sin(e.gTargetYaw), std::cos(e.gTargetYaw), 0} * 50.f; }
+            else goal = e.gWant;
+            haveGoal = true;
+        }
+    }
+    float want = haveGoal ? speed : 0.f;
+    e.spSpeed += (want - e.spSpeed) * std::min(1.f, ticks * 24.f / 512.f);
+    if (haveGoal) { Vec3 d = goal - e.pos; d.z = 0; if (dot(d, d) > 1e-4f) e.yaw = turnToward(e.yaw, yawOf(d), rot, ticks); }
+    Vec3 fwd{-std::sin(e.yaw), std::cos(e.yaw), 0};
+    Vec3 step = fwd * (e.spSpeed * ticks * unitScale_);
+    if (dot(step, step) < 1e-10f) return;
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    Vec3 hp; int owner = -1;
+    if (coll_->raycast(e.pos + Vec3{0, 0, 3.f}, e.pos + step + Vec3{0, 0, 3.f} + fwd * (e.radius * 0.7f), hp, owner)) {
+        e.yaw = wrapAngle(e.yaw + rot * ticks * kU); return;
+    }
+    e.pos = e.pos + step;
+    e.anim += ticks;
+}
+
+// TERROR_GOD_ENEMY (dispatcher case 0x5f): counter tgT runs 0..terror_not_trans_t, then jumps to
+// -terror_trans_t; below 0 the alternative (cloaked) model is shown - drawn here as a flicker and
+// immune to hits. Near both ends of the visible phase it flickers randomly. The gun fires only
+// while 0 < tgT < not_trans_t - 100. It bobs: sinks (-100/tick target) for 200 ticks, then rises
+// until above its start height. Rockets: a counter runs to terror_rocket_t + 200 and fires at
+// rocket_t - 70, rocket_t and rocket_t + 70 when the player is inside the SHOOTACTIVATIONAREA box.
+void EnemySystem::terrorAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    e.state = Attack;
+    e.tgT += ticks;
+    if (e.tgT > float(e.tgNotTransT)) e.tgT = -float(e.tgTransT);
+    bool cloak = e.tgT < 0;
+    bool look = cloak;
+    if (e.tgT > 0 && e.tgT < 100 && float(nextRnd() % 100) > e.tgT) look = true;
+    if (e.tgT > float(e.tgNotTransT) - 100 && float(nextRnd() % 100) < e.tgT - float(e.tgNotTransT - 100)) look = true;
+    e.cloaked = cloak;
+    combat_->setShielded(e.wi, cloak);
+    {   // the whole body turns to the player (it has no separate turret)
+        Vec3 dp = player - e.pos;
+        if (playerAlive && !cloak) e.yaw = turnToward(e.yaw, yawOf(dp), std::max(e.turretRate, 4.f), ticks);
+    }
+    if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->hidden = look && (int(e.tgT * 0.5f) & 1);
+    // bobbing
+    if (e.tgBob < 0 && e.pos.z > e.startZ) e.tgBob = 200;
+    float wantVz = e.tgBob < 0 ? 100.f : -100.f;
+    e.tgVz = approachAxis(e.tgVz, wantVz, std::max(e.accel, 1.f), std::max(e.brake, 1.f), ticks);
+    e.tgBob -= ticks;
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    e.pos.z += e.tgVz * ticks * unitScale_;
+    // rockets
+    const float prev = e.tgRocket;
+    if (!cloak || e.tgRocket > float(e.tgRocketT)) e.tgRocket += ticks;
+    if (e.tgRocket > float(e.tgRocketT + 200)) e.tgRocket = 0;
+    Vec3 d = player - e.pos;
+    bool inShoot = std::fabs(d.x) < e.shootRange && std::fabs(d.y) < e.shootRange && std::fabs(d.z) < e.shootRange / 2;
+    for (int k = -1; k <= 1; k++) {
+        float at = float(e.tgRocketT + 70 * k);
+        if (prev < at && e.tgRocket >= at && playerAlive && inShoot) {
+            Vec3 mz = e.pos + Vec3{0, 0, e.radius * 0.5f};
+            Vec3 hp; int owner = -1;
+            if (!coll_->raycast(mz, player, hp, owner)) combat_->fireEnemy(mz, normalize(player - mz), e.shotSpeed * 0.7f, true, 1000.f);
+        }
+    }
+}
+
+// IMPERATOR_ENEMY (dispatcher case 100): while the player is inside the SHOOTACTIVATIONAREA box a
+// counter runs; imper_smoke_t..imper_beam_t: smoke at the barrel; imper_beam_t..imper_beam_end_t:
+// the beam (IMPERATOR_BEAM) along the gun; after imper_end_t it starts again. The normal gun only
+// fires before imper_beam_t.
+void EnemySystem::imperatorAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    const float ticks = dt * kTick;
+    e.state = Attack;
+    e.beamOn = false;
+    Vec3 d = player - e.pos;
+    bool inShoot = playerAlive && std::fabs(d.x) < e.shootRange && std::fabs(d.y) < e.shootRange && std::fabs(d.z) < e.shootRange / 2;
+    if (!inShoot) return;
+    const float prev = e.imC;
+    e.imC += ticks;
+    Vec3 dir{-std::sin(e.aimYaw) * std::cos(e.aimPitch), std::cos(e.aimYaw) * std::cos(e.aimPitch), std::sin(e.aimPitch)};
+    Vec3 mz = e.pos + Vec3{0, 0, std::max(1.5f, e.radius * 0.3f)} + dir * std::max(2.f, e.radius * 0.5f);
+    if (e.imC > float(e.imSmokeT) && e.imC < float(e.imBeamT)) {
+        if (int(prev / 8) != int(e.imC / 8)) combat_->smokePuff(mz, 2.f);
+    } else if (e.imC >= float(e.imBeamT) && e.imC < float(e.imBeamEndT)) {
+        e.beamOn = true;
+        // the beam runs along the gun until it hits something; the player takes damage inside it
+        float len = std::min(e.shootRange * 1.5f, 600.f);
+        Vec3 end = mz + dir * len, hp; int owner = -1;
+        if (coll_->raycast(mz, end, hp, owner)) end = hp;
+        Vec3 seg = end - mz; float sl = std::sqrt(dot(seg, seg));
+        for (float t = 0; t < sl; t += 6.f) combat_->firePuff(mz + seg * (t / std::max(sl, 1e-3f)), 1.5f);
+        float tproj = std::clamp(dot(player - mz, seg) / std::max(sl * sl, 1e-3f), 0.f, 1.f);
+        Vec3 closest = mz + seg * tproj, off = player - closest;
+        if (dot(off, off) < 5.f * 5.f) combat_->damagePlayer(15.f * ticks);
+    }
+    if (e.imC > float(e.imEndT)) e.imC = 0;
+}
+
+// MOVINGWALL / BLOCK_ENEMY (0x85854): when the player enters the PATHACTIVATIONAREA box (path of
+// at least 2 points) the object moves along its path at 'speed' units per tick, point to point;
+// at the end it turns back if the last point has flag 8 (ping-pong), otherwise it stays. The
+// collision triangles move with it (lifts, gates, trains, crushing ceilings).
+void EnemySystem::moverAI(Enemy& e, Vec3 player, float dt) {
+    const float ticks = dt * kTick;
+    if (!e.path || e.path->size() < 2) return;
+    const auto& P = *e.path;
+    if (e.mvState == 0 && inBox2(e.pos, player, e.pathActivation)) { e.mvState = 1; e.mvIdx = 0; e.mvDir = 1; }
+    if (e.mvState != 1) return;
+    Vec3 wp{P[size_t(e.mvIdx)].pos[0] * unitScale_, P[size_t(e.mvIdx)].pos[1] * unitScale_, P[size_t(e.mvIdx)].pos[2] * unitScale_};
+    Vec3 d = wp - e.pos;
+    float dist = std::max(std::sqrt(dot(d, d)), 1e-4f);
+    float step = e.rawSpeed * ticks * unitScale_;
+    Vec3 next;
+    if (dist < step) {
+        next = wp;
+        bool atEnd = (e.mvDir == 1 && e.mvIdx == int(P.size()) - 1) || (e.mvDir == -1 && e.mvIdx == 0);
+        if (!atEnd) e.mvIdx += e.mvDir;
+        else if (P.back().flag & 8) e.mvDir = -e.mvDir;
+        else e.mvState = 2;
+    } else next = e.pos + d * (step / dist);
+    Vec3 delta = next - e.pos;
+    if (dot(delta, delta) > 0) {
+        coll_->moveOwner(e.wi, delta);
+        e.pos = next;
+        if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->pos = e.pos;
+    }
+    e.state = Attack;
+}
+
+void EnemySystem::sounds(Audio& audio, Vec3 listener, float dt, bool on) {
+    // 0x39757: units within the view range (per axis) whose sound is set; at most 16 loops run (0x571cc)
+    const float range = 450.f;
+    int running = 0;
+    for (Loop& l : loops_) {
+        int ei = byWorld_[size_t(l.wi)];
+        Vec3 pos = ei >= 0 ? enemies_[size_t(ei)].pos : l.last;
+        bool moving = dt > 0 && dot(pos - l.last, pos - l.last) > 1e-6f;
+        l.last = pos;
+        bool want = on && audio.ok();
+        if (want) {
+            const auto* t = combat_->target(l.wi);
+            if (t && !t->alive) want = false;
+            if (ei >= 0 && hiddenFromPlayer(enemies_[size_t(ei)])) want = false;
+            if (auto* in = renderer_->instanceForWorldObject(l.wi); in && in->hidden) want = false;
+            if (std::fabs(pos.x - listener.x) > range || std::fabs(pos.y - listener.y) > range || std::fabs(pos.z - listener.z) > range) want = false;
+            if (l.onlyMoving) { if (moving) l.stillT = 0; else l.stillT += dt; if (l.stillT > 0.2f) want = false; }
+            if (running >= 16) want = false;
+        }
+        if (!want) { if (l.voice) { audio.stop(l.voice); l.voice = 0; } continue; }
+        running++;
+        if (l.snd < 0) l.snd = audio.sound(l.name);
+        if (l.snd < 0) continue;
+        if (!l.voice) { l.voice = audio.playLoopAt(l.snd, pos, 1.f); if (std::getenv("XA_SNDDEBUG")) std::printf("loop sound %s for %d (voice %d)\n", l.name.c_str(), l.wi, l.voice); }
+        else audio.setVoicePos(l.voice, pos, 1.f);
+    }
+}
+
+bool EnemySystem::hiddenFromPlayer(const Enemy& e) const {
+    if (!e.enclosed) return false;                           // inside the rock: only shown when the player is in there too
+    Vec3 d = e.pos - lastPlayer_;
+    return dot(d, d) > 150.f * 150.f;
+}
+
+void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
+    if (dt > 0) { Vec3 v = (player - lastPlayer_) * (1.f / dt); if (dot(v, v) < 1e6f) playerVel_ = playerVel_ + (v - playerVel_) * std::min(1.f, dt * 15.f); }
+    lastPlayer_ = player;
+    static const char* trace = std::getenv("XA_TRACE");          // testing: XA_TRACE=worldIndex prints that unit once per second
+    static float traceT = 0;
+    if (trace && (traceT += dt) > 1.f) {
+        traceT = 0;
+        int wi = std::atoi(trace);
+        if (wi >= 0 && size_t(wi) < byWorld_.size() && byWorld_[size_t(wi)] >= 0) {
+            const Enemy& e = enemies_[size_t(byWorld_[size_t(wi)])];
+            Renderer::Instance* in = renderer_->instanceForWorldObject(wi);
+            float g = coll_->groundBelow(e.pos + Vec3{0, 0, 5});
+            std::printf("trace as 0x%x idx %d node %d ms 0x%x pitch %.2f roll %.2f kind %d gs 0x%x yaw %.2f vel %.0f,%.0f alert %.0f inact %d ws %d wi %d active %d moving %d state %d pos %.1f %.1f %.1f ground %.1f hidden %d path %zu/%zu end %d\n", e.aState, e.aIdx, e.tNode, e.mState, e.pitch, e.roll, int(e.kind), e.gs, e.yaw, e.gVel.x, e.gVel.y, e.alertT, int(e.gInactive), int(e.ws), wi, int(e.active), int(e.moving), int(e.state),
+                        e.pos.x, e.pos.y, e.pos.z, g, in ? int(in->hidden) : -1, e.pathIdx, e.path ? e.path->size() : 0, int(e.pathEnd));
+        }
+    }
+    for (Enemy& e : enemies_) {
+        if (!e.active) continue;
+        if (e.crashing) {
+            // ballistic fall with spin and a smoke trail until it hits the ground
+            e.vel.z -= 30.f * dt;
+            e.vel.x *= 1.f - 0.3f * dt; e.vel.y *= 1.f - 0.3f * dt;
+            e.yaw += e.spin * dt;
+            e.roll = std::min(e.roll + dt * 0.8f, 0.9f);
+            Vec3 next = e.pos + e.vel * dt;
+            Vec3 hit; int owner;
+            float g = coll_->groundBelow(e.pos + Vec3{0, 0, 2});
+            bool impact = coll_->raycast(e.pos, next, hit, owner) || (g > -1e8f && next.z <= g + 0.5f);
+            e.smokeT -= dt;
+            if (e.smokeT <= 0) { combat_->smokePuff(e.pos, 3.f); combat_->firePuff(e.pos, 2.f); e.smokeT = 0.06f; }
+            if (impact) {
+                e.crashing = false;
+                Vec3 at = (g > -1e8f) ? Vec3{next.x, next.y, std::max(g, std::min(next.z, e.pos.z))} : next;
+                if (coll_->raycast(e.pos, next, hit, owner)) at = hit;
+                if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->rot = Mat4::rotZ(e.yaw);
+                if (std::getenv("XA_DEBUG")) std::printf("crash impact %d at %.1f %.1f %.1f\n", e.wi, at.x, at.y, at.z);
+                combat_->finishWreck(e.wi, at);
+                continue;
+            }
+            e.pos = next;
+            e.animRate = std::max(0.15f, e.animRate - 0.35f * dt);
+            e.anim += dt * kTick * e.animRate;
+            if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) {
+                in->animTicks = e.anim;
+                in->pos = e.pos;
+                in->rot = Mat4::rotZ(e.yaw) * Mat4::rotY(e.roll) * Mat4::rotX(-e.roll * 0.5f);
+            }
+            continue;
+        }
+        const Combat::Target* tg = combat_->target(e.wi);
+        if (tg && (!tg->alive || !tg->active)) continue;
+        // being hit puts the unit into attack mode for a while (it then always shoots)
+        if (tg) { if (e.lastHp > 0 && tg->hp < e.lastHp) { e.alerted = e.cat == Air ? 0.f : 5.f; e.wasHit = true; Vec3 hd = player - e.pos; e.hitAct = true; e.hitActR = 1.5f * std::sqrt(dot(hd, hd)); } e.lastHp = tg->hp; }
+        if (e.hitAct && !inBox2(e.pos, player, e.hitActR)) e.hitAct = false;
+        if (e.alerted > 0) e.alerted -= dt;
+        Vec3 toP = player - e.pos;
+        float dist = std::sqrt(dot(toP, toP));
+
+        const bool attacking = playerAlive && dist < e.shootRange * 1.5f;      // gun follows the player
+        if (e.kind >= KBlitz && e.kind <= KBuggy) {
+            groundAI(e, player, playerAlive, dt);
+        } else if (e.kind == KDeathstorm) {
+            deathstormAI(e, player, playerAlive, dt);
+        } else if (e.kind == KMover) {
+            moverAI(e, player, dt);
+            continue;
+        } else if (e.kind == KTerror) {
+            terrorAI(e, player, playerAlive, dt);
+        } else if (e.kind == KImperator) {
+            imperatorAI(e, player, playerAlive, dt);
+        } else if (e.kind == KSpider) {
+            spiderAI(e, player, playerAlive, dt);
+        } else if (e.kind == KMars) {
+            marsAI(e, player, playerAlive, dt);
+        } else if (e.kind == KAmbush) {
+            ambushAI(e, player, playerAlive, dt);
+        } else if (e.kind == KTunnel) {
+            tunnelAI(e, player, playerAlive, dt);
+        } else if (e.kind == KFloh || e.kind == KKiller) {
+            mineAI(e, player, playerAlive, dt);
+            if (!e.active || (tg && !tg->alive)) continue;
+        } else if (e.kind == KMosquito) {
+            mosquitoAI(e, player, playerAlive, dt);
+            if (!e.active || (tg && !tg->alive)) continue;
+        } else {
+            // --- state changes
+            if (e.state == Idle && e.cat != Static) {
+                if (e.path && dist < std::max(e.pathActivation, e.activation)) e.state = OnPath;
+                else if (!e.path && dist < e.activation && e.speed > 0) e.state = Attack;
+            }
+            if (e.state == OnPath && e.pathEnd && e.cat == Air) e.state = Attack;
+
+            // --- movement
+            Vec3 target = e.pos; float speed = 0;
+            if (e.state == OnPath && e.path) {
+                const PathPoint& pp = (*e.path)[e.pathIdx];
+                target = {pp.pos[0] * unitScale_, pp.pos[1] * unitScale_, pp.pos[2] * unitScale_};
+                speed = (pp.flag & 0x10) ? float(pp.speed) * kTick * unitScale_ : e.speed;   // SPEED only counts with flag 0x10 (RE)
+                if (pp.flag & 1) speed *= 0.5f;
+                if (pp.flag & 2) speed *= 2.f;
+                Vec3 d = target - e.pos; if (e.cat == Ground) d.z = 0;
+                if (dot(d, d) < 9.f) {
+                    if (e.pathIdx + 1 < e.path->size()) e.pathIdx++;
+                    else { e.pathEnd = true; speed = 0; }
+                }
+                if (e.pathEnd) speed = 0;
+            } else if (e.state == Attack && playerAlive) {
+                if (e.cat == Air) {
+                    wespeThink(e, player, dist, dt);
+                    speed = e.speed;                       // movement is done by wespeMove below
+                } else if (dist > e.goodR) { target = player; speed = e.speed; }
+            }
+            if (e.cat == Air && e.state == Attack && playerAlive) {
+                if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+                wespeMove(e, player, dt);
+            } else if (speed > 0) {
+                if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+                Vec3 d = target - e.pos;
+                float wantYaw = std::atan2(-d.x, d.y);
+                float dy = wrapAngle(wantYaw - e.yaw);
+                float maxTurn = std::max(e.turn, 0.6f) * dt;
+                e.yaw += std::clamp(dy, -maxTurn, maxTurn);
+                Vec3 fwd{-std::sin(e.yaw), std::cos(e.yaw), 0};
+                e.pos = e.pos + fwd * (speed * dt * std::max(0.2f, std::cos(dy)));
+                e.drift = fwd * speed;
+                if (e.cat == Air) {
+                    float want = target.z;
+                    float g = coll_->groundBelow(e.pos + Vec3{0, 0, 200});
+                    if (g > -1e8f) want = std::max(want, g + e.hover);
+                    e.pos.z += std::clamp(want - e.pos.z, -speed * dt, speed * dt);
+                }
+            } else if (attacking && e.state == Attack && e.cat != Static && !e.hasTurret) {
+                // standing still: turn the hull towards the player
+                float wantYaw = std::atan2(-toP.x, toP.y);
+                e.yaw += std::clamp(wrapAngle(wantYaw - e.yaw), -std::max(e.turn, 0.6f) * dt, std::max(e.turn, 0.6f) * dt);
+                if (e.moving || e.cat == Air) {
+                    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+                }
+            }
+        }
+        if (e.cat == Ground && e.moving) {
+            // probe from just above the unit so bridges and overhangs are not taken as ground
+            float g = e.groundSnap ? coll_->groundBelow(e.pos + Vec3{0, 0, 5}) : -1e9f;
+            if (g > -1e8f) e.pos.z = g + e.groundOffset;
+        }
+        if (dt > 0) e.vel = (e.pos - e.prevPos) * (1.f / dt);
+        e.prevPos = e.pos;
+        // --- gun aim (RE 0x7c4d0). The gun is aimed at the intercept point of a shot with the
+        // player's current velocity (0x7c1fc). Turrets ("turm"/"rohr") approach that direction by
+        // diff * clamp(turm_rotate_speed * ticks, 2, 480) / 512 per frame (0x73a10); units without a
+        // turret aim with their hull.
+        const float hullYaw = (e.moving || e.cat == Air) ? e.yaw : e.homeYaw;
+        Vec3 aimPoint = player;
+        {
+            Vec3 mz = e.pos + Vec3{0, 0, 2.f};
+            float sp = std::max(e.shotSpeed, 1.f);
+            Vec3 rel = player - mz;
+            // solve |rel + v t| = sp t
+            float a = dot(playerVel_, playerVel_) - sp * sp, b = 2.f * dot(rel, playerVel_), c = dot(rel, rel);
+            float t = -1;
+            if (std::fabs(a) < 1e-4f) t = b != 0 ? -c / b : -1;
+            else { float disc = b * b - 4 * a * c; if (disc >= 0) { float r1 = (-b - std::sqrt(disc)) / (2 * a), r2 = (-b + std::sqrt(disc)) / (2 * a); t = r1 > 0 ? (r2 > 0 ? std::min(r1, r2) : r1) : r2; } }
+            if (t > 0 && t < 10.f) aimPoint = player + playerVel_ * t;
+        }
+        if (attacking) {
+            Vec3 mz = e.pos + Vec3{0, 0, 2.f};
+            Vec3 tp = aimPoint - mz;
+            float wantYaw = std::atan2(-tp.x, tp.y);
+            float wantPitch = std::atan2(tp.z, std::sqrt(tp.x * tp.x + tp.y * tp.y));
+            if (e.hasTurret) {
+                float k = std::min(1.f, std::clamp(e.turretRate * dt * kTick, 2.f, 480.f) / 512.f);
+                e.aimYaw += wrapAngle(wantYaw - e.aimYaw) * k;
+                // minalpha / maxalpha limit the gun; out of reach sets 0x1000 (0x7cbf6), which makes the PANTHER move
+                e.cantAim = wantPitch < e.minAlpha * kU || wantPitch > e.maxAlpha * kU;
+                e.aimPitch += (std::clamp(wantPitch, e.minAlpha * kU, e.maxAlpha * kU) - e.aimPitch) * k;
+            } else {
+                e.aimYaw = hullYaw;
+                e.aimPitch += (wantPitch - e.aimPitch) * std::min(1.f, dt * 4.f);
+            }
+        }
+        if (e.cat == Air && e.kind != KMosquito && e.kind != KDeathstorm && e.kind != KFloh && e.kind != KKiller && e.kind != KAmbush && e.kind != KTunnel && e.kind != KMars) {
+            // bank into the sideways drift, nose down when flying forward
+            Vec3 fwd{-std::sin(e.yaw), std::cos(e.yaw), 0}, right{std::cos(e.yaw), std::sin(e.yaw), 0};
+            float wantRoll = std::clamp(dot(e.drift, right) / std::max(e.speed, 1.f) * 0.35f, -0.4f, 0.4f);
+            float wantPitchB = std::clamp(-dot(e.drift, fwd) / std::max(e.speed, 1.f) * 0.25f, -0.3f, 0.3f);
+            e.roll += (wantRoll - e.roll) * std::min(1.f, dt * 3.f);
+            e.pitch += (wantPitchB - e.pitch) * std::min(1.f, dt * 3.f);
+        }
+        if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) {
+            if (e.moving) {
+                in->pos = e.pos;
+                in->rot = e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw);
+            } else if (e.cat == Static) in->pos = e.pos;
+            if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - hullYaw); in->aimPitch = e.aimPitch; }
+        }
+
+        // --- shooting (RE 0x7c4d0): a shot every shoot_salven ticks while the gun points at the
+        // aim point (yaw within 64/4096, pitch within 128/4096 of a turn); after shoot_number shots
+        // a pause of not_shoot_t ticks. Turrets/buildings fire whenever the player is in range;
+        // vehicles when attacking or, otherwise, with a chance of shoot_random/1000 per tick.
+        if (!e.armed || !playerAlive || dist > e.shootRange) continue;
+        const float ticks = dt * kTick;
+        if (e.pauseLeft > 0) { e.pauseLeft -= ticks; if (e.pauseLeft > 0) continue; e.burst = 0; }
+        // WESPE (dispatcher 0x88184 case 0x5c): always shoots while aiming (0x100) or backing off (0x200)
+        bool allowed = e.cat == Static || e.alerted > 0 ||
+                       (e.cat == Air ? (e.ws == WAim || e.ws == WRetreat) : e.state == Attack);
+        if (e.kind == KMosquito) allowed = e.mState == 0x10 && !e.mOnPath;
+        if (e.kind == KDeathstorm) { if (e.noShootPoint || e.waitT > 0) continue; allowed = !e.gInactive || e.state == OnPath; }   // dispatcher case 0x5d: only on the attack run
+        if (e.kind == KMars) allowed = e.gs == 8 && e.state != OnPath;           // case 0x73: only while hovering
+        if (e.kind == KTerror) allowed = e.tgT > 0 && e.tgT < float(e.tgNotTransT - 100);
+        if (e.kind == KImperator) allowed = e.imC <= float(e.imBeamT);
+        if (e.kind == KTunnel || e.kind == KSpider) { if (e.noShootPoint) continue; allowed = true; }                                   // case 0x79: always
+        if (e.kind == KAmbush) allowed = e.aState == 0x10 || ((e.aState & 0x22) && e.alertT > 0 && !e.noWaitShoot);   // case 0x78
+        if (e.kind >= KBlitz && e.kind <= KBuggy) {
+            // dispatcher 0x88184: no fire at waypoints with flag 4 or while waiting; PANTHER always fires,
+            // BLITZ / BUGGY on their path, when alerted, while standing (state 2) or by shoot_random
+            if (e.noShootPoint || e.waitT > 0) continue;
+            allowed = e.kind == KPanther ? !e.gInactive || e.state == OnPath
+                                         : (e.pathStarted && !e.pathDone) || e.alertT > 0 || (e.gs & 2) != 0;
+            if (e.kind == KBuggy && e.gInactive && e.state != OnPath) continue;
+        }
+        if (!allowed) { e.randAcc += float(e.shootRandom) * ticks; if (e.randAcc >= 1000.f) { e.randAcc = 0; allowed = true; } }
+        if (!allowed) continue;
+        e.intervalLeft -= ticks;
+        if (e.intervalLeft > 0) continue;
+        {
+            Vec3 mz = e.pos + Vec3{0, 0, 2.f};
+            Vec3 tp = aimPoint - mz;
+            float yawErr = std::fabs(wrapAngle(std::atan2(-tp.x, tp.y) - e.aimYaw));
+            float pitchErr = std::fabs(std::atan2(tp.z, std::sqrt(tp.x * tp.x + tp.y * tp.y)) - e.aimPitch);
+            const float unit = kTwoPi / 4096.f;
+            static const int dbgWi = std::getenv("XA_TRACE") ? std::atoi(std::getenv("XA_TRACE")) : -1;
+            if (e.wi == dbgWi) std::printf("aimgate yawErr %.0f pitchErr %.0f\n", yawErr / unit, pitchErr / unit);
+            if (e.kind != KBuggy && (yawErr > 64.f * unit || pitchErr > 128.f * unit)) continue;
+        }
+        e.intervalLeft = float(std::max(1, e.interval));
+        Vec3 aimDir{-std::sin(e.aimYaw) * std::cos(e.aimPitch), std::cos(e.aimYaw) * std::cos(e.aimPitch), std::sin(e.aimPitch)};
+        Vec3 muzzle = e.pos + Vec3{0, 0, std::max(1.5f, (tg ? tg->radius : 4.f) * 0.3f)} + aimDir * std::max(2.f, (tg ? tg->radius : 4.f) * 0.5f);
+        Vec3 hit; int owner;
+        if (coll_->raycast(muzzle, aimPoint, hit, owner)) { static const int dw = std::getenv("XA_TRACE") ? std::atoi(std::getenv("XA_TRACE")) : -1; if (e.wi == dw) std::printf("los blocked owner %d at %.0f %.0f %.0f\n", owner, hit.x, hit.y, hit.z); continue; }            // no line of sight
+        Vec3 dir = normalize(aimPoint - muzzle);
+        combat_->fireEnemy(muzzle + dir * 1.f, dir, e.rockets ? e.shotSpeed * 0.7f : e.shotSpeed, e.rockets, e.shotDamage);   // ENEMY.DEF cause_damage
+        if (std::getenv("XA_DEBUG")) std::printf("shot %d interval %d burst %d/%d pause %d dmg %.0f\n", e.wi, e.interval, e.burst + 1, e.shootNumber, e.notShootT, e.shotDamage);
+        if (e.shootNumber > 0 && ++e.burst >= e.shootNumber) { e.pauseLeft = float(e.notShootT); e.burst = 0; }
+    }
+}
+
+} // namespace xa

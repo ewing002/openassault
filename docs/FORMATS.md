@@ -1,0 +1,415 @@
+# Extreme Assault (1997) – visszafejtett fájlformátumok
+
+Minden többbájtos érték little-endian. A koordináták egész számok („game unit”), a Z tengely felfelé mutat.
+
+## Szöveges fájlok (*.TYP, *.DEF, *.SCR …)
+Bájtonként XOR 0xFF (bitenkénti NOT). A `3DI` / `[` kezdetű fájlok sima szövegek.
+
+## TEXTURES\TEXTURE.DIR / TEXTURE.LIB
+A DIR szöveges, soronként: `név  2  index  offset  méret  időbélyeg`. A LIB-ben egy textúra kétféle lehet:
+* 131072 bájt: nyers 256×256-os RGB565,
+* `VISN` fejléces, tömörített kép (lásd lent).
+
+### VISN (JPEG-szerű kodek, `src/assets/visn.cpp`)
+```
+0  "VISN"
+4  u16 szélesség, u16 magasság
+8  u8 minőség (1..100, JPEG-skála)
+9  u8 formátum (2 = 8×8 blokk, 4:4:4)
+10 bitfolyam: 16 bites LE szavak, MSB-től olvasva
+```
+* Két kanonikus Huffman-tábla (Cb/Cr és Y). A kódhosszakat egy fix, 17 szimbólumos metatábla kódolja (delta + nulla-futam).
+* Blokkonként: 6 bit = AC-együtthatók száma, 12 bit = DC−0x800, utána AC-szimbólumok cikcakk sorrendben. Szimbólum ≤ 0x74: érték = sym−0x3A; 0x75–0x80: (sym−0x74) bites előjeles érték.
+* Kvantálás: a szabványos JPEG luma/chroma táblák a minőséggel skálázva, AAN-szorzókkal; AAN IDCT, majd >>3.
+* Sorrend 8×8-as egységenként: Cb, Cr, Y. YCbCr→RGB565 együtthatók: 1.402, −0.34414, −0.71414, 1.772.
+* A C++ port mind a 138 LEVEL01-es textúrán bitre azonos az eredeti asm rutinnal (unicorn emulátorral ellenőrizve).
+
+## OBJECTS\PROTOTYP.DIN / PROTOTYP.BIN
+DIN: 18 bájtos bejegyzések: `char név[14]`, `u32 offset a BIN-ben`.
+
+Objektum a BIN-ben:
+```
+0x00 s32 sugár
+0x04 s32 minX,maxX,minY,maxY,minZ,maxZ
+0x32 chunk-lista: (u16 tag, s32 érték) … 0xFFFF-ig
+```
+Az offsetek az érték mezőhöz képest relatívak, és visszamutathatnak más objektumokba is (a LOD-ok megosztják az adatot).
+
+| tag | jelentés |
+|-----|----------|
+| 0x00 | csúcsblokk az aktuális alkatrészhez: `u16 n`, n × `s32 x,y,z` (a pivothoz képest) |
+| 0x04 | normáltábla: `u16 n`, n × `s16 x,y,z` (1.0 = 16384) |
+| 0x14 | poligon BSP-fa |
+| 0x40 | alkatrész nyitása (push): rekord `s32 pivot x,y,z, u32 csúcs-vége, u32 azonosító, 0` – a pivot a szülőhöz képest értendő |
+| 0x44 | alkatrész zárása (pop), ugyanarra a rekordra mutat |
+| 0x48 | az alkatrész animációs változójának bájtoffsete (TYP: VARIABLE_OFFSET; 3 × s16 szög: alfa, béta, gamma) |
+| 0x9C | mint a 0x48, de az alkatrész mindig a kamera felé fordul (halo, füst, láng) |
+| 0x4C+4·m | LOD-választó (m = DETAIL_METHODE): `u16 n`, n × `u32 modellindex` (részletestől a durváig) |
+| 0x78 | érték = modellindex: a geometria egy másik modellé (.3D1 → .3D0) |
+| 0x18, 0x24, 0x28, 0x70, 0x74, 0x7C, 0x80, 0x94 | jelzők (még nincs feldolgozva) |
+
+A csúcsindexek az összes alkatrész csúcsainak összefűzött tömbjére vonatkoznak. A 0x40-es rekordok sorrendje nem azonos a TYP PARTMETHODS sorrendjével; a kettőt a változóoffset köti össze.
+
+BSP-fa csomópont: `s16 -1, s16 normálindex, s32 távolság, u16 elülső méret`, utána az elülső, majd a hátsó részfa.
+Levél: `u16 darabszám`, majd poligonok:
+```
+u16 rajzolási típus  (0 lapos, 4 gouraud, 8/16 textúrázott, +4 színkulcsos átlátszó)
+s16 normálindex (1-alapú, előjeles), s32 síktávolság
+u16 rekordhossz (ezzel a 8 bájtos előtaggal együtt)
+u16 szín (RGB565), u16 n, n × u16 csúcsindex
+textúrázott: n × (u16 u, u16 v) [0..32767], u32 textúralap
+gouraud:     n × u16 árnyalás, u16 rámpa
+```
+A 0xF01E/0xF01F (magenta) lapos poligonok láthatatlan ütközőfelületek.
+
+## SCAPES\WORLD.DIR / WORLD.BIN
+A DIR a *.3dw csoportokat sorolja fel (`név 11 offset`). A BIN 38 bájtos rekordokból áll:
+```
+u32 ?, u32 objektumosztály, u32 prototípus-index, s32 sugár,
+s32 x, y, z, s16 szög[5]   (4096 = 360°, az utolsó kettő: dőlés, irányszög)
+```
+
+## OBJECT.TYP (XOR 0xFF)
+A `[TYP]` bejegyzések sorszáma az objektumosztály (WORLD.BIN és PROTOTYP.DIR 4. oszlopa).
+* `BEHAVIOR` – a viselkedést megvalósító kód neve (pl. ADV_HELI, TREE, GROUND),
+* `ROTATE_PART i SPEED a b g` – az i. PARTMETHODS-alkatrész szögei tickenként ennyivel nőnek (4096 = 360°),
+* `[PARTMETHODS]` – `NAME név MÓDSZER VARIABLE_OFFSET n`; a módszer NO_ROTATE, ROTATE_BE_AL_GA, ROTATE_GA_AL_BE, TRANSLATE_ROTATE vagy ROTATE_LIKE_CAMERA.
+* Tengelyek: alfa = X, béta = Y, gamma = Z (függőleges). A világrekord szögei: `szög[2..4]` = alfa, béta, gamma.
+
+## ENEMY.DEF (GLOBAL és pályánként, XOR 0xFF)
+`[BEGIN] NÉV` … `[END]` blokkok `kulcs érték` sorokkal. A NÉV a TYP `BEHAVIOR` értéke, akár változattal (pl. `BLITZ_ENEMY.invade`); a pálya fájlja felülírja a GLOBAL-t.
+Fontos kulcsok: `get_damage` (életerő), `score`, `cause_damage`, `shoot_*`, `speed`, `rotatespeed`, `accelerate`, `brake`, `shield`.
+Az `ENEM_PAR.DEF` a kulcsnevek és a belső paraméterindexek megfeleltetése.
+
+## Robbanás-animációk (DATA\GLOBAL\EXPL*, EXPSMOKE)
+`EXPLO.nnn` = tömörítetlen 24 bites TGA képkocka (48×48, illetve EXPLSML: 16×16), fekete háttér → összeadó keverés.
+EXPLAIR\SMALL, EXPLGRND\SMALL: 16 kocka (001–016), EXPSMOKE: 16 kocka (000–015), EXPLSML: 8 kocka (000–007).
+
+## Hangok (DATA.SFX\SOUND)
+Szabványos 8 bites mono WAV-ok; `SAMPLES.SET`: `NÉV.WAV hangerő(0–100)`.
+
+## Útvonalak (PATH\*.PTH, XOR nélkül)
+`[PATHFILE]`, soronként `POS x y z TIME t FLAG f SPEED s` (játékegység, sebesség tickenként), `[ENDPATHFILE]`.
+A TYP `PATH` kulcsszava rendeli az objektumhoz; `PATHACTIVATIONAREA`, `ACTIVATIONAREA`, `SHOOTACTIVATIONAREA` távolságok ezred-játékegységben (= 1000 egység).
+
+## Küldetések (MISSIONS\MISS_nn.SCR, XOR 0xFF)
+* `[ENEMYSCAPE] név.3dw` – az aktív ellenfélkészlet(ek) a WORLD.DIR csoportjai közül (a többi enemy*/enemx* rejtve),
+* `[MISSIONTIME] p:mp`, `[SCALEADVSHOOTS] %`, `[SCALEENEMYSHOOTS] %`, `[MUSIC] x.XMI`, `[SCAPE] SWITCH_…`,
+* `[BRIEFING]…[ENDBRIEFING]` – eligazítás-szkript (SETCAMERA *.MOT, TEXT n POS x y …),
+* `[MISSIONGOALS]`: `[SUCCESSFULL]`/`[FAILED]` blokkok `IF …` feltételekkel, utána a művelet: `[LOADMISSION] x`, `[LOADSUBMISSION] x`, `[CONTINUEMISSION] x`, `[LOADNEXTMISSION]`.
+* Feltételek: `IF DESTROYED TYP név`, `IF DESTROYED NR n`, `IF COLLIDED TYP ADV WITH (SPHERE) x y z r`, `IF PATHLASTPOSREACHED TYP név`, `IF RESCUED …`, `IF ORDER n`.
+
+## Betűkészletek (MENU\FONT\*.DAT)
+TGA (24 vagy 16 bit), 256 azonos szélességű cella egymás mellett (cella = karakterkód). A magenta (255,0,255) átlátszó, a sárga cellák nem definiált karakterek.
+S_HIGH (12×15), B_HIGH (17×22), S_LOW, B_LOW, FONT1212, FONT5X5E. A fájl végén Photoshop-metaadat van.
+
+## Szövegtáblák (*.CHR)
+`[n]{szöveg}` bejegyzések (a szöveg több soros is lehet; `;`-vel kezdődő sor megjegyzés). GLOBAL\TEXT\INGAME.CHR (játék közbeni üzenetek), MENU\TEXT\GFX.CHR (menük), LEVELxx\MISSIONS\MISSION.CHR (eligazítás), SPEAK.CHR (beszédfájlok – a GOG-kiadásból hiányoznak).
+
+## Eligazítás
+Az SCR `[BRIEFING]` szkriptje tickekben (70/s) dolgozik: `SETCAMERA x.MOT`, `CAMERA_WAIT_FOR_END`, `TEXT n POS x y WIDTH karakter` (1024×768-as koordináták), `TEXT_ALWAYS`, `TEXT_OFF n`, `TEXT_WAIT_FOR_END`, `DELAY n`, `SELECTTARGET típus`, `SETCAMERATO típus ISO ZOOM z ANGLE fok TIME t`, `HELIMOTION x.HLM`, `DISTORT n`, `ZOOM_FROM_COCKPIT_TO_BRIEFING`, `ZOOM_FROM_BRIEFING_TO_COCKPIT`.
+* *.MOT: `[CAMERAFILE]`, soronként `SRCPOS x y z SRCTIME t DSTPOS x y z DSTTIME t FLAG f` (kamera helye és nézési pontja).
+* *.HLM: `[HELIMOTIONFILE]`, soronként `POS x y z ANGLE a b g`.
+
+## Időalap
+A tick 60 Hz (visszafejtve): a küldetésidő-számláló egysége 1/60 s (perc = v/3600, mp = (v/60)%60). Képkockánként az utolsó 4 kocka
+átlagos tickszáma (max. 15) vonódik le.
+
+## Visszafejtett játékértékek (XA_3DFX.EXE)
+* `[MISSIONTIME] m:ss` (0x51737): `idő += (m*60+s)*60*133/100` – összeadódik, a megmaradt idő átvihető; 0-nál nem történik semmi.
+* Pajzs [0x253960], max 0x26AC = 9900; a sáv szélessége `kép_szél * pajzs / 9900`, helye (275,10); halhatatlanságnál villog.
+* Új játék: pajzs 9900, fegyver 0, lőszer 1000/1000/0, szintek 0, 3. fegyver nincs, rakéták 0 (nehézség 1) ill. 2 (nehézség 2).
+* Tüzelési mód = ⌈lőszer/2000⌉ (max 2). Gépágyú: 16/8/5 tick, 1/2/3 cső; POWER_SHOOT: 24/16/12 tick; lövésenként −10 lőszer.
+  Lövedéktípus a szint szerint: MG_SHOOT, _1, _2 (300/400/600), POWER_SHOOT, _1, _2 (1500/2400/3200), ROCKET_SHOOT 10000.
+* Viselkedéstábla 0x17CF50 (0x56 bájtos rekordok: név, második név). 0x81 NEVER, 0x82 RANDOM, 0x83 RANDOM_SELDOM, 0x84 RANDOM_BETTER,
+  0x85 RANDOM_SHIELD, 0x86 RANDOM_AMMO, 0x87… az extrák (SMARTBOMB, FREEZEBOMB, RADAR, INVISIBLE, WEAPON1-3MUN, WEAPON1-3LEVEL, ROCKETS,
+  IMMORTAL, SHIELD, MAXSHIELD, MEGASHIELD, NAVCOM, MAGMA_ACTIVATE, MAGMA, HOSTAGE).
+* Extra-ledobás (0x731a1): közös ölésszámláló; RANDOM ha ≥ 3+rand%2, SELDOM ha ≥ 10+rand%3 (utána nullázódik). Típus rand%101 alapján:
+  RANDOM/SELDOM: <50 WEAPON1MUN, <90 WEAPON2MUN, különben ROCKETS; BETTER: <5 SMARTBOMB, <80 MAXSHIELD, <90 FREEZEBOMB, különben ROCKETS;
+  RANDOM_SHIELD: <75 SHIELD, különben MAXSHIELD; RANDOM_AMMO: <40 W1MUN, <80 W2MUN, különben ROCKETS. A ledobott extra a pálya
+  (föld alá rejtett) extra-készletéből kerül a roncs helyére.
+* Felvétel (ugrótábla 0x79390): SMARTBOMB/FREEZEBOMB +1 (max 99), WEAPONnMUN +2000 (max 6000), WEAPONnLEVEL +1 (max 2),
+  WEAPON3LEVEL a 3. fegyvert engedélyezi, ROCKETS +1 (max 6), IMMORTAL 10000 (tickenként −6 ≈ 28 s), SHIELD +2000, MAXSHIELD = 9900.
+* HUD-fegyverpanel (0x3ee4e): WEAPON1.DAT lőszersáv (44,11) és (44,31), szélesség `min(lőszer,4000)/4000`; WEAPON3.DAT (45,52);
+  ikonok 1BIS3/2BIS3/3BIS3 (szint szerint) – forrás (0|35, 0, 35×23) → (9,7), (·, 29, 35×20) → (9,30), (·, 55, 35×23) → (9,50); jobb oszlop = kiválasztott.
+* HUD-számok (0x44ee8, balról, vezető nullákkal): pontszám 7 jegy (56,437), idő (12,418) és (43,418), okosbomba (569,35),
+  thunderbolt (569,56), MAGMA/100 (569,77) – CPDIGITS; lőszer/10 3 jegy DIGITSLO-val (LORES, 7×6) a (130,16/36/56) helyen;
+  rakétaikonok (537+15i, 11). Üzenetek (INGAME.CHR 14–25) 120 tickig, y = 354, középre igazítva.
+* Fegyvernevek: RAZOR GUN, LASER CANNON, FIRE FLASH. A FREEZEBOMB extra a THUNDERBOLT (ROCKET_THUD lövedék, 20000);
+  az okosbomba (0x3c0a8) minden követett célpontra indít egy SMARTBOMB_SHOOT-ot, ha nincs: „NO TARGET AVAILABLE”.
+* Ellenséges lövedék (0x8915a): shoot_typ 0 → ENEMY_SHOOT_SMALL, 1 → ENEMY_SHOOT. Lövedéksablonok: 0x5e7d0-tól
+  (viselkedésindex → 32 bájtos rekord, pl. ENEMY_SHOOT 0x1eb088, SMALL 0x1eb048, SMALL_ROCKET_ENEMY 0x1eae68).
+* A DEF-paraméterek a TYP-rekordban: 0x1ece74 + 4*index (index az ENEM_PAR.DEF szerint), TYP-rekord 0x114 bájt.
+* ENEM_PAR.DEF: a DEF-kulcsok paraméterindexei (pl. shoot_typ 5, not_shoot_t 29, cause_damage 33, get_damage 34, score 35).
+
+## Pilótafülke-HUD (GLOBAL\COCKPIT)
+* `*.RLE`: 16 bites RLE kép. s16 tokenek: negatív n = n átlátszó pixel, pozitív n = n darab RGB565 pixel következik.
+  A 3DFX\HI.RLE 1024 pixel széles sorokból áll (1024×480), ebből 640×480 a látható HUD; FULL\LO.RLE 320×200.
+  HI = teljes HUD, HI_SHD = csak pajzs + célzókör, HI_NET = hálózati változat, D6-MAIN/D6-SHW = keret.
+* `ITEM\HIRES\*.DAT`: TGA-k (16 bites esetén magenta kulcsszín): CPDIGITS (számjegyek 13×16), SHIELD (pajzssáv), HAIRCR (célkereszt),
+  TARGET/TARGETF (célpont-jelölő), VORHLT (előretartási pont), ROCKET, WEAPON1/3, 1BIS3–3BIS3 (fegyverszintek).
+* Elemek helye a 640×480-as képen: pajzssáv (275,10); rakétaikonok x 538–624, y 13–31; számlálók x 565–597, y 35–51 és 56–72;
+  idő x 9–70, y 418–434; pontszám x 9–147, y 437–453; radar középpont (581, 401), sugár ~47.
+
+## Zene
+A GOG-kiadásban a CD-hang `MUSIC\track_NN.ogg`. Az INIT.CFG `CDAUDIOTRACKS=13@17@…` sora a DATA.SFX\MUSIC XMI-fájljainak ábécésorrendjéhez
+(BOSS, DEAD, END, GAMEOVER, LEV1A, …, MISSION, TITEL) rendeli a CD-sávokat. A küldetésfájl `[MUSIC] lev1a.XMI` sora választ.
+
+## Menü (DATA\MENU)
+* GFX\*.DAT: TGA-k. TITEL (címkép), MENU (háttér, tartalompanel kb. x 130–620), CREDITS, FONT/FONTDARK/FONTUSEL (256×12 px cella),
+  HEADFONT (256×17 px), LINIE/LINEDARK (421×3 vonal), PLAYER, MPATH, HIGSCOR, PILOT2–4. TEXT\GFX.CHR: a menüszövegek.
+
+## Küldetésterület (MISSIONS\*.BRD)
+`[CAMERAFILE]` formátum; a `DSTPOS x y z` pontok XY-ban a küldetésterület sokszöge (a SRCPOS és a z csak a szerkesztő kamerája).
+Az eredeti (0x3dd3f) a területen kívül töltött ticket számolja: 180 tick után „RETURN TO MISSION AREA!” (INGAME.CHR 0)
+másodperc-visszaszámlálással, 780 tick után a küldetés elbukik.
+
+## Küldetéscél-szintaxis
+`IF DESTROYED [NR n] TYP a[,b]`, `IF RESCUED NR n TYP t` (felvett túszok), `IF ORDER k <feltétel>`, `IF COLLIDED TYP ADV WITH (SPHERE) x y z r`,
+`IF PATHLASTPOSREACHED TYP t`. [SUCCESSFULL]: minden feltétel; [FAILED]: bármelyik. Feltétel nélküli [SUCCESSFULL] + [LOADNEXTMISSION]:
+az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művelete.
+
+## Ellenfelek (XA_3DFX.EXE, Ghidra-val visszafejtve)
+* Viselkedés-elosztó: 0x88184; `switch (viselkedésindex)` (0x53 BUILDING … 0x7c R_TURM, név a 0x17CF50 táblában).
+  Viselkedésfüggvények: WESPE 0x7d970, MOSQUITO 0x7ec44, BLITZ 0x7f99c, PANTHER 0x818bc, BUGGY 0x82950, AMBUSH 0x839c8,
+  TUNNELPATH 0x84b4c, DRILL 0x84360, MARS 0x85e44; G_TURM/R_TURM: csak célzás+lövés.
+* DEF-paraméterek: a TYP-rekordban 0x1ece74 + 4*index; az indexek az ENEM_PAR.DEF szerint (pl. speed 0, rotatespeed 1,
+  shoot_random 2, shoot_speed 3, shoot_salven 4, shoot_typ 5, minalpha 21, maxalpha 22, gamma 23, shoot_typ2 24,
+  turm_rotate_speed 25, shoot_number 28, not_shoot_t 29).
+* Célzás és lövés (0x7c4d0): célpont = a lövedék és a játékos (átlagolt) sebességéből számolt találkozási pont (0x7c1fc);
+  a torony („turm”) és a cső („rohr”) képkockánként `eltérés * clamp(turm_rotate_speed * tick, 2, 480) / 512` arányban fordul
+  (0x73a10); lövés, ha az eltérés < 64 (vízszintes) ill. < 128 (függőleges) egység (4096 = 360°); két lövés között
+  shoot_salven tick; shoot_number lövés után not_shoot_t tick szünet. Járművek nem támadó állapotban shoot_random/1000
+  eséllyel lőnek tickenként; tornyok mindig, ha a játékos a lőtávon belül van.
+* WESPE (0x7d970) állapotgép: 0x80 megközelítés (sebesség×3) a céltávolságig (kezdetben wespe_max_r) → 0x400 emelkedés a játékos
+  magassága + wespe_high_offset szintre (max 300 tick) → 0x800 lebegés wespe_wait_shoot_t → 0x100 célzás/lövés wespe_shoot_t →
+  0x1000 oldalazás wespe_fly_left_t (váltakozó irány) → lebegés → célzás → újra megközelítés, céltávolság = távolság − wespe_delta_r
+  [good_r, max_r] között. wespe_min_r-nél közelebb vagy találatkor (hit_reaction %) 0x200 hátrálás (sebesség×−2, orral a játékos
+  felé) távolság + delta_r-ig. Lövés a 0x100 és 0x200 állapotban (különben shoot_random). Sebességszorzók: 0x7a6c4..0x7a6d0 = 1, 3, −2, 1.
+* OBJECT.TYP területek (ACTIVATIONAREA +0x30, SHOOTACTIVATIONAREA +0x34, PATHACTIVATIONAREA +0x38) ×1600 nyers egységként
+  tárolódnak (0x4fca0), hiányzó kulcs = −1 (sosem teljesül). A területpróbák tengelyenkénti dobozok (|dx|, |dy| < r).
+* Földi járművek (BLITZ 0x7f99c, PANTHER 0x818bc, BUGGY 0x82950), közös rész:
+  - Útvonal (0x20f3c8, 0x1e bájtos rekord: pos +0/+4/+8, TIME +0x12, SPEED +0x16, FLAG +0x1a): indul, ha a játékos az első
+    pont PATHACTIVATIONAREA dobozában van; addig a jármű áll. FLAG 1 = fél sebesség, 0x10 = SPEED érvényes (csak ekkor!),
+    2 = dupla, 4 = nem lő, 8 = a végén elölről, 0x20 = ha a játékos az ACTIVATIONAREA-ban van és TIME=0, harcol. A pont elérve
+    2×sugáron belül; TIME>0 esetén ennyi tickig áll. Útvonalon dupla fordulási sebesség, a sebesség azonnali.
+  - Útvonal vége után (FLAG 8 nélkül) a támadó logika fut: ébred, ha a játékos az ACTIVATIONAREA-ban van vagy riasztott
+    (0x7c > 0), különben áll (0x77 & 0x20).
+  - Találat (0x7a860): 350 tick riasztás (0x7a6c0), az első találat újraindítja az állapotgépet; a többi tétlen egység, amelynek
+    other_activation_r dobozában van a megtalált egység, szintén riaszt.
+  - Kormányzás (0x7f8b0 / 0x7f6b4 tapogatók): előre (0°, 7×4096), ha akadály: ±280 egység (9 ill. 11×4096), oldalt ±500
+    (4×4096). Szabad úton 0x7d448 fordul a célra (clamp(diff, ±16r)·r/512, r = clamp(rotatespeed·tick, 2, 480)); oldalt
+    akadály → elfordul tőle, előre akadály → fél sebesség, a szabad oldal felé fordul (fordulás rotatespeed·tick/div, div 32-ről
+    ugyanazon esetben felére csökken). Ütközéskor (0x7afb8) a mozgás visszavonva, következő képkockán véletlen irányba fordul.
+  - Sebesség: a kívánt sebesség felé tengelyenként accelerate (gyorsítás) ill. brake (lassítás) · tick/60 lépéssel (0x7bb0c).
+* BLITZ: 8 megközelítés tank_good_r-ig → 2 áll tank_shoot_t tickig → 0x10 megfordul és elhajt 1000 tickig vagy
+  good_r + tank_escape_ofset távolságig → 8. Találatkor hit_reaction %-kal 0x10 (távolság + escape_ofset). Lövés: útvonalon,
+  riasztva, álló helyzetben, egyébként shoot_random.
+* PANTHER: 8 megközelítés panther_good_r-ig → 2 áll és lő; panther_max_r-en túl újra 8, panther_min_r-en belül 0x10 tolat
+  (orral a játékos felé) good_r-ig. Ha a löveg nem éri el a célt (minalpha/maxalpha, 0x7c4d0 0x1000 bit), 200 tickig
+  véletlenszerűen előre (0x80) vagy hátra (0x100) mozog. Mindig lő.
+* BUGGY: 8 megközelítés buggy_good_r-ig → 2 áll buggy_shoot_t → 0x20 tolatva fordul (1400 egység, rotatespeed·tick/képkocka)
+  → 0x10 elhajt (céltáv += buggy_escape_ofset, max 1000 tick) → 8. Találatkor (hit_reaction %) 0x40 cikázó menekülés
+  buggy_escape_t tickig (véletlen irány ±1000) → 0x80 negyed sebességgel a játékos felé 150 tick → 2. Csak rakétát lő,
+  buggy_rocket_t tickenként.
+* ENEMY.DEF változatok (pl. BLITZ_ENEMY.invade) a hiányzó kulcsokat az alapblokkból öröklik.
+* MOSQUITO (0x7ec44, sikló, mindig előre repül speed sebességgel, csak a célszögek változnak): előbb végigrepüli az
+  útvonalát (2 pontnál rövidebbnél az elsőt kihagyja), az utolsó pont az „otthona”. Állapotok: 2 köröz (gl_min_r-nél
+  messzebb az otthontól visszafordul) → ha a játékos az ACTIVATIONAREA-ban van: 4 vár rand(gl_max_wait) tickig → 0x10
+  támadó rárepülés (csak ekkor lő) gl_end_attack_r-ig (2D) → 0x20 felhúzás (pitch 150) és fordulás gl_go_higher_t tickig →
+  0x40 haza (találatkor 100 tick cikázás) gl_min_r / 40 egységig → 2. Ha a játékos gl_attack_direkt-en belül van az
+  otthonhoz (2D), 0x80: egyenesen nekirepül, ütközéskor felrobban, 1500 sebzés. Billenés: cél = gl_neigung_faktor ·
+  maradék yaw-hiba / tick; yaw, roll, pitch 0x7d4d8 simítással rotatespeed-del; sebesség accelerate/brake.
+* DEATHSTORM / BIENENSTOCK (0x8093c): repülő BLITZ. Útvonal 3D dobozokkal (z fél méret, pont 1,5 sugáron belül).
+  8 megközelítés 3D-ben tank_good_r-ig; tank_escape_ofset > 0 esetén 0x10 elfordul és elrepül (1000 tick vagy
+  távolság + ofset), véletlen emelkedéssel/süllyedéssel (±16/32 meredekség), különben lebeg. Pitch ±400 egység.
+  Tapogatók, gyorsulás mint a földi egységeknél; ébren mindig lő.
+* FLOH / BANDIT (0x78f00, akna): csak a játékos ACTIVATIONAREA dobozában (z fél) aktív. FLOH áll, BANDIT 100
+  egység/tick sebességgel sodródik a játékos felé, 20 tickenként újracélozva (pitch = magasságkülönbség/50, ±256).
+  A játékost érintve (sugár·7/8) felrobban. KILLER (0x85b0c): ha a játékos belép az első útvonalpont (vagy saját
+  helye) körüli ACTIVATIONAREA dobozba, végleg felébred és speed sebességgel (accelerate/brake) a játékosra tart;
+  érintésre (játékossugár + mine_coll_ofset) cause_damage sebzés, bármi másnak ütközve is megsemmisül.
+* KOLIBRI_ENEMY: a diszpécserben nincs ága, nem csinál semmit.
+* AMBUSH (0x839c8, rejtőzködő): az útvonala első pontján vár (2); ha a játékos az ACTIVATIONAREA-ban van (vagy riasztás) és
+  letelt a várakozás, kimegy az útvonal végéig (8, speed), ott hi_shoot_t tickig áll és lő (0x10, találat hi_reaction_t-re
+  rövidíti), majd tolatva visszamegy (strict_path: előbb hátat fordít, 0x40), és hi_wait_t-ig újra vár. go_on_ground 0:
+  repül (függőleges sebesség max 200). Lövés: 0x10-ben, riasztva ki-/bemenet közben (ha hi_no_wait_shoot 0), egyébként
+  shoot_random.
+* TUNNELPATH (0x84b4c): az útvonal pontjaiból gráf (szomszédok az útvonal mentén, 7 egységen belüli pontok összevonva,
+  0x88a88). Ébresztés: PATHACTIVATIONAREA doboz vagy riasztás. 4: következő szabad csomópont – tu_free_go %-kal véletlen,
+  különben a játékoshoz közelebbi (de tu_min_radius-on kívüli), ha a játékos már közelebb van, a tőle elvezető (cos < 0,4;
+  tu_escape_back: tolatva). 2: odamegy (tu_turn_before_go-nál nagyobb irányhibánál helyben fordul; strict_path: pontos
+  egyenes). 8: tu_shoot_t tickig áll, a játékos felé fordul (tu_turn_to_enemy). Mindig lő.
+* MARS (0x85e44): útvonalát egyenesen repüli (pont 3 sugáron belül), utána lebeg (8, csak ekkor lő). panther_min_r-en belül
+  vagy találatkor 2: véletlen irányú kitörés (függőleges ±speed/8) 50 (találat: 100) tickig; panther_max_r-en túl 0x10:
+  rárontás a játékosra 50 tickig. Magassága a játékos alatt 10 és felett 50 egység között marad.
+* SPIDER / SPIDER360 (0x77534, egyszerűsítve): útvonal után, amíg a játékos az ACTIVATIONAREA-ban van, 100 tickes
+  szakaszokban a játékos felé (szórással) megy; 2001 HP alatt 50 tickig menekül, ~32 egységen belül gyorsan hátrál.
+  SPIDER360 találatra véletlen szögben elfordul 64..256 tickig. A területen kívül visszamegy a kiindulási helyére.
+* Találat (0x7281c): a 0x76 bájt 2-es és 4-es bitje beáll, [0x44] = a játékos távolsága × 1,5. Amíg a 2-es bit áll,
+  az egység úgy viselkedik, mintha a játékos az aktiválási területen belül lenne (útvonal indul, pók/akna ébren); a bit
+  törlődik, ha a játékos ennél messzebb kerül.
+* TERROR_GOD (diszpécser 0x5f ág): számláló 0..terror_not_trans_t, majd −terror_trans_t-re ugrik; negatív szakaszban a
+  másik (álcázott) modell látszik – itt villogással jelezve, sebezhetetlen. A látható szakasz két végén véletlenszerűen
+  villog. Fegyver csak 0 < t < not_trans_t − 100 között. Lebeg: 200 tickig süllyed (−100), majd emelkedik a kezdő
+  magasság fölé. Rakéták: terror_rocket_t − 70, rocket_t és rocket_t + 70 ticknél (SHOOTACTIVATIONAREA dobozban).
+* IMPERATOR (diszpécser 100-as ág): amíg a játékos a SHOOTACTIVATIONAREA-ban van, számláló fut; imper_smoke_t..imper_beam_t
+  füst a csőnél, imper_beam_t..imper_beam_end_t sugár (IMPERATOR_BEAM) a cső irányában, imper_end_t után újraindul.
+  A rendes fegyver csak imper_beam_t előtt lő. (A sugár sebzése itt becsült: 15/tick.)
+* ADLER (0x74): álló, kétcsövű torony (adler_line választja a csőelrendezést), mindig lő.
+* MOVINGWALL / BLOCK_ENEMY (0x85854): ha a játékos a PATHACTIVATIONAREA dobozba ér (legalább 2 pontos útvonal),
+  speed egység/tick sebességgel pontról pontra halad; a végén FLAG 8 esetén visszafordul (ingázik), különben megáll.
+  Liftek, kapuk, vonatok, zúzó mennyezetek; az ütközési háromszögek vele mozognak. Az ellenséges halmazokon kívüli
+  mozgó elemek mindig aktívak.
+* Érintési sebzés: STATIC_SHIELD, SHIELD_ENEMY, MOVINGWALL, BLOCK_ENEMY – ENEMY.DEF cause_damage a játékosnak
+  (itt fél másodpercenként legfeljebb egyszer).
+* FLICKER_WHEN_DESTROYED <TYP> (OBJECT.TYP): az energiafal (pl. SHIELD, IMP_SHIELD) lekapcsol, ha a megnevezett típus
+  (GENERATOR, t-gener-56-1 …) összes példánya megsemmisült.
+* TOR / STATIC_SECRETDOOR(_0): rombolható ajtók/falak (get_damage), külön mozgásuk nincs.
+* Pálya vége ([LOADNEXTMISSION] FINALMISSION / GOTOMENU, 0x354b4): a játék megáll, középen doboz nyílik, benne
+  INGAME.CHR 9 (NEXT OPERATION AREA REACHED), 80 (TIME: perc:mp az összesített játékidőből), 81 (SCORE, 0x253ae0) és
+  7 (PRESS F12 FOR NEXT MISSION); billentyűre a következő műveleti terület (GOTOMENU: menü). A pontszám és a játékidő
+  pályáról pályára öröklődik.
+* Pontozás: megsemmisítéskor ENEMY.DEF score × nehézségi szorzó (0x21bdbc: nehézség 0/1 → 100 %, 2 → 150 %, 3 → 200 %).
+  Időbónusz (0x3da64): küldetés teljesítésekor a hátralévő küldetésidő (0x253aa0) 60-szoros sebességgel visszaszámol
+  („BONUS: mm:ss”, INGAME.CHR 82), másodpercenként 100 pont × szorzó.
+* Extrák (0x79390): MAGMA (MAGMATRIEB) = magma-hajtómű: üzemanyag 10000, aktív állapotban tickenként −15 (~11 s); a
+  helikopter előre tolása tickenként +90-nel nő a hajtási sebességig (heli 3780, tank 1800 nyers egység/tick), kikapcsolva
+  −180/tick. MAGMA_ACTIVATE (SPEED_UP párnák): ha a hajtómű nem jár, MAGMA_SPEED_AND_TIME sebesség/idő szerint (idő × 15
+  üzemanyag) bekapcsolja; a párna nem fogy el. HUD: üzemanyag/100 a (569,77) helyen. RADAR, NAVCOM, MEGASHIELD és
+  INVISIBLE az eredetiben csak üzenetet ír ki, hatásuk nincs.
+
+### Hangok, beszéd, DISTORT (RE)
+- `DISTORT n` (briefing parancs, típusbit 1, végrehajtó 0x578e4): elindítja a DISTORT.WAV-ot (0x1c minta, hangerő 80), n tickig véletlen zajt rajzol a képre (a szkript addig vár), a végén leállítja a mintát (0x914d4).
+- TEXTBEEP (0x18) az időbónusz számolásakor szól: minden 50 pont után (0x3dae0, hangerő 100). OPENTEXT (0x19) egy szöveg megnyitásakor, ENDTEXT (0x1b) egy szöveg végén.
+- ENEMY.DEF `soundeffekt x.wav` / `SOUNDEFFEKT_ONLY_WHEN_MOVING` (0x4d219): a hangazonosító típusonként a 0x20b328 listában van. A 0x39757 ciklus minden egységre, amely tengelyenként a látótávon belül van, egy ismétlődő térbeli hangot tart fenn. A 0x571cc legfeljebb 16 hangot (slotot) kezel. A "csak mozgáskor" típusnál az egység 8-as mozgásbitje kell.
+- 066.WAV: figyelmeztetés a küldetésterület elhagyásakor (3 s kint, 0x3dbcd); 008.WAV: közeledő rakéta; 077.WAV: sikeres küldetés.
+
+### Pilóták, nehézség, mentés, toplista (RE)
+- A négy pilóta indexe ([0x2539c0]) egyben a nehézségi szint (GFX.CHR 188..191: Easy, Normal, Difficult, Extreme). Ettől függ:
+  - az ENEMY.DEF választása: GLOBAL\ENEMYn.DEF és LEVELxx\ENEMYn.DEF (0x5d1f4; a 0. pilótánál ENEMY.DEF). A GLOBAL fájlok eltérnek: sebzés, pontszám, not_shoot_t stb.;
+  - a pontszorzó (0x2fed8);
+  - a játszható műveleti területek száma: 2 / 4 / 6 / 6 (0x35908; a határon a játék a menübe tér vissza, INGAME 26 „LOADING...”);
+  - pilóta > 0 esetén az extrák 1500 tick élettartamot kapnak (0x590a0, 0x735f2; nincs bekötve, a csökkentést nem találtam).
+- Pilótarekord: 0x2199c8 + p·0x62. +0x10 terület, +0x18 küldetés, +0x20 pontszám, +0x08/+0x0c idő, a többi a fegyverzet.
+- Mentés (0x5a44c): minden sikeres küldetésnél a következő küldetésre SAVEGAME\PpLllMmm.BIN (a 0x62 bájtos rekord) és .DAT (a halmazok jelzői és a megváltozott objektumok 0x1c bájtos rekordjai). Területváltáskor a mentés: terület+1, 1. küldetés. Induláskor pilótánként a legelőrehaladottabb .BIN töltődik be (0x9e409).
+- Az új játék, ha a pilótának már van haladása, rákérdez („ARE YOU SURE?”), majd törli a mentéseit. A pilótaképernyőn a Delete „DELETE PILOT INFORMATION?” után töröl.
+- CHOOSE PILOT (0x9eaa1): PLAYER.DAT 2×2 portré, alattuk PILOTFNT betűvel: nehézség, „Operation area L of N”, „Mission M”, „Points n”. A nem kijelölt portrék sötétebbek.
+- HISCORE.BIN (0xa1e58): 10 × {name[16], score, diff}. Alapértékek: VIPER 500000 … BANDIT 20000. Menübe visszatéréskor a pontszám bekerül, a nevet helyben kell begépelni (13 karakter). Formátum: `%2ld. %s(pontozva) %07ld %s(nehézség)`, háttér: HIGSCOR.DAT.
+- Csalókódok a főmenüben: „oh dear” = csalókódok, utána Alt+1..6 = terület; „level6 ”; „emertxe” = assault mode. Nincsenek bekötve.
+- OpenAssault: saját szöveges mentés (PpLllMmm.SAV) az exe melletti SAVEGAME mappában; a HISCORE.BIN formátuma az eredetivel azonos. Beállítások: OPENASSAULT.CFG.
+
+### Küldetésfolyam, nehézségi küldetésfájlok, események (RE)
+- **Pilótánkénti küldetésfájlok (0x5d9b7):** a játék előbb a LEVELxx\MISSION{pilóta+1}\ mappában keresi a küldetésfájlt (és a hozzá tartozó MOT/HLM/BRD fájlt), ha nincs ott, a MISSIONS\ mappát használja.
+  - A MISSION4 (Extreme) szinte minden küldetést felülír.
+  - Az L2 MISS_10 az Easy pilótánál a záró jelenet („válassz nehezebb pilótát”, GOTOMENU), a MISSION2/3 változatban FINALMISSION, vagyis innen jön a következő terület.
+  - L4 MISS_11 a MISSION2-ben (Normal) a játék vége.
+- **Akciók (0x52a76, végrehajtás 0x39434):**
+  - [LOADMISSION] (0): 077-es beszéd, „MISSION SUCCESSFUL”, mentés.
+  - [LOADSUBMISSION] (1): csendes váltás, mentés.
+  - [CONTINUE] (3), [CONTINUEMISSION] (4).
+  - [LOADNEXTMISSION] (0x35a0c): FINALMISSION = terület vége, GOTOMENU = vissza a menübe, egyébként csendes váltás mentés nélkül.
+  - [LOADMISSION] GOTOMENU azonnal a menübe visz.
+- **Fejléc-kulcsszavak:**
+  - [DONOTSAVEGAME]: ehhez a küldetéshez nincs mentés.
+  - [NOMISSIONBORDER]: nincs küldetésterület-határ.
+  - [SHOWMISSIONTEXTALWAYS].
+  - [SCALESPEED] HELI|TANK FORWARD|ROTATE|SLIDE|HEIGHT %: a mozgási sebességek szorzói (0x21bda4…, alapérték 100, csak területváltáskor áll vissza). Az L1 és L6 helis küldetései 115%-os fordulást adnak.
+- **DESTROYED feltétel (0x57704):** akkor teljesül, ha az aktív listákban nem maradt élő objektum az adott típusból. Ez akkor is igaz, ha az adott nehézség ellenségfájljában nincs ilyen objektum (pl. L1 MISS_04 e-PANTHER-04-4).
+- **\*_WHEN_DESTROYED események:**
+  - Feldolgozás (0x4f215 → 0x2173c8, 0x26 bájtos rekordok; futás 0x582f4): ha a megnevezett típusból minden objektum elpusztult, eltávolították vagy felvették, az objektum:
+    - REMOVE (0): eltűnik;
+    - EXPLODE (1): felrobban;
+    - TIME_EXPLODE n (2): n tick múlva felrobban;
+    - FLICKER (3): 90 ticken át villog, aztán eltűnik;
+    - APPEAR (4): megjelenik (addig nincs ott).
+  - Ezen múlik például a ketrecbe zárt túszok megjelenése, a pajzsok lekapcsolása, a tojásokból kikelő pókok és a főellenség utáni robbanások.
+- **Kivont extrák:** a felszín alatti „pool” extrák helyett az eredeti (0x733df) a meglévő azonos típusú extra rekordját másolja le. A barlangok padlóján álló extrák rendes extrák (L2 túszok).
+
+### A játékos járművének mozgása (RE 0x331b7)
+Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely: S oldalazás 0x193254, F előre 0x193388, R forgás 0x193390, H magasság 0x1933a8. Mind ±12 közé van vágva; billentyűvel ±12, joystickkal a tengely értéke, egérrel a középponttól mért eltérés (0x2000 mód). A sebességek játékegység/tick (1000 = 1 GL), a szögek 65536/fordulat egységben vannak.
+- **Helikopter (vehicle 1):**
+  - oldalazás: v += (50·S − v)/16, a simított érték 25/tick-kel közelít. Elengedve v −= v/16 (|v| < 16 → 0), a simítás 30/tick.
+  - előre: v += (120·F, hátra 60·F − v)/16 (F = 0 és |v| < 16 → 0). A simított érték azonos irányban 30/tick-kel, ellenirányban vagy elengedve 20/tick-kel közelít. Ehhez jön a MAGMA (+90/−180).
+  - forgás: v += (160·R − v)/32, a simítás 60/tick. Elengedve v −= v/16 (|v| < 32 → 0), a simítás 50/tick. A yaw tickenként simított/8.
+  - magasság: v += 1,25·H, elengedve 20/tick-kel áll vissza 0-ra, határ ±800.
+  - dőlés: pitch = −v_előre·30/32, bedőlés = forgás + forgás·v_előre/2300 − 3·oldalazás, határ ±5000.
+- **Tank (vehicle 2):**
+  - oldalazás: 18·S, simítás 6/tick, elengedve /8-ad és 8/tick.
+  - előre: 52·F, hátra 37·F; simítás azonos irányban 8/tick, egyébként 20/tick.
+  - forgás: 140·R, simítás 35/tick, elengedve 70/tick.
+  - MAGMA: +16/−48.
+  - A H tengely a tank ágyújának emelkedése (0x2538a0, −400…90).
+- **SCALESPEED:** a simított értéket szorozza (0x335f2, 0x3373f, 0x33939, 0x33a38).
+- **Ütközés utáni lökés:** 0x253924/28, tickenként ×45/50-szel cseng le.
+
+### Járműcsere (RE 0x37ec5)
+- Viselkedés-azonosítók (a HOSTAGE = 0x99-ből számolva): 0x9a SCAPESWITCH_START, 0x9b SCAPESWITCH_TO, 0x9c LEVELEXIT, 0x9d KOLLISIONTEST, 0x9e GROUND_ONLY_TANK, 0x9f GROUND_ONLY_HELI, 0xa0 TANK_BASE, 0xa1 HELI_BASE. A 0x1934ac + id·2 jelző azt mutatja, hogy a pályán van-e ilyen objektum: 0x1934b0 = ADV_HELI, 0x1934b2 = ADV_TANK.
+- Ha a tank (0x21c220 = 2) egy TANK_BASE-hez ér, és a pályán van helikopter, a játékos a legközelebbi HELI_BASE-en helikopterként folytatja. Ha a helikopter egy HELI_BASE-hez ér, és van tank, a legközelebbi TANK_BASE-en tankként folytatja.
+  - A jármű adatait és modelljét a pálya sablonobjektuma adja (ADV, illetve ADV_PANZA a NOSCAPE halmazban), a szöget is a sablon elhelyezéséből veszi.
+  - Érintésenként egyszer történik meg (0x1933ea / 0x1933e6, amíg nincs érintés, nullázódik).
+- Bázisok: L1 (-94,3374 / -119,3464), L5 (323,3387 / 323,3331). Az L5 tankos küldetései (MISS_06, 08, 78: COLLIDED ADV_PANZA) erre épülnek.
+- Az Alt+8 / Alt+9 csalókód (0x30d10, 0x30d89) azonnal helikopterre, illetve tankra vált.
+
+### Pótlások (RE)
+- **Időzített extrák (0x38905):** a +2 mezőben lévő élettartam (tick) tickenként csökken. Ha 0-ra ér, az extra eltűnik; az utolsó 300 tickben villog. A legyőzött ellenségekből kieső extrák (0x735f2) és a megjelenő (APPEAR) extrák a hostage kivételével (0x590a0) a 0-nál nagyobb pilótáknál 1500 tick élettartamot kapnak.
+- **Tankágyú (0x33f89):** billentyűzetnél a sebesség ±2,5/tick lépésenként, elengedve 60/tick-kel áll vissza, határ ±400. A szög (0x2538a0) = szög − sebesség/64, tartomány −400…90 (4096 egység/fordulat).
+- **Főmenü-kódok (0xa0458):**
+  - „oh dear”: csalókódok bekapcsolva (CHEAT CODES ACTIVATED), utána Alt+1..6 = az adott műveleti terület;
+  - „emertxe”: ASSAULT MODE; a helikopter előre 175%, a többi irány 140% (0x3075a);
+  - „level6 ”: a 0x253c12 jelzőt kapcsolja, a jelentése ismeretlen.
+- **Játék közben:** Alt+8 / Alt+9 csalókóddal helikopterre, illetve tankra vált. F6 a látótávolságot váltja (INGAME 72..74). A FOGRANGEDETAIL három (köd eleje, köd vége) párja az alacsony, közepes és magas fokozat (INIT.CFG DETAILSIGHT).
+- **Eligazítás hangja:** a LEVELxx\MISSIONS\SPEAK.CHR [szövegazonosító]{fájl1,fájl2...}; a fájlok helye: DATA.SFX\SPEAK_E\LEVELxx\. A TEXT parancs elindítja ezeket egymás után (0x3d2c9).
+  - INIT.CFG BRIEFING: 0 csak szöveg, 1 szöveg és hang, 2 csak hang. A 2-es módban csak a TEXT_ALWAYS jelenik meg.
+  - A TEXT_WAIT_FOR_END a hang végére is vár.
+- Billentyűkiosztás (OpenAssault): Options → Controls Setup → ADJUST CONTROLS (GFX 10, 20..36, 52). Funkciónként két billentyű vagy egérgomb állítható, az OPENASSAULT.CFG fájlba KEYn=scancode,scancode sorként kerül (egérgomb: 1000+gomb). Az eredeti az INIT.CFG-ben tárolta (pl. FORBACK=KEY@<NO_KEY>@UP@DOWN).
+
+### Eligazítás a cockpit monitorán (ZOOM_FROM_COCKPIT_TO_BRIEFING / ZOOM_FROM_BRIEFING_TO_COCKPIT)
+- Az eredeti (0x2f385) eligazítás alatt a FULL\D6-MAIN.RLE keretet (+ D6-SHW.RLE árnyék) rajzolja a HUD helyett; a kép a
+  keret belsejében fut (640x480 koordinátákban x 21..619, y 22..460).
+- A ZOOM parancsok a pilóta szeméből a bal oldali zöld monitorra (és vissza) mozgatják a kamerát. A monitor a HELICOCK.3DI
+  7-es textúralapjának zöld képernyője (u 2688..10240, v 5760..11904), a 55/56-os poligonok ferde paneljére vetítve:
+  közép (-0.526, 3.221, -0.244) m a helikopter keretében, 0.40 x 0.28 m, normál (0, -0.823, 0.568). A zoom végén a kamera
+  0.218 m-re áll a képernyő előtt, így a zöld kép pont kitölti a D6-MAIN keret belsejét (70°-os látószög).
+- A ZOOM_FROM_COCKPIT_TO_BRIEFING mindig kívülről indul: a követő kamerából (a helikopter kívülről látszik) berepül a
+  pilóta szemébe, onnan a monitorra (80 tick). Visszafelé belső nézetnél 45 tick a szemig, külső nézetnél 80 tick a
+  követő kameráig.
+
+### Látótávolság (OpenAssault kiegészítés)
+- Options > Graphic Detail > View distance: 50..300 % 25 %-os lépésekben (OPENASSAULT.CFG VIEWDISTANCE), játék közben
+  F7 / F8. A terület FOGRANGEDETAIL (DETAILSIGHT, F6) köd-közelét és -távolát szorozza.
+- Monitor csak a ZOOM_FROM_COCKPIT_TO_BRIEFING és a ZOOM_FROM_BRIEFING_TO_COCKPIT között van. A zoom nélküli
+  eligazítások (L1 MISS_51/57/98, L3 MISS_12, L6 MISS_08) és a visszazoom utáni parancsok (L3 SETCAMERA +
+  HELISUBMOTION, L5 HELIMOTION) átvezetők: teljes képernyőn, a helikopter mindig kívülről látszik (belső nézetnél is).
+- Teljes képernyő (OpenAssault): Options > Graphic Detail > Fullscreen On/Off, bárhol Alt+Enter; OPENASSAULT.CFG
+  FULLSCREEN (asztali felbontás, SDL_WINDOW_FULLSCREEN_DESKTOP). A --fullscreen kapcsoló csak az adott indításra szól.
+
+### Kontroller (OpenAssault kiegészítés, src/game/pad.*)
+- Minden SDL game controller (XInput/Xbox, PlayStation, Switch Pro ...) automatikusan, menet közben csatlakoztatva is.
+- Botok (alapból): bal Y előre/hátra, bal X oldalazás, jobb Y emelkedés/süllyedés (tanknál ágyúemelés), jobb X
+  fordulás; holtsáv 18 %, arányos. Controls menü "Stick ..." sorai: Enter után a kívánt botot kitérítve hozzárendeli,
+  balra/jobbra lapoz (-, LEFT X, LEFT X INV, ... RIGHT Y INV). OPENASSAULT.CFG STICKn = tengely*2 + fordított, -1 nincs. L3 = boost (mint a bal Shift).
+- Gombok (állíthatók a Controls menüben, OPENASSAULT.CFG PADn = 2000 + gomb, 2030 LT, 2031 RT): RT tűz, LT rakéta,
+  Y fegyverváltás, B smart bomb, X thunderbolt, RB fel, LB le, D-pad előre/hátra/fordulás, Back cockpit nézet.
+- Menü: D-pad / bal bot mozgat, A = Enter, B = vissza, Start = Enter. Játékban Start = Esc (kilépés kérdés: A igen,
+  B nem), A átugorja az eligazítást / továbblép a pálya végén. Találatnál és lezuhanáskor rezeg.
+
+### HD textúrák (OpenAssault kiegészítés)
+- HDTEX\<hash>.jpg a DATA mellett: minden 256x256-os textúralap 512x512-ben. Készítés: Real-ESRGAN
+  realesr-general-x4v3 (4x, numpy-implementáció), majd Lanczos 2x-re, JPEG 92. <hash> = FNV-1a 64 a lap RGB565
+  adatán (kisbetűs hex), így a pályák közös lapjai egy fájlban vannak (1045 lap, 756 egyedi). HDTEX\HDTEX.TXT jelzi a
+  csomagot. Az átlátszóság (0x0000 színkulcs) mindig az eredeti lapból jön; hiányzó fájl helyett bilineáris 2x.
+- Options > Graphic Detail > HD textures On/Off (OPENASSAULT.CFG HDTEXTURES), a következő pályától érvényes.
+  Mindig: anizotróp szűrés (max 16x).
+
+### Célpontjelölések (0x3c1b0, 0x3b67b, 0x3bcb8)
+- Minden egységre kör + 4 befelé mutató vonás (0x44190, vonás = r/3); r = a vetített befoglaló sugár / 3, 6..128
+  (640x480). Ellenség: szürke 0x5acb (3dfx-en világos), ADV_FRIEND: kék 0x000b + TARGETF.DAT + kék energiacsík
+  (FRIENDUNSELECTIBLE nélkül). UNSELECTIBLE / FRIENDUNSELECTIBLE típus nem jelölhető ki célnak.
+- Kijelölt cél: TARGET.DAT (sárga kör + kereszt) + energiacsík a bal oldalán: szürke 0x8410 keret 7x30 a sprite
+  bal széle - 8-tól, sárga 0xffe0 töltés 5 széles, energia*28 magas, alulról. Vorhalt: VORHLT.DAT, 1/10 tick
+  simítással. HAIRCR.DAT be van töltve, de soha nincs kirajzolva.
+- Kontroller rezgés (OpenAssault): Options > Rumble Off/Low/High (OPENASSAULT.CFG RUMBLE 0..2, 0 / 50 / 100 %).
+  Gépágyú (heli 0.12/60 ms, tank 0.3/120 ms), rakéta 0.4/150 ms, smart bomb / thunderbolt 0.8/400 ms, találat a
+  sebzéssel arányosan, lezuhanás 1.0/700 ms, közeli robbanás távolsággal és mérettel csökkenő. Gyengébb impulzus
+  nem szakítja meg a még futó erősebbet.
