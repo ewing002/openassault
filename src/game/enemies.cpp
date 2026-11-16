@@ -1528,18 +1528,43 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     const float moveSpeed = e.inWater ? e.spSpeed * 2.f / 3.f : e.spSpeed;                // 0x76d7c: water look -> 2/3
     Vec3 step = (!(e.vFlags & 4) || onPath) ? fwd * (moveSpeed * ticks * unitScale_) : Vec3{};
     const bool land = !(e.vFlags & 8) && e.groundSnap;                                     // stands on GROUND objects
-    auto blocked = [&](float waitTicks) {
-        e.gTargetYaw = wrapAngle(e.yaw + 12.f * ticks * kU);
+    auto waterUnder = [&](Vec3 p) { return coll_->surfaceBelow(p + Vec3{0, 0, e.radius}, CollisionWorld::KWater, nullptr) > -1e8f; };   // WATER list 0x21c56c
+    // blocked (0x771e1 / 0x77296 / 0x77422): the move is undone, the heading target becomes the old one +-12 per
+    // tick and no decision is taken for 200 (objects, units) or 250 ticks (steep ground, a boat leaving the water)
+    const float oldTarget = e.gTargetYaw;
+    auto blocked = [&](float waitTicks, float sign = 1.f) {
+        e.gTargetYaw = wrapAngle(oldTarget + sign * 12.f * ticks * kU);
         e.gTimer = waitTicks;
     };
     if (dot(step, step) > 1e-10f) {
         if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
         Vec3 next = e.pos + step;
-        Vec3 hp; int owner = -1;
-        if (coll_->raycast(e.pos + Vec3{0, 0, 3.f}, next + Vec3{0, 0, 3.f} + fwd * (e.radius * 0.5f), hp, owner)) blocked(200);
-        else if ((e.vFlags & 8) && std::fabs(coll_->groundBelow(next + Vec3{0, 0, 30.f}) - e.waterZ) > 0.5f) blocked(250);   // boat: no water ahead
+        // everything within half the radius of the new position (0x771a0): objects (0x21c57c) +12, friendly
+        // buildings (0x21c5a4) and units (0x21c578) -12; a tree (0x21c580) is knocked down (its hit points
+        // become 0, 0x7732e) and does not stop the vehicle. GROUND and WATER are what it drives on.
+        static thread_local std::vector<CollisionWorld::Touch> vt;
+        coll_->touching(next, e.radius * 0.5f, vt);
+        bool object = false, unit = false; int tree = -1;
+        for (const auto& t : vt) {
+            const int k = coll_->ownerKind(t.owner);
+            if (t.owner < 0 || k == CollisionWorld::KGround || k == CollisionWorld::KWater) continue;
+            if (k == CollisionWorld::KTree) { tree = t.owner; continue; }
+            const ObjectType* ty = types_->get(world_->objects()[size_t(t.owner)].objClass);
+            if ((ty && ty->behavior == "BUILDING_FRIENDLY") || byWorld_[size_t(t.owner)] >= 0) unit = true;
+            else object = true;
+        }
+        if (std::getenv("XA_VEH") && (object || unit)) std::printf("vehicle %d blocked by %s\n", e.wi, object ? "object" : "unit");
+        if (object) blocked(200);
+        else if (unit) blocked(200, -1.f);
+        else if ((e.vFlags & 8) && !waterUnder(next)) blocked(250);                          // boat: no water ahead (0x77104)
         else if (Vec3 gn; land && coll_->surfaceBelow(next + Vec3{0, 0, 5.f}, CollisionWorld::KGround, &gn) > -1e8f && gn.z < 10000.f / 16384.f) blocked(250);   // 0x77067: too steep
         else { e.pos = next; e.anim += ticks; }
+        if (tree >= 0 && !object && !unit) {
+            if (const Combat::Target* tt = combat_->target(tree); tt && tt->alive) {
+                if (std::getenv("XA_DEBUG")) std::printf("vehicle %d knocks down tree %d\n", e.wi, tree);
+                combat_->kill(tree, next);
+            }
+        }
     }
     if (land && e.moving) {
         // 0x76ee6: the highest GROUND plane holds it, its normal is the tilt target (16 per tick); none: it

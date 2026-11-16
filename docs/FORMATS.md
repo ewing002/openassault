@@ -322,8 +322,13 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     (0x5b493 / 0x5e2ad), ezért a még be nem töltött szakaszon nincs alatta talaj.
   - A port a járművet úgy forgatja, mint a pókot: a +z-t a talajnormálba vivő forgatás · Rz(irány). Az áttetsző
     vizet csak a vízfelismeréshez tartja meg, szilárdnak nem számít.
-  - A port a víz modellcseréjét még nem látta működni: a tesztlánc során egy szárazföldi jármű sem ért vízbe.
-    Az L5-ön nincs WATER objektum, az L1-en a folyó (RIVER_COLI) csak a hajók alatt van.
+  - A modellcsere működik: az L1 konvojának (481–483) útvonala többször átmegy a folyón (RIVER_COLI). Az L5-ön nincs
+    WATER objektum.
+  - Akadály a portban (0x771a0): a sugár felén belüli háromszögek az új helyzetben.
+    - GROUND / WATER: nem akadály.
+    - TREE: ha él, megsemmisül (az életereje 0 lesz, 0x7732e), és a jármű megy tovább.
+    - BUILDING_FRIENDLY vagy egység: −12, minden más: +12. Mindkettő a régi célirányhoz adódik, 200 tick döntés nélkül.
+    - A hajó csak akkor lép, ha alatta WATER van (0x77104), különben +12, 250 tick.
   - ESEL és ESEL_AS nem lő. BARRACUDA (0x8ba03): ha a játékos a SHOOTACTIVATIONAREA dobozában van (|dz| < fele;
     a nehézségi maximum 0x253620 korlátozza, láthatatlanság alatt 1), tickenként számláló fut: 5-nél az 1., 15-nél
     a 2. indítóból SMALL_ROCKET_ENEMY rakéta, 1000 után nullázódik. SHOOTACTIVATIONAREA nélkül az alapérték (300000) él.

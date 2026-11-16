@@ -144,9 +144,10 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - ESEL / ESEL_AS / BARRACUDA (0x7635c):
   - Megvan: a GROUND talaj, a talajdőlés, a túl meredek lejtő, a zuhanás, valamint a vízi modell (WATER_TYP) és a
     2/3-os sebesség.
-  - A vízi modellcsere még nem volt látható: egy szárazföldi jármű sem ért vízbe.
-  - Hiányzik: a fák kidöntése, a hajók vízfelismerése (ott még a waterZ közelítés él), és az akadályok szerinti
-    ±12-es fordulás.
+  - Megvan még: a fák kidöntése, a hajók WATER-listás vízfelismerése és az akadályok szerinti ±12-es fordulás.
+  - Ellenőrizve: az L1 konvoja vízbe ér, és vált a modellje.
+  - Nincs ellenőrizve: a fák kidöntése és az akadályok. Az automatikus lánc alig mozgatja a járműveket, a
+    `XA_VEH=1` nyomkövetés mutatja ezeket.
 - PLUTO (L6 anyahajó): a halálsor FLASH2/FINALFACE sprite-jai helyett tűz- és robbanáseffektek; a villám és a
   robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem.
 - ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek
