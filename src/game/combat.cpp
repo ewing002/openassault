@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 
 namespace xa {
 
@@ -49,7 +50,7 @@ int Combat::findModelForClass(int cls) const {
 
 void Combat::init(const World& world, const ModelLib& lib, const TypeDB& types, const DefDB& defs,
                   const SpriteLib& sprites, Renderer& renderer, CollisionWorld& coll, Audio* audio, int playerWorld) {
-    lib_ = &lib; types_ = &types; sprites_ = &sprites; renderer_ = &renderer; coll_ = &coll; audio_ = audio;
+    lib_ = &lib; types_ = &types; sprites_ = &sprites; renderer_ = &renderer; coll_ = &coll; audio_ = audio; world_ = &world;
     // name -> TYP index
     auto typeIndex = [&](const std::string& n) {
         for (size_t i = 0; i < types.size(); i++) if (types.get(i)->name == n) return int(i);
@@ -326,27 +327,71 @@ void Combat::dropExtra(int wi, Vec3 at) {
     spawnExtra(x, at);
 }
 
+void Combat::setDropSources(const std::vector<std::string>& missionSets) {
+    dropLand_.clear(); dropTemplate_.clear(); dropFirst_ = -1;
+    if (!world_ || !types_) return;
+    // behaviours the loader (0x60769) puts into 0x21c5a8: enemies 0x53..0x7d and extras 0x80..0x99
+    static const std::set<std::string> listed = {
+        "BUILDING_ENEMY", "SHIELD_ENEMY", "BLOCK_ENEMY", "BLOCK_NO_GRND_ENEMY", "PLUTO_ENEMY", "MOVINGWALL", "VAPORATOR",
+        "BIENENSTOCK_ENEMY", "KOLIBRI_ENEMY", "WESPE_ENEMY", "MOSQUITO_ENEMY", "DEATHSTORM_ENEMY", "TERROR_GOD_ENEMY",
+        "SLIDER_ENEMY", "VIPER_ENEMY", "THUNDER_ENEMY", "EBOLA_ENEMY", "IMPERATOR_ENEMY", "FLOH_ENEMY", "BANDIT_ENEMY",
+        "KILLER_ENEMY", "ESEL_ENEMY", "ESEL_AS_ENEMY", "BLITZ_ENEMY", "PANTHER_ENEMY", "BUGGY_ENEMY", "SPIDER_ENEMY",
+        "SPIDER360_ENEMY", "NERO_ENEMY", "CAMEL_ENEMY", "SPITFIRE_ENEMY", "BARRACUDA_ENEMY", "MARS_ENEMY", "ADLER_ENEMY",
+        "TARANTULA_ENEMY", "SKORPION_ENEMY", "ENDBOSS_CENSOR_ENEMY", "AMBUSH", "TUNNELPATH", "DRILL", "G_TURM", "R_TURM",
+        "MARINER_ENEMY", "ALWAYS", "NEVER", "RANDOM", "RANDOM_SELDOM", "RANDOM_BETTER", "RANDOM_SHIELD", "RANDOM_AMMO",
+        "SMARTBOMB_EXTRA", "FREEZEBOMB_EXTRA", "RADAR_EXTRA", "INVISIBLE_EXTRA", "WEAPON1MUN_EXTRA", "WEAPON2MUN_EXTRA",
+        "WEAPON3MUN_EXTRA", "WEAPON1LEVEL_EXTRA", "WEAPON2LEVEL_EXTRA", "WEAPON3LEVEL_EXTRA", "ROCKETS_EXTRA",
+        "IMMORTAL_EXTRA", "SHIELD_EXTRA", "MAXSHIELD_EXTRA", "MEGASHIELD_EXTRA", "NAVCOM_EXTRA", "MAGMA_ACTIVATE",
+        "MAGMA_EXTRA", "HOSTAGE"};
+    auto upper = [](std::string s) { for (auto& c : s) c = char(std::toupper(static_cast<unsigned char>(c))); return s; };
+    std::vector<int> kindOf(world_->objects().size(), -1);
+    for (const auto& pk : pickups_) if (pk.world >= 0 && size_t(pk.world) < kindOf.size()) kindOf[size_t(pk.world)] = pk.extra;
+    const auto& objs = world_->objects();
+    for (size_t i = 0; i < objs.size(); i++) {
+        const std::string set = upper(objs[i].set);
+        const bool tpl = isTemplateSet(objs[i].set);
+        if (!tpl && std::find(missionSets.begin(), missionSets.end(), set) != missionSets.end()) continue;
+        const ObjectType* t = types_->get(objs[i].objClass);
+        if (!t) continue;
+        const std::string beh = upper(t->behavior.substr(0, t->behavior.find('.')));
+        if (!listed.count(beh)) continue;
+        const int x = kindOf[i];
+        if (!tpl && dropFirst_ == -1) dropFirst_ = x >= 0 ? x : -2;   // an extra here is dropLand_[0]
+        if (x < 0) continue;
+        DropSource s{x, int(objs[i].objClass), int(objs[i].proto)};
+        (tpl ? dropTemplate_ : dropLand_).push_back(s);
+    }
+    if (std::getenv("XA_DEBUG")) {
+        std::printf("drop sources: %zu landscape, %zu template, first record %s; none for:", dropLand_.size(), dropTemplate_.size(),
+                    dropFirst_ >= 0 ? kExtraNames[dropFirst_] : "not an extra");
+        for (int x = 0; x < 19; x++) {
+            bool any = false;
+            for (const auto& s : dropLand_) any |= s.extra == x;
+            for (const auto& s : dropTemplate_) any |= s.extra == x;
+            if (!any) std::printf(" %s", kExtraNames[x]);
+        }
+        std::printf("\n");
+    }
+}
+
 void Combat::spawnExtra(int x, Vec3 at) {
     if (x < 0 || x >= 19) return;
+    // 0x733df: the dropped extra is a copy of the first record of the wanted behaviour in 0x21c5a8 (landscape
+    // files), else in 0x21c5a0 (template sets); the source stays where it is. Without one the first record of
+    // 0x21c5a8 is copied, and only an extra is released (0x734ca).
+    const DropSource* src = nullptr;
+    for (const auto& s : dropLand_) if (s.extra == x) { src = &s; break; }
+    if (!src) for (const auto& s : dropTemplate_) if (s.extra == x) { src = &s; break; }
+    if (!src && dropFirst_ >= 0 && !dropLand_.empty()) { src = &dropLand_[0]; x = src->extra; }
+    if (!src) { if (std::getenv("XA_DEBUG")) std::printf("drop %s: no record to copy\n", kExtraNames[x]); return; }
     float g = coll_->groundBelow(at + Vec3{0, 0, 20});
     Vec3 p = at;
     if (g > -1e8f) p.z = g + 3.f;
-    if (std::getenv("XA_DEBUG")) std::printf("drop %s at %.0f,%.0f,%.0f\n", kExtraNames[x], p.x, p.y, p.z);
-    for (auto& pk : pickups_) {                       // reuse a pooled extra of an active set
-        if (!pk.pooled || pk.extra != x || pk.world < 0) continue;
-        const Target* t = target(pk.world);
-        if (t && !t->active) continue;
-        Renderer::Instance* in = renderer_->instanceForWorldObject(pk.world);
-        if (!in || in->hidden) continue;
-        // detach it from its set so a later mission change doesn't hide it
-        pk.pooled = false; pk.pos = p; pk.model = in->model; pk.cls = in->objClass; pk.world = -1; pk.age = 0;
-        pk.life = pilot > 0 ? 1500.f / kTick : -1.f;
-        in->hidden = true;
-        return;
-    }
-    pickups_.push_back({x, p, extraModel_[size_t(x)], extraClass_[size_t(x)], -1});
+    const ObjectType* st = types_->get(size_t(src->cls));
+    if (std::getenv("XA_DEBUG")) std::printf("drop %s (%s) at %.0f,%.0f,%.0f\n", kExtraNames[x], st ? st->name.c_str() : "?", p.x, p.y, p.z);
+    pickups_.push_back({x, p, src->model, src->cls, -1});
     pickups_.back().life = pilot > 0 ? 1500.f / kTick : -1.f;
-    if (int m = extraModel_[size_t(x)]; m >= 0) pickups_.back().radius = std::max(3.f, lib_->models()[size_t(m)].radius * renderer_->unitScale);
+    if (src->model >= 0) pickups_.back().radius = std::max(3.f, lib_->models()[size_t(src->model)].radius * renderer_->unitScale);
 }
 
 // Pickup effects (original handler table at 0x79390). An extra that would have no effect

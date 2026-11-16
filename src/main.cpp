@@ -833,6 +833,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     }
     // Alternative enemy layouts (enemy*/enemx* for other difficulty folders) are never always-on.
     for (const auto& sname : world.sets) { std::string u = upperS(sname); if (u.rfind("ENEM", 0) == 0) enemySets.insert(u); }
+    combat.setDropSources(std::vector<std::string>(enemySets.begin(), enemySets.end()));   // extra drops copy these (0x733df)
     std::set<std::string> activeSets;
     bool crashing = false; float crashSpin = 0, crashSmoke = 0;
     bool cockpit = opt.cockpit;                             // inside view (HELICOCK.3DI, TYP ADV_COCKPIT)

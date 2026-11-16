@@ -110,8 +110,16 @@ private:
     void explode(Vec3 at, float size, bool big);
 public:
     int findModelForClass(int cls) const;   // model of an object class (TYP index), -1 if none
+    // Extra drop sources (0x733df): the enemies / extras of the landscape files (list 0x21c5a8; every set
+    // that is not a mission enemy set) and those of the template sets (0x21c5a0). Call once the
+    // mission enemy sets are known.
+    void setDropSources(const std::vector<std::string>& missionSetsUpper);
 private:
+    struct DropSource { int extra, cls, model; };
+    std::vector<DropSource> dropLand_, dropTemplate_;   // in load order
+    int dropFirst_ = -1;                                // first record of 0x21c5a8: its extra kind, -1 = no extra
     const ModelLib* lib_ = nullptr;
+    const World* world_ = nullptr;
     const TypeDB* types_ = nullptr;
     const SpriteLib* sprites_ = nullptr;
     Renderer* renderer_ = nullptr;

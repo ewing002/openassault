@@ -513,7 +513,18 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     - FLICKER (3): 90 ticken át villog, aztán eltűnik;
     - APPEAR (4): megjelenik (addig nincs ott).
   - Ezen múlik például a ketrecbe zárt túszok megjelenése, a pajzsok lekapcsolása, a tojásokból kikelő pókok és a főellenség utáni robbanások.
-- **Kivont extrák:** a felszín alatti „pool” extrák helyett az eredeti (0x733df) a meglévő azonos típusú extra rekordját másolja le. A barlangok padlóján álló extrák rendes extrák (L2 túszok).
+- **Ledobott extrák (0x733df):** a kisorsolt extra-viselkedéshez (pl. 0x8b WEAPON1MUN_EXTRA) az első azonos
+  viselkedésű rekordot keresi a betöltő 0x21c5a8 listájában (a tájfájlok ellenségei és extrái, 0x1d2418), ha
+  nincs, a sablonkészletek listájában (0x21c5a0, 0x1c9a18; a 0x5ec.. sablonbetöltő a fix sablonhelyeken kívül
+  mindent ide tesz). Ha egyik sem, a 0x21c5a8 0. rekordja, és csak akkor esik le, ha az extra (0x734ca,
+  viselkedés 0x80..0x99). A rekordot lemásolja a 0x21c5a8 végére, helye a roncsé (a 2-es jelzővel + sugár/2
+  magasság); a forrás a helyén marad, tehát bármennyi leeshet.
+  - Az adatokban a tájfájlokban nincs extra, így minden ledobott extra a sablonkészletből (pl. noscape.3dw) jön.
+    Minden pályán minden fajtának van mintája, kivéve az L4 túszt.
+  - A portban: `Combat::setDropSources` (a küldetéskészleteken kívüli és a sablonkészletek extrái, betöltési
+    sorrendben) és `spawnExtra`. Korábban a port a „pool” példányt áthelyezte és elrejtette, a küldetéskészletek
+    felszín alatti extráit is felhasználva.
+  - A barlangok padlóján álló extrák rendes extrák (L2 túszok).
 
 ### A játékos járművének mozgása (RE 0x331b7)
 Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely: S oldalazás 0x193254, F előre 0x193388, R forgás 0x193390, H magasság 0x1933a8. Mind ±12 közé van vágva; billentyűvel ±12, joystickkal a tengely értéke, egérrel a középponttól mért eltérés (0x2000 mód). A sebességek játékegység/tick (1000 = 1 GL), a szögek 65536/fordulat egységben vannak.
