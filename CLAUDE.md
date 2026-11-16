@@ -148,7 +148,10 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   - Megvan: ütközés a mozgó egységekkel (−12·tick); ugyanez a járműveknél is. A játékossal az eredetiben sincs ütközés.
   - Megvan: a lábanimáció (0x7623c, `spiderLegs`; a részszögeket a `Renderer::Instance::vars` adja át a pózolásnak).
     Képernyőképen rögzített képkockákkal ellenőrizve, járás közben még nem.
-  - Bizonytalan: hogy az a0, a1 szög pontosan milyen sorrendben forgat.
+  - A dőlés 2026-11-16 óta az eredeti a0 / a1 szögeivel közelít (0x73a10 szögenként); a lerakási szögekből
+    pontosan a felület normálisa jön ki, ez igazolja a sorrendet.
+  - Megfigyelés: az L3 kráterfalán álló két SPIDER360 (571, 572) lemászik a lávába és lezuhan; a régi kód is így
+    tett, az eredetivel nincs összevetve.
   - Játékban, képernyőképen még nincs ellenőrizve.
 - A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
   azonnal indul, csak találat ébreszt, 220-as lőtáv). Ez minden ellenség ébredését és lőtávját érintheti; játékban nem tesztelve.

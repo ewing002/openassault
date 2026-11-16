@@ -109,6 +109,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         e.home = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
         e.baseRot = worldObjectRotation(objs[i].angle);
         e.homeYaw = -objs[i].angle[4] * kTwoPi / 4096.f;                 // drawn angle (see worldObjectRotation)
+        e.spHomeA0 = float(objs[i].angle[2]); e.spHomeA1 = float(objs[i].angle[3]);   // spider tilt starts as placed
         e.speed = float(defs.get(bh, "speed", e.cat == Air ? 600 : 250)) * kTick * unitScale_;
         e.turn = float(defs.get(bh, "rotatespeed", 10)) * kTick * kTwoPi / 4096.f;
         const char* goodKey = b == "WESPE_ENEMY" ? "wespe_good_r" : b == "PANTHER_ENEMY" ? "panther_good_r" :
@@ -372,9 +373,9 @@ void EnemySystem::setActive(int wi, bool active) {
     e.yaw = wrapAngle(e.homeYaw + faceFlip(e)); e.pathIdx = 0; e.pathEnd = false; e.salvoLeft = 0; e.burst = 0; e.pauseLeft = 0; e.intervalLeft = float(e.interval); e.ws = WNone; e.drift = {};
     e.shotTimer = e.salvoPause * 0.5f;
     if (e.kind == KVehicle || e.kind == KSpider) { e.gTargetYaw = e.yaw; e.rocketCnt = 0; e.bobPhase = 0; }
-    if (e.kind == KSpider) { e.spAir = false; e.spUp = e.spUpT = e.spHome; e.spVel = {}; e.spLastZ = e.home.z; }
+    if (e.kind == KSpider) { e.spAir = false; e.spUp = e.spUpT = e.spHome; e.spA0 = e.spHomeA0; e.spA1 = e.spHomeA1; e.spVel = {}; e.spLastZ = e.home.z; }
     if (e.kind == KVehicle || (e.kind >= KBlitz && e.kind <= KBuggy)) {
-        e.spUp = e.spUpT = {0, 0, 1}; e.spLastZ = e.home.z; e.inWater = false;
+        e.spUp = e.spUpT = {0, 0, 1}; e.spA0 = e.spA1 = 0; e.spLastZ = e.home.z; e.inWater = false;
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(wi); in && e.landModel >= 0) in->model = e.landModel;
     }
     if (e.kind != KPluto && !e.wakeType.empty()) e.dormant = true;               // re-checked on the next update
@@ -1372,23 +1373,37 @@ bool EnemySystem::movingUnitNear(const Enemy& self, Vec3 p, float r) const {
     return false;
 }
 
-// Body orientation: the model's +z follows the surface normal (the shortest turn from +z), the
-// heading turns about it.
+// Body orientation: the object's angle words a0, a1 (tilt) and a2 (heading), drawn like a placed object
+// (worldObjectRotation: Rx(-a0) * Ry(a1) * Rz(-a2)); the heading is innermost, so it turns about the body's up.
 Mat4 EnemySystem::spiderRot(const Enemy& e) {
-    Vec3 up = normalize(e.spUp);
-    Vec3 z{0, 0, 1};
-    Vec3 ax = cross(z, up);
-    float s = std::sqrt(dot(ax, ax)), c = up.z;
-    Mat4 tilt;
-    if (s < 1e-5f) { if (c < 0) tilt = Mat4::rotX(3.14159265f); }
-    else {
-        ax = ax * (1.f / s);
-        auto rot = [&](Vec3 v) {   // Rodrigues
-            return v * c + cross(ax, v) * s + ax * (dot(ax, v) * (1.f - c));
-        };
-        tilt = Mat4::basis(rot({1, 0, 0}), rot({0, 1, 0}), up);
-    }
-    return tilt * Mat4::rotZ(e.yaw) * Mat4::rotZ(kPiF);   // model front is -y (see faceFlip)
+    return Mat4::rotX(-e.spA0 * kU) * Mat4::rotY(e.spA1 * kU) * Mat4::rotZ(e.yaw) * Mat4::rotZ(kPiF);   // model front is -y (see faceFlip)
+}
+
+// Target tilt angles for a surface normal (0x784ef..0x78588): a1 from the normal's lean towards x, a0 from
+// the lean towards y of the normal turned back by a1, so that Rx(-a0) * Ry(a1) * (0, 0, 1) is the normal.
+// A ceiling (0, 0, -1) gives a0 0x800, a1 0, the upside-down pose of a jump.
+static void tiltAngles(Vec3 n, float& a0, float& a1) {
+    const float k = 4096.f / 6.2831853f;
+    a1 = std::asin(std::clamp(n.x, -1.f, 1.f)) * k;
+    a0 = std::atan2(n.y, n.z) * k;
+}
+
+// 0x73a10 for one angle word: angle += difference (the shorter way round) * clamp(rate * ticks, 2, 480) / 512 per
+// original frame.
+static void approachAngle(float& a, float target, float rate, float ticks) {
+    float k = std::clamp(rate * kOrigFrame, 2.f, 480.f) / 512.f;
+    float f = 1.f - std::pow(1.f - std::min(k, 1.f), ticks / kOrigFrame);
+    float d = std::fmod(target - a, 4096.f);
+    if (d > 2048.f) d -= 4096.f; else if (d < -2048.f) d += 4096.f;
+    a = std::fmod(a + d * f, 4096.f);
+}
+
+void EnemySystem::tiltTowards(Enemy& e, Vec3 normal, float rate, float ticks) {
+    float t0, t1;
+    tiltAngles(normal, t0, t1);
+    approachAngle(e.spA0, t0, rate, ticks);
+    approachAngle(e.spA1, t1, rate, ticks);
+    e.spUp = (Mat4::rotX(-e.spA0 * kU) * Mat4::rotY(e.spA1 * kU)).transformPoint({0, 0, 1});
 }
 
 // SPIDER movement (0x77534 from 0x77f39 on):
@@ -1407,13 +1422,7 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
     static thread_local std::vector<CollisionWorld::Touch> touch;
     const float qr = std::max(e.radius * 0.5f, e.spH + 0.3f);
-    auto turnUp = [&](Vec3 target, float rate) {
-        float k = std::clamp(rate * kOrigFrame, 2.f, 480.f) / 512.f;
-        float f = 1.f - std::pow(1.f - std::min(k, 1.f), ticks / kOrigFrame);
-        Vec3 u = e.spUp + (target - e.spUp) * f;
-        if (dot(u, u) < 1e-4f) u = e.spUp + Vec3{0.05f, 0, 0};   // exactly opposite: tip over sideways
-        e.spUp = normalize(u);
-    };
+    auto turnUp = [&](Vec3 target, float rate) { tiltTowards(e, target, rate, ticks); };
     auto nearest = [&]() -> const CollisionWorld::Touch* {
         const CollisionWorld::Touch* b = nullptr;
         for (const auto& t : touch) if (t.ground && (!b || t.dist < b->dist)) b = &t;
@@ -1469,8 +1478,8 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     }
     const Vec3 oldPos = e.pos, oldUpT = e.spUpT; const float oldYawT = e.gTargetYaw;
     if (std::getenv("XA_SPIDER") && int(e.anim / 60.f) != int((e.anim + ticks) / 60.f))
-        std::printf("spider %d pos %.1f %.1f %.1f up %.2f %.2f %.2f speed %.0f ground %.2f\n", e.wi, e.pos.x, e.pos.y, e.pos.z,
-                    e.spUp.x, e.spUp.y, e.spUp.z, speedRaw, e.pos.z - coll_->groundBelow(e.pos + Vec3{0, 0, 0.5f}));
+        std::printf("spider %d pos %.1f %.1f %.1f up %.2f %.2f %.2f (target %.2f %.2f %.2f, a0 %.0f a1 %.0f) speed %.0f ground %.2f\n", e.wi, e.pos.x, e.pos.y, e.pos.z,
+                    e.spUp.x, e.spUp.y, e.spUp.z, e.spUpT.x, e.spUpT.y, e.spUpT.z, e.spA0, e.spA1, speedRaw, e.pos.z - coll_->groundBelow(e.pos + Vec3{0, 0, 0.5f}));
     turnUp(e.spUpT, 20.f);
     {
         float k = std::clamp(e.vTurn * kOrigFrame, 2.f, 480.f) / 512.f;
@@ -1705,9 +1714,7 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
                 return;
             }
         }
-        float k = std::clamp(16.f * kOrigFrame, 2.f, 480.f) / 512.f;
-        float f = 1.f - std::pow(1.f - k, ticks / kOrigFrame);
-        e.spUp = normalize(e.spUp + (e.spUpT - e.spUp) * f);
+        tiltTowards(e, e.spUpT, 16.f, ticks);
         float w = coll_->surfaceBelow(e.pos + Vec3{0, 0, e.radius}, CollisionWorld::KWater, nullptr);
         const bool wet = w > -1e8f && w >= (g > -1e8f ? g : e.pos.z - e.groundOffset);
         if (wet != e.inWater && std::getenv("XA_DEBUG")) std::printf("vehicle %d %s water\n", e.wi, wet ? "enters" : "leaves");

@@ -81,6 +81,8 @@ private:
         // spH = height of the origin above the surface, spAir = ballistic jump ([0x7c]), spLastZ = height of the
         // last surface it stood on (falls of more than 20 radii destroy it)
         bool spAir = false; Vec3 spUp{0, 0, 1}, spUpT{0, 0, 1}, spVel, spHome{0, 0, 1}; float spH = 0.4f, spLastZ = 0;
+        // body tilt as the original's angle words a0 (x) and a1 (y) of [+0x1c], 4096 per turn; spUp follows from them
+        float spA0 = 0, spA1 = 0, spHomeA0 = 0, spHomeA1 = 0;
         // ESEL / ESEL_AS / BARRACUDA (0x7635c): fixed speed, turn rate, decision cycle and flags from the dispatcher
         // (waterZ: height of the flat water surface a boat started on)
         float vSpeed = 0, vTurn = 0, bobPhase = 0, bobZ = 0, waterZ = 0; int vCycle = -1, vFlags = 0, rocketCnt = 0; bool vRockets = false;
@@ -127,6 +129,8 @@ private:
     // a moving unit (list 0x21c578) within r of p besides self: moving units are out of the collision world
     bool movingUnitNear(const Enemy& self, Vec3 p, float r) const;
     static Mat4 spiderRot(const Enemy& e);
+    // tilt angles a0 / a1 approach those of a surface normal (0x73a10 per angle); updates spUp
+    static void tiltTowards(Enemy& e, Vec3 normal, float rate, float ticks);
     void vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void applyRigid(Enemy& ship);

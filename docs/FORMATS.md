@@ -310,7 +310,13 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     ugyanaz). Rekord: 10 bájt `{int képkocka; short alpha, beta, gamma}`, a 0, 5, 30, 35, 60 kockákon, −1 zárja.
     Két rekord között lineáris, a rövidebb úton (0x73b74), `& 0xfff`. Az értékek ±170 / ±284 (a 360-as hátsó
     párjánál a beta 113), tehát a láb emelése 15°, lendítése 25°.
-  - A portban ez a `spiderMove`: a normált simítja a szögek helyett; a test forgatása = a +z-t a normálba vivő
+  - Szögek (0x784ef..0x78588): a sík normáljából a1 = −(atan2(n.z, n.x) − 0x400), majd a normált −a1-gyel
+    visszaforgatva a0 ugyanígy az (y, z) részből (0xe315f = atan2(eax, ebx), 4096 egység). A közelítés szögenként a
+    0x73a10 (eltérés a rövidebb úton · clamp(sebesség·tick, 2, 480)/512), járáskor 20, ugráskor 16 a sebesség. A test
+    mátrixa a lerakott objektumoké (a port `worldObjectRotation`-je: Rx(−a0)·Ry(a1)·Rz(−a2)), ebben a1 = asin(n.x),
+    a0 = atan2(n.y, n.z); a kezdőszögek a lerakási szögek. A port 2026-11-16 óta így számol (`tiltTowards`), a
+    járművek dőlése is (16-os sebesség).
+  - A régi leírás a port korábbi változatáról: a normált simította a szögek helyett; a test forgatása = a +z-t a normálba vivő
     legrövidebb forgatás · Rz(irány). A felület feletti magasságot a lerakott helyzetből méri (sugár mentén lefelé, ha
     nincs találat, 0,4).
   - Mozgó egységek (0x21c578): a port ütközővilágából a mozgó egységek ki vannak véve, ezért külön gömbpróba dönt
