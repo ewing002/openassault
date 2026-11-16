@@ -374,7 +374,17 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   magasság fölé. Rakéták: terror_rocket_t − 70, rocket_t és rocket_t + 70 ticknél (SHOOTACTIVATIONAREA dobozban).
 * IMPERATOR (diszpécser 100-as ág): amíg a játékos a SHOOTACTIVATIONAREA-ban van, számláló fut; imper_smoke_t..imper_beam_t
   füst a csőnél, imper_beam_t..imper_beam_end_t sugár (IMPERATOR_BEAM) a cső irányában, imper_end_t után újraindul.
-  A rendes fegyver csak imper_beam_t előtt lő. (A sugár sebzése itt becsült: 15/tick.)
+  A rendes fegyver csak imper_beam_t előtt lő.
+  - Füst (0x8d4d7): 8 tickenként egy 0x717d0-robbanás (25000, 25000, jelzők 0x10020) a csőnél.
+  - Sugár (0x8d505): képkockánként egy IMPERATOR_BEAM objektum kerül a 0x21c594-es effektlistába (sablon 0x1eaf08) a
+    cső helyére és szögével. Csak akkor, ha a csőtől a játékosig nincs útban baráti épület (0x21c5a4), egység
+    (0x21c578) vagy talaj (0x21c568), ezt 0x7a714 ellenőrzi.
+  - Sebzés (0x8ea6f): képkockánként egyszer a játékos gömbjét az effektlistával ütközteti (0xe119e). Találatkor
+    0x56e28 a találat típusának `cause_damage` DEF-értékét (0x1ece74 + 33·4) vonja le, és megszólal a 0x17-es hang.
+  - IMPERATOR_BEAM DEF-blokk egyik DEF-fájlban sincs. A TYP-rekord DEF-mezőit sem a TYP-, sem a DEF-betöltő nem
+    nullázza (csak a meglévő kulcsokat írja, 0x4d6e6), így friss indításkor 0: a sugár nem sebez. A port ezt követi
+    (DEF-érték, ha nincs, 0).
+  - Az ENEM_PAR.DEF a DEF-kulcsok indexlistája (cause_damage 33). A get_damage (34) 1000000/érték alakban tárolódik.
 * ADLER (0x74): álló, kétcsövű torony (adler_line választja a csőelrendezést), mindig lő.
 * MOVINGWALL / BLOCK_ENEMY (0x85854): ha a játékos a PATHACTIVATIONAREA dobozba ér (legalább 2 pontos útvonal),
   speed egység/tick sebességgel pontról pontra halad; a végén FLAG 8 esetén visszafordul (ingázik), különben megáll.

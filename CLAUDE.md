@@ -139,7 +139,8 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   - Megvan: csak GROUND objektumon jár, a többi tárgy elfordítja (±12·tick).
   - Nincs meg: az egységekkel és a játékossal való ütközés, és a lábanimáció (0x7623c).
   - Bizonytalan: hogy az a0, a1 szög pontosan milyen sorrendben forgat.
-  - Játékban, képernyőképen még nincs ellenőrizve.- A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
+  - Játékban, képernyőképen még nincs ellenőrizve.
+- A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
   azonnal indul, csak találat ébreszt, 220-as lőtáv). Ez minden ellenség ébredését és lőtávját érintheti; játékban nem tesztelve.
 - ESEL / ESEL_AS / BARRACUDA (0x7635c):
   - Megvan: a GROUND talaj, a talajdőlés, a túl meredek lejtő, a zuhanás, valamint a vízi modell (WATER_TYP) és a
@@ -148,6 +149,9 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   - Ellenőrizve: az L1 konvoja vízbe ér, és vált a modellje.
   - Nincs ellenőrizve: a fák kidöntése és az akadályok. Az automatikus lánc alig mozgatja a járműveket, a
     `XA_VEH=1` nyomkövetés mutatja ezeket.
+- IMPERATOR sugara: a sebzés az IMPERATOR_BEAM DEF `cause_damage` értéke. Ilyen blokk nincs, így 0, mint az eredeti
+  friss indításkor; a felhasználó így döntött 2026-11-16-án. Az eredetiben pályák között a memóriában maradt érték
+  sebezhetett. A sugár csak akkor él, ha a csőtől a játékosig szabad a rálátás; a hang (0x17) nincs meg.
 - PLUTO (L6 anyahajó): a halálsor FLASH2/FINALFACE sprite-jai helyett tűz- és robbanáseffektek; a villám és a
   robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem.
 - ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek

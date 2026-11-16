@@ -145,6 +145,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             e.startZ = e.home.z; e.tgBob = 200;
         }
         if (e.kind == KImperator) {
+            beamDamage_ = float(defs.get("IMPERATOR_BEAM", "cause_damage", 0));
             e.imSmokeT = defs.get(bh, "imper_smoke_t", 50); e.imBeamT = defs.get(bh, "imper_beam_t", 150);
             e.imBeamEndT = defs.get(bh, "imper_beam_end_t", 300); e.imEndT = defs.get(bh, "imper_end_t", 400);
         }
@@ -1797,16 +1798,30 @@ void EnemySystem::imperatorAI(Enemy& e, Vec3 player, bool playerAlive, float dt)
     if (e.imC > float(e.imSmokeT) && e.imC < float(e.imBeamT)) {
         if (int(prev / 8) != int(e.imC / 8)) combat_->smokePuff(mz, 2.f);
     } else if (e.imC >= float(e.imBeamT) && e.imC < float(e.imBeamEndT)) {
+        // 0x8d505: the beam object (IMPERATOR_BEAM) is put into the effect list each frame, but only while
+        // nothing (friendly building, unit, ground) blocks the line from the barrel to the player (0x7a714).
+        // The player's sphere is tested against the effect list once per frame (0x8ea6f); touching the
+        // beam costs the beam type's DEF cause_damage (0x1ece74 + 33*4, 0x56e28) per frame.
+        Vec3 hp; int owner = -1;
+        {
+            Vec3 a = mz, toP = normalize(player - mz);
+            for (int k = 0; k < 16 && coll_->raycast(a, player, hp, owner); k++) {
+                if (owner >= 0 && owner != e.wi) {
+                    const ObjectType* ty = types_->get(world_->objects()[size_t(owner)].objClass);
+                    if (coll_->isGround(owner) || byWorld_[size_t(owner)] >= 0 || (ty && ty->behavior == "BUILDING_FRIENDLY")) return;
+                }
+                a = hp + toP * 0.05f;   // other objects do not block it
+            }
+        }
         e.beamOn = true;
-        // the beam runs along the gun until it hits something; the player takes damage inside it
         float len = std::min(e.shootRange * 1.5f, 600.f);
-        Vec3 end = mz + dir * len, hp; int owner = -1;
+        Vec3 end = mz + dir * len;
         if (coll_->raycast(mz, end, hp, owner)) end = hp;
         Vec3 seg = end - mz; float sl = std::sqrt(dot(seg, seg));
         for (float t = 0; t < sl; t += 6.f) combat_->firePuff(mz + seg * (t / std::max(sl, 1e-3f)), 1.5f);
         float tproj = std::clamp(dot(player - mz, seg) / std::max(sl * sl, 1e-3f), 0.f, 1.f);
         Vec3 closest = mz + seg * tproj, off = player - closest;
-        if (dot(off, off) < 5.f * 5.f) combat_->damagePlayer(15.f * ticks);
+        if (dot(off, off) < 5.f * 5.f) combat_->damagePlayer(beamDamage_ * ticks / kOrigFrame);
     }
     if (e.imC > float(e.imEndT)) e.imC = 0;
 }
