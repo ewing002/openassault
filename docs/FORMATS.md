@@ -475,7 +475,7 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
 - Az új játék, ha a pilótának már van haladása, rákérdez („ARE YOU SURE?”), majd törli a mentéseit. A pilótaképernyőn a Delete „DELETE PILOT INFORMATION?” után töröl.
 - CHOOSE PILOT (0x9eaa1): PLAYER.DAT 2×2 portré, alattuk PILOTFNT betűvel: nehézség, „Operation area L of N”, „Mission M”, „Points n”. A nem kijelölt portrék sötétebbek.
 - HISCORE.BIN (0xa1e58): 10 × {name[16], score, diff}. Alapértékek: VIPER 500000 … BANDIT 20000. Menübe visszatéréskor a pontszám bekerül, a nevet helyben kell begépelni (13 karakter). Formátum: `%2ld. %s(pontozva) %07ld %s(nehézség)`, háttér: HIGSCOR.DAT.
-- Csalókódok a főmenüben: „oh dear” = csalókódok, utána Alt+1..6 = terület; „level6 ”; „emertxe” = assault mode. Nincsenek bekötve.
+- Csalókódok a főmenüben: „oh dear” = csalókódok, utána Alt+1..6 = terület; „level6 ” (hatástalan); „emertxe” = assault mode. Részletek lent.
 - OpenAssault: saját szöveges mentés (PpLllMmm.SAV) az exe melletti SAVEGAME mappában; a HISCORE.BIN formátuma az eredetivel azonos. Beállítások: OPENASSAULT.CFG.
 
 ### Küldetésfolyam, nehézségi küldetésfájlok, események (RE)
@@ -557,7 +557,10 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
 - **Főmenü-kódok (0xa0458):**
   - „oh dear”: csalókódok bekapcsolva (CHEAT CODES ACTIVATED), utána Alt+1..6 = az adott műveleti terület;
   - „emertxe”: ASSAULT MODE; a helikopter előre 175%, a többi irány 140% (0x3075a);
-  - „level6 ”: a 0x253c12 jelzőt kapcsolja, a jelentése ismeretlen.
+  - „level6 ” (0xa0631): a 0x253c12 jelzőt billenti át. Ezt csak a beállítás (0x8ec16) és a csalókód írja, olvasni
+    sehol nem olvassa az exe, tehát hatása nincs (fejlesztéskori maradvány).
+  - Mindhárom kód (oh dear, level6, emertxe) a 0x64-es beszédet játssza le (0x58060, a 0x180608-as névtábla:
+    121.WAV, DATA.SFX\SPEAK_E). A port is.
 - **Játék közben:** Alt+8 / Alt+9 csalókóddal helikopterre, illetve tankra vált. F6 a látótávolságot váltja (INGAME 72..74). A FOGRANGEDETAIL három (köd eleje, köd vége) párja az alacsony, közepes és magas fokozat (INIT.CFG DETAILSIGHT).
 - **Eligazítás hangja:** a LEVELxx\MISSIONS\SPEAK.CHR [szövegazonosító]{fájl1,fájl2...}; a fájlok helye: DATA.SFX\SPEAK_E\LEVELxx\. A TEXT parancs elindítja ezeket egymás után (0x3d2c9).
   - INIT.CFG BRIEFING: 0 csak szöveg, 1 szöveg és hang, 2 csak hang. A 2-es módban csak a TEXT_ALWAYS jelenik meg.

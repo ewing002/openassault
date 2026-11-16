@@ -73,6 +73,7 @@ struct Options {
     bool played = false;         // a game ran since the menu was last shown (top ten entry)
     bool allMissions = false;    // --allmissions: Load Game lists every mission (testing)
     bool cheats = false, assault = false;   // main menu codes "oh dear" (0xa0458) and "emertxe" (ASSAULT MODE)
+    bool level6 = false;                    // "level6 " (0xa0631): flag 0x253c12, never read by the original
     Settings settings;
 };
 
@@ -515,8 +516,12 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                     static std::string typed;
                     if (k >= 32 && k < 127) { typed += char(k); if (typed.size() > 16) typed.erase(0, typed.size() - 16); }
                     auto ends = [&](const char* c) { std::string x = c; return typed.size() >= x.size() && typed.compare(typed.size() - x.size(), x.size(), x) == 0; };
-                    if (ends("oh dear")) { opt.cheats = true; typed.clear(); }
-                    if (ends("emertxe")) { opt.assault = !opt.assault; typed.clear(); }
+                    // every code plays speech 0x64 (SPEAK_E\121.WAV, 0x58060); "level6 " only toggles 0x253c12,
+                    // which nothing in the exe reads
+                    auto cheatSound = [&]() { if (audio.ok()) audio.play(audio.sound("SPEAK_E\\121.WAV"), 1.f, 0.f, false); };
+                    if (ends("oh dear")) { opt.cheats = true; typed.clear(); cheatSound(); }
+                    if (ends("level6 ")) { opt.level6 = !opt.level6; typed.clear(); cheatSound(); }
+                    if (ends("emertxe")) { opt.assault = !opt.assault; typed.clear(); cheatSound(); }
                     // with the cheats on, Alt+1..6 starts that operation area (0xa0748)
                     if (opt.cheats && (e.key.keysym.mod & KMOD_ALT) && k >= SDLK_1 && k <= SDLK_6) {
                         newGameState(); opt.difficulty = pilot; opt.level = int(k - SDLK_0); start = true; continue;
