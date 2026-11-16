@@ -171,10 +171,14 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
 - `TYP a,b` (0x38bf0): a felsorolt típusok darabszámai összeadódnak. NR nélkül egyikből sem maradhat egy sem; NR-rel
   az összesen elpusztítottak száma ≥ n. Nem „bármelyik típus”: az L1 MISS_04 shoot_house1,shoot_house2 feltételéhez
   mind a 12 háznak pusztulnia kell.
-- Tárgyak lerakási szögei (WORLD angle[2..4]): az eredeti mindhárom tengely körül a port matematikájához képest
-  fordítva forgat. A port ezért Rz(−a4)·Rx(−a2)·Ry(−a3)-mal forgat (`worldObjectRotation`).
-  - Bizonyítékok: az L1 börtönének négy generátora (0, 1014, 2042, 3064) csak így néz befelé; a talajon álló, döntött
-    tárgyak felfelé mutató tengelye így illeszkedik legjobban a talaj normáljához (L5: 0,97 kontra 0,64).
+- Tárgyak lerakási szögei (WORLD angle[2..4] = x, y, z): a forgatás Rx(−x)·Ry(+y)·Rz(−z), a függőleges tengely
+  körüli forgatás a legbelső (`worldObjectRotation`).
+  - A z-szög az óramutató járásával megegyezően forgat: az L1 börtönének négy generátora (0, 1014, 2042, 3064) csak így
+    néz befelé.
+  - Az x és az y előjele és a sorrend illesztésből jön: a talajon fekvő, döntött tárgyakra (pókok lejtőn, tornyok) a
+    6 sorrend × 8 előjel közül csak a z-belső, x−, y+ változatok illeszkednek (L3 25/26, L5 11/11, L6 1/1).
+  - A HLM eligazító repülések szögeit a port ugyanezekkel az előjelekkel használja (bólintás −x, dőlés +y, irány −z).
+    Ellenőrzés: a negált irány 0,994-gyel mutat a haladás felé; a dőlés a kanyar belseje felé esik.
   - Az egységek kezdő iránya és a játékos indulási iránya is −a4. A PLUTO szöge nő, vagyis az óramutató járásával
     megegyezően forog.
 

@@ -16,10 +16,11 @@ Blend polygonBlend(const Polygon& p) {
 
 Mat4 worldObjectRotation(const int16_t angle[5]) {
     const float k = 6.2831853f / 4096.0f;
-    // The original turns the other way round on every axis: a positive angle is clockwise seen from the
-    // positive end of the axis (L1 jail generators at 0 / 1014 / 2042 / 3064 face the jail; tilted objects stand
-    // on the ground normal only this way).
-    return Mat4::rotZ(-angle[4] * k) * Mat4::rotX(-angle[2] * k) * Mat4::rotY(-angle[3] * k);
+    // Placement angles as the original uses them: Rx(-x) * Ry(+y) * Rz(-z), the turn about the vertical axis
+    // innermost. The z angle turns clockwise (L1 jail generators at 0 / 1014 / 2042 / 3064 face the jail); x,
+    // y and the order were fitted to objects resting on the ground (L3 25/26, L5 11/11 only fit this way). The
+    // briefing flights (HLM) use the same signs.
+    return Mat4::rotX(-angle[2] * k) * Mat4::rotY(angle[3] * k) * Mat4::rotZ(-angle[4] * k);
 }
 
 static Mat4 angleMatrix(ObjectType::Method method, const float a[3]) {
