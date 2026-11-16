@@ -1381,6 +1381,18 @@ void EnemySystem::spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     vehicleAI(e, player, playerAlive, dt);
 }
 
+bool EnemySystem::movingUnitNear(const Enemy& self, Vec3 p, float r) const {
+    for (const Enemy& o : enemies_) {
+        if (&o == &self || !o.moving || !o.active || o.kind == KPluto || o.kind == KMover || o.crashing) continue;
+        const Combat::Target* t = combat_->target(o.wi);
+        if (t && !t->alive) continue;
+        Vec3 d = o.pos - p;
+        float rr = r + o.radius * 0.5f;
+        if (dot(d, d) < rr * rr) return true;
+    }
+    return false;
+}
+
 // Body orientation: the model's +z follows the surface normal (the shortest turn from +z), the
 // heading turns about it.
 Mat4 EnemySystem::spiderRot(const Enemy& e) {
@@ -1439,9 +1451,16 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
             const ObjectType* ty = types_->get(world_->objects()[size_t(t.owner)].objClass);
             const std::string beh = ty ? ty->behavior : std::string();
             if (beh == "TREE" || beh == "WATER" || beh == "SKY") continue;
-            const float sign = beh == "BUILDING_FRIENDLY" ? -1.f : 1.f;
+            const float sign = (beh == "BUILDING_FRIENDLY" || byWorld_[size_t(t.owner)] >= 0) ? -1.f : 1.f;   // units: 0x21c578
             e.pos = oldPos; e.spUpT = oldUpT;
             e.gTargetYaw = wrapAngle(oldYawT + sign * 12.f * ticks * kU);
+            e.gTimer = 200;
+            return true;
+        }
+        if (movingUnitNear(e, e.pos, e.radius * 0.5f)) {                                  // moving units (0x21c578): -12
+            if (std::getenv("XA_DEBUG")) std::printf("spider %d blocked by a unit\n", e.wi);
+            e.pos = oldPos; e.spUpT = oldUpT;
+            e.gTargetYaw = wrapAngle(oldYawT - 12.f * ticks * kU);
             e.gTimer = 200;
             return true;
         }
@@ -1601,6 +1620,7 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
             else object = true;
         }
         if (std::getenv("XA_VEH") && (object || unit)) std::printf("vehicle %d blocked by %s\n", e.wi, object ? "object" : "unit");
+        if (!object && !unit && movingUnitNear(e, next, e.radius * 0.5f)) unit = true;          // moving units are out of the collision world
         if (object) blocked(200);
         else if (unit) blocked(200, -1.f);
         else if ((e.vFlags & 8) && !waterUnder(next)) blocked(250);                          // boat: no water ahead (0x77104)

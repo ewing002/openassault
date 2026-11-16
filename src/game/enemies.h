@@ -115,6 +115,8 @@ private:
     void marsAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void spiderMove(Enemy& e, float speedRaw, float ticks);
+    // a moving unit (list 0x21c578) within r of p besides self: moving units are out of the collision world
+    bool movingUnitNear(const Enemy& self, Vec3 p, float r) const;
     static Mat4 spiderRot(const Enemy& e);
     void vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt);

@@ -304,7 +304,11 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     - Meredekebb síkról a járássebesség kétszeresével pattan le a normál irányában.
   - A portban ez a `spiderMove`: a normált simítja a szögek helyett; a test forgatása = a +z-t a normálba vivő
     legrövidebb forgatás · Rz(irány). A felület feletti magasságot a lerakott helyzetből méri (sugár mentén lefelé, ha
-    nincs találat, 0,4). Az egységekkel (0x21c578) és a játékossal nem ütközik.
+    nincs találat, 0,4).
+  - Mozgó egységek (0x21c578): a port ütközővilágából a mozgó egységek ki vannak véve, ezért külön gömbpróba dönt
+    (`movingUnitNear`: fél sugár + a másik fél sugara). Ilyenkor −12·tick, 200 tick, ahogy a járműveknél is. Az álló
+    ellenséges egységek háromszögei szintén „egység”-nek számítanak (−12). A játékossal nincs ütközés: a játékos nincs
+    a 0x21c578 listában.
 * Objektumlisták a betöltőben (0x60769, a viselkedésindex szerint): 0x38 GROUND / 0x39 GROUND_LAVA → 0x21c568,
   0x3a TREE → 0x21c584, 0x3b WATER → 0x21c56c, 0x44 BUILDING_FRIENDLY → 0x21c5a4, 0x9e / 0x9f → 0x21c570,
   0xa0 / 0xa1 → 0x21c588, ellenfelek (0x53..0x7d) és extrák (0x80..0x99) → 0x21c5a8; a lista hossza a címen, az
