@@ -13,6 +13,7 @@ namespace {
 const float kTick = 60.f;            // game ticks per second (RE: mission timer unit = 1/60 s)
 const float kShotSpeedScale = 1.0f;  // DEF shoot_speed is units per tick
 const float kTwoPi = 6.2831853f;
+const float kPiF = 3.14159265f;
 
 std::string base(const std::string& b) { auto d = b.find('.'); return d == std::string::npos ? b : b.substr(0, d); }
 
@@ -153,7 +154,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             // case 0x6d / 0x6e call 0x77534 with DEF speed / rotatespeed, cycle 100 and flags 0xb / 0xc; its
             // decisions match the vehicle routine 0x7635c (spider flag 8 = vehicle flag 2: turn away when hit)
             e.spFlags = b == "SPIDER_ENEMY" ? 0xb : 0xc;
-            e.vSpeed = e.rawSpeed; e.vTurn = std::max(e.rotSpeed, 1.f); e.vCycle = 100; e.vFlags = 2; e.gTargetYaw = e.homeYaw;
+            e.vSpeed = e.rawSpeed; e.vTurn = std::max(e.rotSpeed, 1.f); e.vCycle = 100; e.vFlags = 2; e.gTargetYaw = wrapAngle(e.homeYaw + kPiF);
         }
         if (e.kind == KPluto) e.flashDmg = float(defs.get("FLASH1", "cause_damage", 3));
         if (e.kind == KVehicle) {
@@ -164,7 +165,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
                 e.vSpeed = 350; e.vTurn = 12; e.vCycle = 15; e.vFlags = 9; e.vRockets = !e.friendly;
             }
             else { e.vSpeed = 175; e.vTurn = 6; e.vCycle = -1; e.vFlags = b == "ESEL_AS_ENEMY" ? 4 : 0; }
-            e.armed = false; e.gTargetYaw = e.homeYaw;
+            e.armed = false; e.gTargetYaw = wrapAngle(e.homeYaw + kPiF);
             // WATER_TYP: the look in water (0x770c2), not for boats
             if (!(e.vFlags & 8) && !t->waterTyp.empty()) {
                 for (size_t k = 0; k < types.size(); k++)
@@ -358,7 +359,7 @@ void EnemySystem::setActive(int wi, bool active) {
     e.pitch = 0;
     if (e.tNode >= 0 && e.path) { TunnelGraph& g = graphFor(e.path); if (size_t(e.tNode) < g.occ.size()) g.occ[size_t(e.tNode)] = 0; } e.tNode = -1;
     e.state = Idle; e.pos = e.home; e.prevPos = e.home; e.vel = {}; e.crashing = false; e.roll = 0;
-    e.yaw = e.homeYaw; e.pathIdx = 0; e.pathEnd = false; e.salvoLeft = 0; e.burst = 0; e.pauseLeft = 0; e.intervalLeft = float(e.interval); e.ws = WNone; e.drift = {};
+    e.yaw = wrapAngle(e.homeYaw + faceFlip(e)); e.pathIdx = 0; e.pathEnd = false; e.salvoLeft = 0; e.burst = 0; e.pauseLeft = 0; e.intervalLeft = float(e.interval); e.ws = WNone; e.drift = {};
     e.shotTimer = e.salvoPause * 0.5f;
     if (e.kind == KVehicle || e.kind == KSpider) { e.gTargetYaw = e.yaw; e.rocketCnt = 0; e.bobPhase = 0; }
     if (e.kind == KSpider) { e.spAir = false; e.spUp = e.spUpT = e.spHome; e.spVel = {}; e.spLastZ = e.home.z; }
@@ -1351,7 +1352,7 @@ Mat4 EnemySystem::spiderRot(const Enemy& e) {
         };
         tilt = Mat4::basis(rot({1, 0, 0}), rot({0, 1, 0}), up);
     }
-    return tilt * Mat4::rotZ(e.yaw);
+    return tilt * Mat4::rotZ(e.yaw) * Mat4::rotZ(kPiF);   // model front is -y (see faceFlip)
 }
 
 // SPIDER movement (0x77534 from 0x77f39 on):
@@ -1925,7 +1926,7 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
                 e.crashing = false;
                 Vec3 at = (g > -1e8f) ? Vec3{next.x, next.y, std::max(g, std::min(next.z, e.pos.z))} : next;
                 if (coll_->raycast(e.pos, next, hit, owner)) at = hit;
-                if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->rot = Mat4::rotZ(e.yaw);
+                if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->rot = Mat4::rotZ(e.yaw) * Mat4::rotZ(faceFlip(e));
                 if (std::getenv("XA_DEBUG")) std::printf("crash impact %d at %.1f %.1f %.1f\n", e.wi, at.x, at.y, at.z);
                 combat_->finishWreck(e.wi, at);
                 continue;
@@ -1936,7 +1937,7 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
             if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) {
                 in->animTicks = e.anim;
                 in->pos = e.pos;
-                in->rot = Mat4::rotZ(e.yaw) * Mat4::rotY(e.roll) * Mat4::rotX(-e.roll * 0.5f);
+                in->rot = Mat4::rotZ(e.yaw) * Mat4::rotY(e.roll) * Mat4::rotX(-e.roll * 0.5f) * Mat4::rotZ(faceFlip(e));
             }
             continue;
         }
@@ -2053,7 +2054,10 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         // player's current velocity (0x7c1fc). Turrets ("turm"/"rohr") approach that direction by
         // diff * clamp(turm_rotate_speed * ticks, 2, 480) / 512 per frame (0x73a10); units without a
         // turret aim with their hull.
-        const float hullYaw = (e.moving || e.cat == Air) ? e.yaw : e.homeYaw;
+        // hullYaw: where the hull points (shots of units without a turret); modelYaw: the angle the model is drawn
+        // with (turrets aim relative to it)
+        const float hullYaw = (e.moving || e.cat == Air) ? e.yaw : e.homeYaw + faceFlip(e);
+        const float modelYaw = (e.moving || e.cat == Air) ? e.yaw + faceFlip(e) : e.homeYaw;
         Vec3 aimPoint = player;
         {
             Vec3 mz = e.pos + Vec3{0, 0, 2.f};
@@ -2094,9 +2098,9 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
             if (e.moving) {
                 in->pos = e.pos;
                 if (e.kind == KVehicle && e.landModel >= 0) in->model = e.inWater && e.waterModel >= 0 ? e.waterModel : e.landModel;
-                in->rot = (e.kind == KSpider || (e.kind == KVehicle && !(e.vFlags & 8))) ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw);
+                in->rot = (e.kind == KSpider || (e.kind == KVehicle && !(e.vFlags & 8))) ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : (e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw)) * Mat4::rotZ(faceFlip(e));
             } else if (e.cat == Static) in->pos = e.pos;
-            if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - hullYaw); in->aimPitch = e.aimPitch; }
+            if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - modelYaw); in->aimPitch = e.aimPitch; }
         }
 
         // --- shooting (RE 0x7c4d0): a shot every shoot_salven ticks while the gun points at the

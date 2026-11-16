@@ -122,6 +122,8 @@ Linuxon Xvfb-vel: `Xvfb :96 &`, `DISPLAY=:96 SDL_AUDIODRIVER=dummy ./openassault
 - `XA_MENUPAGE=<n> XA_MENUSHOT=f.bmp`: menüoldal képe (1 Main, 2 Areas, 5 Pilot, 7 Options, 8 Sound, 9 TopTen, 10 Detail, 11 Keys).
 - `XA_SAVEDIR=<mappa>`: külön beállítás/mentés; `XA_VPAD=lx,ly,rx,ry,lt,rt`: virtuális kontroller;
   `XA_PADDEBUG`, `XA_DEBUG` (eligazítás-parancsok), `XA_ZOOMK`, `XA_LOOKAT`, `XA_LOADSAVE`, `XA_SAVETEST`, `XA_VEH`.
+- `XA_WATCH=<világindex>` a kamerát egy objektumra állítja (eltolás: `XA_WATCHOFS=x,y,z`). Az `XA_WATCHSIDE=1`
+  oldalról mutatja, így a mozgás iránya a képernyőn jobbra esik.
 - Windows-exe próbája Linuxon: `wine openassault.exe --game . ...` (ugyanazokkal a kapcsolókkal).
 
 ## Kész funkciók (a 13 lépéses ütemterv + extrák)

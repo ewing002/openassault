@@ -2059,6 +2059,18 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         } else if (briefing.active() && briefing.hasCamera) {
             camPos = briefing.camPos;
             view = Mat4::lookAt(briefing.camPos, briefing.camTarget, {0, 0, 1});
+        } else if (const char* wch = std::getenv("XA_WATCH"); wch && r.instanceForWorldObject(std::atoi(wch))) {   // testing: camera on world object n
+            const Renderer::Instance* wi = r.instanceForWorldObject(std::atoi(wch));
+            float off[3] = {25, -25, 15};
+            if (const char* wo = std::getenv("XA_WATCHOFS")) std::sscanf(wo, "%f,%f,%f", &off[0], &off[1], &off[2]);
+            camPos = wi->pos + Vec3{off[0], off[1], off[2]};
+            if (std::getenv("XA_WATCHSIDE")) {   // testing: camera on the right of the motion, which then goes to screen right
+                Vec3 dir{1, 0, 0};
+                std::vector<std::pair<Vec3, Vec3>> cs; std::vector<int> cid; enemies.contacts(cs, &cid);
+                for (size_t k = 0; k < cs.size(); k++) if (cid[k] == std::atoi(wch)) { Vec3 v = cs[k].second; v.z = 0; if (dot(v, v) > 1e-6f) dir = normalize(v); }
+                camPos = wi->pos + Vec3{dir.y, -dir.x, 0} * 22.f + Vec3{0, 0, 6};
+            }
+            view = Mat4::lookAt(camPos, wi->pos, {0, 0, 1});
         } else if (inside && std::getenv("XA_LOOKAT")) {      // testing: XA_LOOKAT=x,y,z,tx,ty,tz in the helicopter frame
             Mat4 hm = Mat4::translate(heli.pos) * heli.rotation();
             float a[6] = {0, 1.2f, 0.85f, -0.587f, 2.7f, 0};

@@ -92,6 +92,10 @@ private:
         float glEndR = 80, glGoHigherT = 50, glMinR = 15, glNeigung = 16, glMaxWait = 50, glDirekt = 100;
     };
     std::vector<Enemy> enemies_;
+    // The models face their local -y axis (the vehicle routine moves by M * (0, -speed, 0), 0x76e3d), while the
+    // AI here steers a heading whose direction of travel is (-sin, cos). Units that move get pi added to the
+    // drawn angle and start with heading homeYaw + pi; units drawn relative to their placement do not.
+    static float faceFlip(const Enemy& e) { return (e.kind == KTerror || e.kind == KPluto || e.kind == KMover || e.cat == Static) ? 0.f : 3.14159265f; }
     struct Loop { int wi = -1; std::string name; int snd = -1, voice = 0; bool onlyMoving = false; Vec3 last; float stillT = 1.f; };
     std::vector<Loop> loops_;
     std::vector<int> byWorld_;

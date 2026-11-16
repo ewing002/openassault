@@ -289,6 +289,12 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   elemek 32 bájtosak.
 * Az elosztó ugrótáblája: 0x880c8 + 4·(viselkedésindex − 0x53), 0x53..0x7c (0x891f9). A viselkedésindexek a 0x17CF50-es
   névtáblában 0x56 bájtos rekordokban vannak (0x57 PLUTO, 0x68 ESEL, 0x69 ESEL_AS, 0x6d SPIDER, 0x6e SPIDER360, 0x72 BARRACUDA).
+* A modellek eleje a helyi −y tengely felé néz. A járműrutin M·(0, −sebesség, 0) irányban lép (0x76e3d), a pók
+  ugyanígy (0x782d5). A port mesterséges intelligenciája olyan irányszöggel dolgozik, amely mellett a haladás
+  iránya (−sin, cos). A mozgó egységek ezért π-vel elforgatva rajzolódnak, és homeYaw + π irányból indulnak
+  (`faceFlip`). Kivételek, mert a lerakott helyzetükhöz képest forognak: TERROR, PLUTO, MOVINGWALL/BLOCK és az álló
+  tornyok. A tornyok célzása a kirajzolt szöghöz képest számolódik. Ellenőrzés: `XA_WATCH` + `XA_WATCHSIDE`
+  oldalnézet. Előtte minden mozgó ellenség háttal haladt.
 * ESEL / ESEL_AS / BARRACUDA (0x8a768, 0x8a8b2, 0x8b997): mindhárom a közös 0x7635c járműrutint hívja rögzített
   argumentumokkal; az ENEMY.DEF speed/rotatespeed értékét nem használják.
   | | sebesség | fordulás | döntési ciklus | jelzők |
