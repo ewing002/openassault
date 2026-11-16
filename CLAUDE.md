@@ -174,7 +174,8 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - A kijelölt cél a cockpit panel fölé rajzolódik; az eredetiben nem ellenőrizve.
 - Célkiválasztás (0x253800): 2026-11-16 óta az eredeti szerint működik. A célpont megmarad, a két „Lock Target”
   billentyű (G, H) választ, induláskor nincs cél (részletek: FORMATS.md).
-  - Eltérés: a jelöltek csak a jelölt ellenségek (az eredetiben a 0x21c57c lista minden élő objektuma).
+  - A jelöltek 2026-11-16 óta az eredeti szerint a küldetéskészlet minden élő objektuma (az UNSELECTIBLE és a
+    SHIELD_ENEMY kivételével), az extrák is. Játékban, extrára vagy épületre kijelölve még nem ellenőrizve.
   - A `--autoaim` tesztkapcsoló magától kijelöl.
 - Rezgés és kontroller csak virtuális kontrollerrel tesztelve.
 

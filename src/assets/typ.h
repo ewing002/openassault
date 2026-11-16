@@ -13,6 +13,7 @@ struct ObjectType {
     std::string name, behavior, destroyedType, releaseExtra, path;
     int pathActivation = -1, shootActivation = -1, activation = -1;   // GL units (x1000 game units)
     int detailMethod = 0;
+    bool unselectible = false;   // UNSELECTIBLE (TYP flag 0x10): never a lock target (0x3ae99)
     std::vector<Part> parts;
     std::vector<Spin> spins;
     // SCAPESWITCH_START / SCAPESWITCH_TO: visible landscape sets, fog and flight ceiling of an area

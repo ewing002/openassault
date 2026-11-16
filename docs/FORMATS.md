@@ -372,8 +372,8 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   - ESEL és ESEL_AS nem lő. BARRACUDA (0x8ba03): ha a játékos a SHOOTACTIVATIONAREA dobozában van (|dz| < fele;
     a nehézségi maximum 0x253620 korlátozza, láthatatlanság alatt 1), tickenként számláló fut: 5-nél az 1., 15-nél
     a 2. indítóból SMALL_ROCKET_ENEMY rakéta, 1000 után nullázódik. SHOOTACTIVATIONAREA nélkül az alapérték (300000) él.
-  - A portban: a vízfelismerés közelítés (a hajó azon a sík felületen marad, amelyen indult), a vízi modellcsere,
-    a 2/3-os vízi sebesség, a talajdőlés szerinti billenés, a fák kidöntése és a zuhanás nincs megvalósítva.
+  - A portban mindez megvan (`vehicleAI`): GROUND talaj, dőlés, meredekség, zuhanás, vízi modell és 2/3-os
+    sebesség, fák kidöntése, a hajók WATER-felismerése. A fák kidöntése és az akadályok játékban nincsenek ellenőrizve.
 * ACTIVATION_WHEN_DESTROYED <TYP> = 7-es esemény (0x4ffce). 0x59d1c: amíg a megnevezett TYP-ből van objektum (0x57704: élő,
   vagy APPEAR_WHEN_DESTROYED-re várakozó a 0x1a5da8 / 0x1a5168 listákban), az objektumon [0x84] = 1 („szunnyad”: a
   0x7c514 nem lő). Mivel a [0x84] az útvonalpont-várakozás időzítője is, a szunnyadó egység áll (pl. L3 BIG-GATE a
@@ -603,11 +603,17 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
     objektumon törli). Billentyű nélkül nem változik, és induláskor nincs kijelölt cél.
   - Billentyűk (GFX.CHR 34, 291): „Lock Target No. 1” (0x253760, alapból 0x10d) → 0x253cc0; „Lock Target No. 2”
     (0x25375c, alapból „q”) → 0x253cc2 (0x31d87).
-  - Jelöltek (0x20dbc8 lista, számláló 0x2537fc, csak billentyűnyomáskor épül), a 0x21c57c objektumlistából:
+  - Jelöltek (0x20dbc8 lista, számláló 0x2537fc, csak kéréskor épül) a futó objektumtömbből (0x1d42d8, 32 bájtos
+    elemek; futásidejű adatok 0x21c5b8, 0x146 bájt; darabszám 0x21c57c):
+    - Ezt a tömböt a küldetés ellenséges készletéből (ENEMYSCAPE, 0x1aa418, darabszám 0x21be60) tölti fel a
+      0x615f9-es ciklus, viselkedéstől függetlenül: ellenségek, épületek, extrák, ajtók. Minden elem életereje
+      ([+4]) 10000-rel indul (0x61680; futás közben létrehozva 0x58c77). A tájkészletek objektumai (GROUND, TREE,
+      WATER, BUILDING_FRIENDLY stb.) a betöltő (0x60769) saját listáiba kerülnek, sosem jelöltek.
     - tengelyenként a jármű látótávolságán belül (0x253620[jármű], F7/F8 ±25000), életereje > 0;
     - a képernyőn, a középponttól (0x253648 / 0x25364c) 128 pixelen (0x253604) belül;
     - nem takarja semmi (0xe6bb9, mélységpróba sugár·1,25-tel);
-    - nem SHIELD_ENEMY, és nincs 0x10-es TYP-jelzője.
+    - nem SHIELD_ENEMY (0x54), és nincs 0x10-es TYP-jelzője (`UNSELECTIBLE`, 0x508e8; az adatokban kis- és
+      nagybetűvel is, pl. őrtornyok, shoot_house, romok).
     - Minden jelölthöz eltárolja a távolságát is.
   - No. 1 (0x3b16b): a képernyő közepéhez legközelebbi jelölt, a jelenlegi kivételével. Ha előtte léptetés volt
     (0x1930fc = 1), előbb törli a célt.
@@ -618,7 +624,9 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
     látszik (INGAME.CHR 27, 0x252780; 0x3b5f1, üzenetpuffer 0x21ae28, idő 0x182d14). A szövegmutatók tömbje
     0x252714 + 4·index. A 28-as „TARGET OUT OF RANGE” csak a hálózati játékban van (0x3b05f). A smart bomb ugyanezt
     a 27-est írja ki, ha nincs célpont (0x3c17a).
-  - A portban a takarást sugárvetés vizsgálja. A jelöltek a jelölt ellenségek. A képernyőkör sugara magasság·128/480,
+  - A portban a takarást sugárvetés vizsgálja. A jelöltek az aktív küldetéskészletek (`activeSets`) élő, nem rejtett
+    objektumai; ha a kijelölt célnak nincs ellenségjelölése (épület, extra), külön jelölést kap. `XA_DEBUG` alatt
+    minden kérés kiírja a jelölteket. A képernyőkör sugara magasság·128/480,
     a látótávolság a köd vége (r.fogFar). Billentyűk: G / középső egérgomb / R3 és H / L3.
 - Kontroller rezgés (OpenAssault): Options > Rumble Off/Low/High (OPENASSAULT.CFG RUMBLE 0..2, 0 / 50 / 100 %).
   Gépágyú (heli 0.12/60 ms, tank 0.3/120 ms), rakéta 0.4/150 ms, smart bomb / thunderbolt 0.8/400 ms, találat a

@@ -2265,11 +2265,6 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                     hs.marks.push_back({sx, sy, false, markRadius(contacts[i].first, contactIds[i], sx, sy), Hud::MEnemy, energyOf(contactIds[i])});
                     markIds.push_back(contactIds[i]);
                     visibleTargets.push_back(contactIds[i]);
-                    // 0x3ad1b: a candidate is inside the sight box (per axis), on the screen within 128 pixels of
-                    // its centre and not hidden; its distance is kept for stepping (0x20dbc8)
-                    float cx = sx - float(w) / 2, cy = sy - float(h) / 2;
-                    if (std::fabs(d.x) < sightR && std::fabs(d.y) < sightR && std::fabs(d.z) < sightR && cx * cx + cy * cy < lockScrR * lockScrR)
-                        lockCands.push_back({contactIds[i], cx * cx + cy * cy, dist});
                 }
             }
             {
@@ -2305,6 +2300,35 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 }
             }
             if (opt.autoAim && lockedTarget < 0) lockReq1 = true;               // testing: --autoaim keeps a target locked
+            // 0x3ad1b (only built for a request): every object of the mission's enemy set (the runtime object
+            // list 0x1d42d8, 0x21c57c objects; landscape sets are never in it) with energy left, inside the sight
+            // box (per axis), on the screen within 128 pixels of its centre, not hidden (depth test with
+            // radius * 1.25), not SHIELD_ENEMY and not UNSELECTIBLE; its distance is kept for stepping (0x20dbc8)
+            if (lockReq1 || lockReq2) {
+                const auto& wobjs = world.objects();
+                for (size_t i = 0; i < wobjs.size(); i++) {
+                    if (int(i) == playerWorld || isTemplateSet(wobjs[i].set) || !activeSets.count(upperS(wobjs[i].set))) continue;
+                    const ObjectType* ot = types.get(wobjs[i].objClass);
+                    if (!ot || ot->unselectible || ot->behavior == "SHIELD_ENEMY") continue;
+                    const Renderer::Instance* in = r.instanceForWorldObject(int(i));
+                    if (!in || in->hidden) continue;
+                    const Combat::Target* tg = combat.target(int(i));
+                    if (tg && (!tg->alive || !tg->active)) continue;
+                    Vec3 d = in->pos - heli.pos;
+                    if (std::fabs(d.x) >= sightR || std::fabs(d.y) >= sightR || std::fabs(d.z) >= sightR) continue;
+                    float sx, sy;
+                    if (!project(in->pos, sx, sy)) continue;
+                    float cx = sx - float(w) / 2, cy = sy - float(h) / 2;
+                    if (cx * cx + cy * cy >= lockScrR * lockScrR) continue;
+                    float dist = std::sqrt(dot(d, d));
+                    Vec3 hit; int owner = -1;
+                    if (coll.raycast(heli.pos, in->pos, hit, owner) && owner != int(i)) {
+                        Vec3 hd = hit - heli.pos;
+                        if (std::sqrt(dot(hd, hd)) < dist - in->radius * 1.25f) continue;
+                    }
+                    lockCands.push_back({int(i), cx * cx + cy * cy, dist});
+                }
+            }
             const float nowTick = simTime * 60.f;
             if (lockReq2) { if (lockCycleTick >= 0 && nowTick - lockCycleTick > 40.f) lockCycling = false; lockCycleTick = nowTick; }
             if (lockReq1) {
@@ -2326,9 +2350,24 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             }
             // 0x3b5f1: a request that finds nothing shows NO TARGET AVAILABLE (INGAME 27) for 60 ticks
             if ((lockReq1 || lockReq2) && lockedTarget < 0) pickupMsg = {ingameText.get(27), 1.f, false};
+            if ((lockReq1 || lockReq2) && std::getenv("XA_DEBUG")) {
+                const ObjectType* lt = lockedTarget >= 0 ? types.get(world.objects()[size_t(lockedTarget)].objClass) : nullptr;
+                std::printf("lock %s: %zu candidates -> %d %s (", lockReq1 ? "No.1" : "No.2", lockCands.size(), lockedTarget, lt ? lt->name.c_str() : "-");
+                for (const auto& lc : lockCands) { const ObjectType* ct = types.get(world.objects()[size_t(lc.id)].objClass); std::printf(" %s", ct ? ct->name.c_str() : "?"); }
+                std::printf(" )\n");
+            }
             lockReq1 = lockReq2 = false;
             best = -1;
             for (size_t m = 0; m < markIds.size(); m++) if (markIds[m] == lockedTarget) best = int(m);
+            if (best < 0 && lockedTarget >= 0)      // a locked object without an enemy mark (building, extra) gets one
+                if (const Renderer::Instance* ti = r.instanceForWorldObject(lockedTarget); ti && !ti->hidden) {
+                    float sx, sy;
+                    if (project(ti->pos, sx, sy)) {
+                        hs.marks.push_back({sx, sy, false, markRadius(ti->pos, lockedTarget, sx, sy), Hud::MEnemy, energyOf(lockedTarget)});
+                        markIds.push_back(lockedTarget);
+                        best = int(hs.marks.size()) - 1;
+                    }
+                }
             if (best >= 0) {
                 hs.marks[size_t(best)].locked = true;
                 // lead point for the cannon (projectile speed 600 units/s)

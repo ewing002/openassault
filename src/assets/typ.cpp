@@ -1,4 +1,5 @@
 #include "typ.h"
+#include <algorithm>
 #include <sstream>
 #include <cctype>
 
@@ -35,6 +36,8 @@ bool TypeDB::load(const GameFS& fs, const std::string& levelDir) {
                 if (!(ls >> key)) break;
             }
         }
+        else if (std::string u = w; (std::transform(u.begin(), u.end(), u.begin(), [](unsigned char ch) { return char(std::toupper(ch)); }), u == "UNSELECTIBLE"))
+            cur->unselectible = true;   // spelled in several cases in the data
         else if (w == "PATH") ls >> cur->path;
         else if (w == "PATHACTIVATIONAREA") ls >> cur->pathActivation;
         else if (w == "SHOOTACTIVATIONAREA") ls >> cur->shootActivation;
