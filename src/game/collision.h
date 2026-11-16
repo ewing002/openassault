@@ -23,8 +23,10 @@ public:
     bool raycast(Vec3 a, Vec3 b, Vec3& hit, int& owner, Vec3* normal = nullptr) const;
     // Triangles whose closest point lies within r of c (0xe108a / 0xe1948): the plane normal turned towards c,
     // the projection of c onto that plane and the distance to it.
-    struct Touch { Vec3 n, onPlane; float dist; int owner; };
+    struct Touch { Vec3 n, onPlane; float dist; int owner; bool ground; };
     void touching(Vec3 c, float r, std::vector<Touch>& out) const;
+    // the owner is a GROUND / GROUND_LAVA object (list 0x21c568)
+    bool isGround(int owner) const { return owner >= 0 && size_t(owner) < ownerGround_.size() && ownerGround_[size_t(owner)]; }
     // Destroyed objects stop colliding.
     void setOwnerEnabled(int owner, bool enabled);
     size_t triangleCount() const { return tris_.size(); }
@@ -41,7 +43,7 @@ private:
     float cellSize_ = 40.f;
     std::vector<Tri> tris_;
     std::unordered_map<int64_t, std::vector<uint32_t>> grid_;
-    std::vector<uint8_t> ownerDisabled_;
+    std::vector<uint8_t> ownerDisabled_, ownerGround_;
     std::unordered_map<int, std::vector<uint32_t>> ownerTris_;
     std::unordered_map<int, std::vector<Tri>> ownerRest_;
     const std::vector<uint32_t>& trisOf(int owner);

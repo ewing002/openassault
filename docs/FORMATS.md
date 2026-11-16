@@ -270,7 +270,11 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
       magassága).
     - A sík normáljából lesznek az új célszögek: a1 = −(atan(n) − 0x400), a0 ugyanígy a1-gyel elforgatott normálból.
       A test „fel” iránya tehát a normál.
-    - Végül a többi objektummal ütközve visszaáll, és a cél irányszöge ±12·tick, döntés nélkül 200 tickig.
+    - Csak a GROUND / GROUND_LAVA objektumokon jár (lista 0x21c568, 0x1d6218-as tömb); ezek síkjai számítanak a
+      fenti lépésekben, minden más objektum akadály.
+    - Végül (ugrás közben is) a sugár felén belüli más objektumok visszaállítják a régi helyzetet és célszögeket,
+      a célirány a régi + 12·tick (tárgyak, 0x21c57c) vagy − 12·tick (BUILDING_FRIENDLY 0x21c5a4, egységek
+      0x21c578), és 200 tickig nincs döntés. A fákon (0x21c580) átmegy.
   - **Ugrás** ([0x7c] = 1):
     - a0 0x800, a1 0 felé fordul tickenként 16-tal; a test háttal esik.
     - A helyzet a sebesség·tick értékkel nő, z −= 175·tick, a sebesség képkockánként ·62/64.
@@ -278,7 +282,11 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     - Meredekebb síkról a járássebesség kétszeresével pattan le a normál irányában.
   - A portban ez a `spiderMove`: a normált simítja a szögek helyett; a test forgatása = a +z-t a normálba vivő
     legrövidebb forgatás · Rz(irány). A felület feletti magasságot a lerakott helyzetből méri (sugár mentén lefelé, ha
-    nincs találat, 0,4). A többi objektummal való ütközés nincs meg.
+    nincs találat, 0,4). Az egységekkel (0x21c578) és a játékossal nem ütközik.
+* Objektumlisták a betöltőben (0x60769, a viselkedésindex szerint): 0x38 GROUND / 0x39 GROUND_LAVA → 0x21c568,
+  0x3a TREE → 0x21c584, 0x3b WATER → 0x21c56c, 0x44 BUILDING_FRIENDLY → 0x21c5a4, 0x9e / 0x9f → 0x21c570,
+  0xa0 / 0xa1 → 0x21c588, ellenfelek (0x53..0x7d) és extrák (0x80..0x99) → 0x21c5a8; a lista hossza a címen, az
+  elemek 32 bájtosak.
 * Az elosztó ugrótáblája: 0x880c8 + 4·(viselkedésindex − 0x53), 0x53..0x7c (0x891f9). A viselkedésindexek a 0x17CF50-es
   névtáblában 0x56 bájtos rekordokban vannak (0x57 PLUTO, 0x68 ESEL, 0x69 ESEL_AS, 0x6d SPIDER, 0x6e SPIDER360, 0x72 BARRACUDA).
 * ESEL / ESEL_AS / BARRACUDA (0x8a768, 0x8a8b2, 0x8b997): mindhárom a közös 0x7635c járműrutint hívja rögzített

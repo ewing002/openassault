@@ -136,10 +136,10 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 ## Feltételezések / nyitott kérdések
 - SPIDER / SPIDER360:
   - Megvan: a falon és mennyezeten járás, valamint a leugrás (`spiderMove`, 0x77534).
-  - Nincs meg: az objektumokkal való ütközés (a fordulás ±12·tick) és a lábanimáció (0x7623c).
+  - Megvan: csak GROUND objektumon jár, a többi tárgy elfordítja (±12·tick).
+  - Nincs meg: az egységekkel és a játékossal való ütközés, és a lábanimáció (0x7623c).
   - Bizonytalan: hogy az a0, a1 szög pontosan milyen sorrendben forgat.
-  - Játékban, képernyőképen még nincs ellenőrizve. Az L4 nagy pókja (541) egy barlangban sokszor egymás után leugrik.
-- A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
+  - Játékban, képernyőképen még nincs ellenőrizve.- A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
   azonnal indul, csak találat ébreszt, 220-as lőtáv). Ez minden ellenség ébredését és lőtávját érintheti; játékban nem tesztelve.
 - ESEL / ESEL_AS / BARRACUDA (0x7635c): a vízfelismerés közelítés, a vízi modellcsere (WATER_TYP), a talajdőlés,
   a fák kidöntése és a zuhanás hiányzik (részletek: FORMATS.md).

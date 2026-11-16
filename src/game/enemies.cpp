@@ -1367,10 +1367,30 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     };
     auto nearest = [&]() -> const CollisionWorld::Touch* {
         const CollisionWorld::Touch* b = nullptr;
-        for (const auto& t : touch) if (!b || t.dist < b->dist) b = &t;
+        for (const auto& t : touch) if (t.ground && (!b || t.dist < b->dist)) b = &t;
         return b;
     };
+    auto anyGround = [&]() { for (const auto& t : touch) if (t.ground) return true; return false; };
+    // 0x78665: other objects within half the radius undo the move; the heading target becomes the old one
+    // +12 per tick (objects, 0x21c57c) or -12 per tick (friendly buildings 0x21c5a4, units 0x21c578), and no
+    // decision is taken for 200 ticks. Trees (0x21c580) are walked through.
+    auto objectBlock = [&](Vec3 oldPos, Vec3 oldUpT, float oldYawT) {
+        coll_->touching(e.pos, e.radius * 0.5f, touch);
+        for (const auto& t : touch) {
+            if (t.ground || t.owner < 0 || !world_ || size_t(t.owner) >= world_->objects().size()) continue;
+            const ObjectType* ty = types_->get(world_->objects()[size_t(t.owner)].objClass);
+            const std::string beh = ty ? ty->behavior : std::string();
+            if (beh == "TREE" || beh == "WATER" || beh == "SKY") continue;
+            const float sign = beh == "BUILDING_FRIENDLY" ? -1.f : 1.f;
+            e.pos = oldPos; e.spUpT = oldUpT;
+            e.gTargetYaw = wrapAngle(oldYawT + sign * 12.f * ticks * kU);
+            e.gTimer = 200;
+            return true;
+        }
+        return false;
+    };
     if (e.spAir) {
+        const Vec3 oldPos = e.pos, oldUpT = e.spUpT; const float oldYawT = e.gTargetYaw;
         turnUp({0, 0, -1}, 16.f);
         e.pos = e.pos + e.spVel * (ticks * unitScale_);
         e.pos.z -= 175.f * ticks * unitScale_;
@@ -1382,6 +1402,7 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
             else e.spVel = t->n * (2.f * speedRaw);
         }
         e.anim += ticks;
+        objectBlock(oldPos, oldUpT, oldYawT);
         return;
     }
     const Vec3 oldPos = e.pos, oldUpT = e.spUpT; const float oldYawT = e.gTargetYaw;
@@ -1398,17 +1419,19 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     e.pos = e.pos + fwd * (speedRaw * ticks * unitScale_);
     if (speedRaw > 0) e.anim += ticks;
     coll_->touching(e.pos, qr, touch);
-    if (touch.empty()) {
+    if (!anyGround()) {
         e.pos.z -= 175.f * ticks * unitScale_;
         if (std::fabs(e.pos.z - e.spLastZ) > 20.f * e.radius) {
             if (std::getenv("XA_DEBUG")) std::printf("spider %d fell to death at %.1f %.1f %.1f\n", e.wi, e.pos.x, e.pos.y, e.pos.z);
             combat_->kill(e.wi, e.pos);
+            return;
         }
+        objectBlock(oldPos, oldUpT, oldYawT);
         return;
     }
     if (e.spFlags & 1) {
         for (const auto& t : touch) {
-            if (t.n.z >= -32.f / 16384.f) continue;
+            if (!t.ground || t.n.z >= -32.f / 16384.f) continue;
             e.pos = oldPos; e.spUpT = oldUpT; e.gTargetYaw = oldYawT;
             const CollisionWorld::Touch* b = nearest();
             e.pos = oldPos - b->n * (dot(oldPos - b->onPlane, b->n) - e.spH);
@@ -1422,6 +1445,7 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     e.pos = t->onPlane + t->n * e.spH;
     e.spUpT = t->n;
     e.spLastZ = e.pos.z;
+    objectBlock(oldPos, oldUpT, oldYawT);
 }
 
 // ESEL_ENEMY (dispatcher case 0x68), ESEL_AS_ENEMY (0x69), BARRACUDA_ENEMY (0x72): the shared vehicle

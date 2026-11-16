@@ -55,6 +55,12 @@ void CollisionWorld::build(const World& world, const ModelLib& lib, const TypeDB
     }
     stamp_.assign(tris_.size(), 0);
     ownerDisabled_.assign(objs.size(), 0);
+    // GROUND / GROUND_LAVA objects (list 0x21c568, behaviour 0x38 / 0x39): what spiders walk on
+    ownerGround_.assign(objs.size(), 0);
+    for (size_t oi = 0; oi < objs.size(); oi++) {
+        const ObjectType* t = types.get(objs[oi].objClass);
+        ownerGround_[oi] = t && (t->behavior == "GROUND" || t->behavior == "GROUND_LAVA");
+    }
 }
 
 void CollisionWorld::bucket(uint32_t id, bool add) {
@@ -174,7 +180,7 @@ void CollisionWorld::touching(Vec3 c, float r, std::vector<Touch>& out) const {
         Vec3 n = normalize(t.n);
         float h = dot(c - t.a, n);
         if (h < 0) { n = n * -1.f; h = -h; }
-        out.push_back({n, c - n * h, h, t.owner});
+        out.push_back({n, c - n * h, h, t.owner, isGround(t.owner)});
     }
 }
 
