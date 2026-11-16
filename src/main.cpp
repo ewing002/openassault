@@ -1225,15 +1225,14 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 }
                 return false;
             }
-            // the player's helicopter. Ending missions (L4 MISS_11) fly it away in a briefing that never
-            // returns to the cockpit and wait for "DESTROYED TYP ADV": that is met once the flight is over.
-            if (upperS(c.typ) == "ADV") {
-                if (deathTimer > 0) return true;
-                bool backToCockpit = false;
-                for (const auto& bl : mission.briefing) if (upperS(bl).find("ZOOM_FROM_BRIEFING_TO_COCKPIT") != std::string::npos) backToCockpit = true;
-                return !mission.briefing.empty() && !backToCockpit && !briefing.active();
-            }
+            // "DESTROYED TYP ADV" (L2 / L4 MISS_11, the ending flights): the loader never puts the player's
+            // types (ADV_HELI, ADV_TANK, cockpits, 0x608b4) into the object lists, so the count below is 0 and
+            // the goal is met as soon as goals are checked again, i.e. when the briefing flight is over.
             int cls = typeIndexByName(c.typ); if (cls < 0) return false;
+            if (const ObjectType* ct = types.get(size_t(cls))) {
+                const std::string& bh = ct->behavior;
+                if (bh == "CAMERA" || bh.rfind("ADV_", 0) == 0 || bh.rfind("NET_", 0) == 0) return true;   // 0x608b4: never listed
+            }
             int dead = 0, total = 0;
             for (size_t i = 0; i < world.objects().size(); i++) {
                 if (int(world.objects()[i].objClass) != cls || isTemplateSet(world.objects()[i].set)) continue;

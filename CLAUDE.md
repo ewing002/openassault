@@ -156,7 +156,6 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem.
 - ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek
   (BLOCK/MOVINGWALL) is pontosan így viselkednek-e a 0x85854-ben, nincs külön ellenőrizve.
-- L4 MISS_11 „DESTROYED ADV” cél: ZOOM nélküli eligazítás után teljesültnek vesszük.
 - Ellenséges jelölőkör színe: az eredeti kód 0x5acb (szürke), a felhasználó videója alapján világos fehérrel rajzoljuk.
 - Baráti egységek jelölése (kék kör, TARGETF.DAT, kék csík) csak kódból, játékban nem ellenőrizve.
 - A kijelölt cél a cockpit panel fölé rajzolódik; az eredetiben nem ellenőrizve.

@@ -359,6 +359,9 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   ilyen TYP-ű objektumhoz kötődik, eltárolja a helyzetkülönbséget (+0xc8..0xd0) és a szülő, ill. saját szögeit
   (+0xd4.., +0xda..). 0x70b12 minden képkockában: gyerek helye = szülő helye + a szülő szögváltozásával forgatott eltolás,
   gyerek szögei = saját kezdőszögek + szögváltozás.
+* IF DESTROYED TYP ADV (L2 és L4 MISS_11, a záró repülések): a betöltő a játékos típusait (ADV_HELI, ADV_TANK,
+  ADV_COCKPIT_*, NET_*, CAMERA; 0x608b4) nem teszi a 0x21c57c / 0x21c578 listákba. A darabszám ezért 0, és a cél
+  az eligazítás végén azonnal teljesül, akár visszatér az eligazítás a cockpitba (L2 MISSION2), akár nem.
 * Az IF DESTROYED (célrekord-jelző 0x20, kiértékelés 0x38bf0) az objektumlistákban még meglévő objektumokat számolja;
   egy egység a halálidőzítője végén kerül ki belőlük (0x7295c). Ezért az anyahajós küldetés (L6 MISS_98) csak a teljes
   robbanássor után teljesül.
