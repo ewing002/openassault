@@ -307,7 +307,24 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         e.waterZ = g > -1e8f ? g : e.home.z;
         if (std::getenv("XA_DEBUG")) std::printf("ground unit %d offset %.2f (z %.1f ground %.1f)\n", e.wi, e.groundOffset, e.home.z, g);
     }
-    for (const Enemy& e : enemies_) if (e.cat == Ground) coll.setOwnerEnabled(e.wi, true);
+    // spiders stand on any surface: the one below their feet (along the placed body's -z) gives the
+    // height of the origin above it
+    for (Enemy& e : enemies_) {
+        if (e.kind != KSpider) continue;
+        coll.setOwnerEnabled(e.wi, false);
+        Vec3 up = normalize(e.baseRot.transformPoint({0, 0, 1}));
+        if (dot(up, up) < 0.5f) up = {0, 0, 1};
+        Vec3 hit; int owner = -1;
+        e.spH = 0.4f;
+        if (coll.raycast(e.home + up * 0.5f, e.home - up * (e.radius * 2.f + 2.f), hit, owner)) e.spH = std::clamp(dot(e.home - hit, up), 0.05f, e.radius);
+        e.spHome = e.spUp = e.spUpT = up; e.spLastZ = e.home.z;
+        if (std::getenv("XA_DEBUG")) {
+            Vec3 h2; int o2; bool above = coll.raycast(e.home, e.home + Vec3{0, 0, 100}, h2, o2);
+            std::printf("spider %d up %.2f %.2f %.2f height %.2f radius %.2f ground %.2f above %.2f\n", e.wi, up.x, up.y, up.z, e.spH, e.radius,
+                        e.home.z - coll.groundBelow(e.home + Vec3{0, 0, 0.5f}), above ? h2.z - e.home.z : -1.f);
+        }
+    }
+    for (const Enemy& e : enemies_) if (e.cat == Ground || e.kind == KSpider) coll.setOwnerEnabled(e.wi, true);
     // Turrets built into the rock (e.g. inside the hidden base, behind its door) have solid
     // terrain above them; they are left off the radar and the target lists.
     for (Enemy& e : enemies_) {
@@ -336,6 +353,7 @@ void EnemySystem::setActive(int wi, bool active) {
     e.yaw = e.homeYaw; e.pathIdx = 0; e.pathEnd = false; e.salvoLeft = 0; e.burst = 0; e.pauseLeft = 0; e.intervalLeft = float(e.interval); e.ws = WNone; e.drift = {};
     e.shotTimer = e.salvoPause * 0.5f;
     if (e.kind == KVehicle || e.kind == KSpider) { e.gTargetYaw = e.yaw; e.rocketCnt = 0; e.bobPhase = 0; }
+    if (e.kind == KSpider) { e.spAir = false; e.spUp = e.spUpT = e.spHome; e.spVel = {}; e.spLastZ = e.home.z; }
     if (e.kind != KPluto && !e.wakeType.empty()) e.dormant = true;               // re-checked on the next update
     if (e.kind == KPluto) { e.dState = 0; e.dT = 0; e.pVz = 0; e.pIdx = 0; e.beamT = -1; e.collInit = false; if (active) applyRigid(e); }
     if (e.moving) { coll_->setOwnerEnabled(wi, active); combat_->setDynamic(wi, false); e.moving = false; }
@@ -1298,11 +1316,112 @@ void EnemySystem::marsAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
 // a third DEF value (leg frame speed), cycle 100 and flags 0xb / 0xc. Its decisions are those of the
 // vehicle routine 0x7635c (path, return home, flee at <= 2000 HP, back off when close, the player as the
 // exact target, flag 8: a hit forces a decision and turns it by +-1000..3000 for rand%193+64 ticks),
-// so vehicleAI runs it. Not done here: the spider walks on any surface aligned to its normal (walls,
-// ceilings, 0x7132c), with flag 1 (SPIDER) it drops from a ceiling in a ballistic jump ([0x7c], gravity
-// 175 per tick, speed * 62/64 per frame); flag 2 animates the legs (0x7623c). Always fires.
+// so vehicleAI runs it and hands the movement to spiderMove. Flag 2 (leg animation, 0x7623c) is left
+// to the model animation. Always fires.
 void EnemySystem::spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
+    if (e.spAir) { spiderMove(e, e.spSpeed, dt * kTick); return; }   // a jump runs to its end
     vehicleAI(e, player, playerAlive, dt);
+}
+
+// Body orientation: the model's +z follows the surface normal (the shortest turn from +z), the
+// heading turns about it.
+Mat4 EnemySystem::spiderRot(const Enemy& e) {
+    Vec3 up = normalize(e.spUp);
+    Vec3 z{0, 0, 1};
+    Vec3 ax = cross(z, up);
+    float s = std::sqrt(dot(ax, ax)), c = up.z;
+    Mat4 tilt;
+    if (s < 1e-5f) { if (c < 0) tilt = Mat4::rotX(3.14159265f); }
+    else {
+        ax = ax * (1.f / s);
+        auto rot = [&](Vec3 v) {   // Rodrigues
+            return v * c + cross(ax, v) * s + ax * (dot(ax, v) * (1.f - c));
+        };
+        tilt = Mat4::basis(rot({1, 0, 0}), rot({0, 1, 0}), up);
+    }
+    return tilt * Mat4::rotZ(e.yaw);
+}
+
+// SPIDER movement (0x77534 from 0x77f39 on):
+// - Walking: the tilt angles approach the surface normal by 20 per tick and the heading approaches the
+//   decision target by rotatespeed per tick (0x73a10); the body moves forward along its own heading.
+//   Then all surfaces within half the radius are taken (0xe108a / 0xe1948): none - it falls 175 per tick
+//   and a fall of more than 20 radii below the last surface destroys it (0x7281c); otherwise the
+//   nearest plane holds it (0x7132c: origin = projection + normal * (400 + model height)) and its normal
+//   becomes the new tilt target. SPIDER (flag 1) does not walk on ceilings: touching a plane whose
+//   normal points down (z < -32/16384) undoes the step and starts a jump ([0x7c] = 1, speed -100 * the
+//   normal, so the fall starts slowly).
+// - Jump: position += speed per tick, z -= 175 per tick, speed * 62/64 per frame, the body turns over
+//   (angle 0 towards 0x800, 1 towards 0, by 16 per tick). Landing on a plane with normal z > 10000/16384
+//   ends it; a steeper plane bounces it off at twice the walking speed.
+void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
+    if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
+    static thread_local std::vector<CollisionWorld::Touch> touch;
+    const float qr = std::max(e.radius * 0.5f, e.spH + 0.3f);
+    auto turnUp = [&](Vec3 target, float rate) {
+        float k = std::clamp(rate * kOrigFrame, 2.f, 480.f) / 512.f;
+        float f = 1.f - std::pow(1.f - std::min(k, 1.f), ticks / kOrigFrame);
+        Vec3 u = e.spUp + (target - e.spUp) * f;
+        if (dot(u, u) < 1e-4f) u = e.spUp + Vec3{0.05f, 0, 0};   // exactly opposite: tip over sideways
+        e.spUp = normalize(u);
+    };
+    auto nearest = [&]() -> const CollisionWorld::Touch* {
+        const CollisionWorld::Touch* b = nullptr;
+        for (const auto& t : touch) if (!b || t.dist < b->dist) b = &t;
+        return b;
+    };
+    if (e.spAir) {
+        turnUp({0, 0, -1}, 16.f);
+        e.pos = e.pos + e.spVel * (ticks * unitScale_);
+        e.pos.z -= 175.f * ticks * unitScale_;
+        e.spVel = e.spVel * std::pow(62.f / 64.f, ticks / kOrigFrame);
+        coll_->touching(e.pos, qr, touch);
+        if (const CollisionWorld::Touch* t = nearest()) {
+            e.pos = t->onPlane + t->n * e.spH;
+            if (t->n.z > 10000.f / 16384.f) { e.spAir = false; e.spUpT = t->n; e.spLastZ = e.pos.z; }
+            else e.spVel = t->n * (2.f * speedRaw);
+        }
+        e.anim += ticks;
+        return;
+    }
+    const Vec3 oldPos = e.pos, oldUpT = e.spUpT; const float oldYawT = e.gTargetYaw;
+    if (std::getenv("XA_SPIDER") && int(e.anim / 60.f) != int((e.anim + ticks) / 60.f))
+        std::printf("spider %d pos %.1f %.1f %.1f up %.2f %.2f %.2f speed %.0f ground %.2f\n", e.wi, e.pos.x, e.pos.y, e.pos.z,
+                    e.spUp.x, e.spUp.y, e.spUp.z, speedRaw, e.pos.z - coll_->groundBelow(e.pos + Vec3{0, 0, 0.5f}));
+    turnUp(e.spUpT, 20.f);
+    {
+        float k = std::clamp(e.vTurn * kOrigFrame, 2.f, 480.f) / 512.f;
+        float f = 1.f - std::pow(1.f - std::min(k, 1.f), ticks / kOrigFrame);
+        e.yaw = wrapAngle(e.yaw + wrapAngle(e.gTargetYaw - e.yaw) * f);
+    }
+    Vec3 fwd = spiderRot(e).transformPoint({0, 1, 0});
+    e.pos = e.pos + fwd * (speedRaw * ticks * unitScale_);
+    if (speedRaw > 0) e.anim += ticks;
+    coll_->touching(e.pos, qr, touch);
+    if (touch.empty()) {
+        e.pos.z -= 175.f * ticks * unitScale_;
+        if (std::fabs(e.pos.z - e.spLastZ) > 20.f * e.radius) {
+            if (std::getenv("XA_DEBUG")) std::printf("spider %d fell to death at %.1f %.1f %.1f\n", e.wi, e.pos.x, e.pos.y, e.pos.z);
+            combat_->kill(e.wi, e.pos);
+        }
+        return;
+    }
+    if (e.spFlags & 1) {
+        for (const auto& t : touch) {
+            if (t.n.z >= -32.f / 16384.f) continue;
+            e.pos = oldPos; e.spUpT = oldUpT; e.gTargetYaw = oldYawT;
+            const CollisionWorld::Touch* b = nearest();
+            e.pos = oldPos - b->n * (dot(oldPos - b->onPlane, b->n) - e.spH);
+            e.spVel = b->n * -100.f;                                                    // 0x78454: -100 * normal (gravity wins)
+            e.spAir = true;
+            if (std::getenv("XA_DEBUG")) std::printf("spider %d drops at %.1f %.1f %.1f\n", e.wi, e.pos.x, e.pos.y, e.pos.z);
+            return;
+        }
+    }
+    const CollisionWorld::Touch* t = nearest();
+    e.pos = t->onPlane + t->n * e.spH;
+    e.spUpT = t->n;
+    e.spLastZ = e.pos.z;
 }
 
 // ESEL_ENEMY (dispatcher case 0x68), ESEL_AS_ENEMY (0x69), BARRACUDA_ENEMY (0x72): the shared vehicle
@@ -1359,6 +1478,11 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
         }
     }
     e.spSpeed += (speed - e.spSpeed) * std::min(1.f, ticks * 24.f / 512.f);
+    if (e.kind == KSpider) {
+        if (cycle != -1) { e.gTimer -= ticks; if (e.gTimer < 0) e.gTimer = 0; }
+        spiderMove(e, e.spSpeed, ticks);
+        return;
+    }
     {
         float k = std::clamp(rot * kOrigFrame, 2.f, 480.f) / 512.f;                                     // 0x73a10 per original frame
         float f = 1.f - std::pow(1.f - std::min(k, 1.f), ticks / kOrigFrame);
@@ -1814,7 +1938,7 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
                 }
             }
         }
-        if (e.cat == Ground && e.moving) {
+        if (e.cat == Ground && e.moving && e.kind != KSpider) {
             // probe from just above the unit so bridges and overhangs are not taken as ground
             float g = e.groundSnap ? coll_->groundBelow(e.pos + Vec3{0, 0, 5}) : -1e9f;
             if (g > -1e8f) e.pos.z = g + e.groundOffset + e.bobZ;
@@ -1865,7 +1989,7 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) {
             if (e.moving) {
                 in->pos = e.pos;
-                in->rot = e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw);
+                in->rot = e.kind == KSpider ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw);
             } else if (e.cat == Static) in->pos = e.pos;
             if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - hullYaw); in->aimPitch = e.aimPitch; }
         }

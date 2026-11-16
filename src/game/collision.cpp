@@ -161,6 +161,23 @@ static Vec3 closestOnTriangle(Vec3 p, const Vec3& a, const Vec3& b, const Vec3& 
     return a + ab * (vb * den) + ac * (vc * den);
 }
 
+void CollisionWorld::touching(Vec3 c, float r, std::vector<Touch>& out) const {
+    static thread_local std::vector<uint32_t> ids;
+    out.clear();
+    gather(c.x - r, c.y - r, c.x + r, c.y + r, ids);
+    for (uint32_t id : ids) {
+        const Tri& t = tris_[id];
+        if (!enabled(t)) continue;
+        Vec3 q = closestOnTriangle(c, t.a, t.b, t.c);
+        Vec3 d = c - q;
+        if (dot(d, d) >= r * r) continue;
+        Vec3 n = normalize(t.n);
+        float h = dot(c - t.a, n);
+        if (h < 0) { n = n * -1.f; h = -h; }
+        out.push_back({n, c - n * h, h, t.owner});
+    }
+}
+
 bool CollisionWorld::resolveSphere(Vec3& center, float radius, Vec3* velocity, Vec3* contactNormal) const {
     static thread_local std::vector<uint32_t> ids;
     bool hit = false;

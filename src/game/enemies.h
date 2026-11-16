@@ -16,7 +16,7 @@ namespace xa {
 
 // Enemy behaviour. Parameters come from OBJECT.TYP (PATH, *ACTIVATIONAREA) and ENEMY.DEF
 // (speed, rotatespeed, shoot_*, *_good_r ...). The behaviours follow the reverse engineered code of
-// the original (dispatcher 0x88184, see docs/FORMATS.md); SPIDER/SPIDER360 are still simplified.
+// the original (dispatcher 0x88184, see docs/FORMATS.md).
 class EnemySystem {
 public:
     void init(const World& world, const TypeDB& types, const DefDB& defs, PathDB& paths,
@@ -74,6 +74,10 @@ private:
         float imC = 0; int imSmokeT = 50, imBeamT = 150, imBeamEndT = 300, imEndT = 400; bool beamOn = false;
         int mvState = 0, mvIdx = 0, mvDir = 1;   // MOVINGWALL / BLOCK (0x85854)
         int spFlags = 0; float spSpeed = 0;
+        // SPIDER surface walking (0x77534): spUp = smoothed surface normal (its body's up), spUpT = target normal,
+        // spH = height of the origin above the surface, spAir = ballistic jump ([0x7c]), spLastZ = height of the
+        // last surface it stood on (falls of more than 20 radii destroy it)
+        bool spAir = false; Vec3 spUp{0, 0, 1}, spUpT{0, 0, 1}, spVel, spHome{0, 0, 1}; float spH = 0.4f, spLastZ = 0;
         // ESEL / ESEL_AS / BARRACUDA (0x7635c): fixed speed, turn rate, decision cycle and flags from the dispatcher
         // (waterZ: height of the flat water surface a boat started on)
         float vSpeed = 0, vTurn = 0, bobPhase = 0, bobZ = 0, waterZ = 0; int vCycle = -1, vFlags = 0, rocketCnt = 0; bool vRockets = false;
@@ -104,6 +108,8 @@ private:
     void tunnelAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void marsAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
+    void spiderMove(Enemy& e, float speedRaw, float ticks);
+    static Mat4 spiderRot(const Enemy& e);
     void vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void applyRigid(Enemy& ship);

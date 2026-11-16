@@ -134,8 +134,11 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 (gombok és botok állíthatók, rezgés Off/Low/High); HD textúrák (Real-ESRGAN, kapcsolható); anizotróp szűrés.
 
 ## Feltételezések / nyitott kérdések
-- SPIDER / SPIDER360: a döntések az eredeti szerint (vehicleAI), de a falon/mennyezeten járás (0x7132c) és a
-  mennyezetről leugrás (1-es jelző) nincs megvalósítva – a pók csak a talajon jár.
+- SPIDER / SPIDER360:
+  - Megvan: a falon és mennyezeten járás, valamint a leugrás (`spiderMove`, 0x77534).
+  - Nincs meg: az objektumokkal való ütközés (a fordulás ±12·tick) és a lábanimáció (0x7623c).
+  - Bizonytalan: hogy az a0, a1 szög pontosan milyen sorrendben forgat.
+  - Játékban, képernyőképen még nincs ellenőrizve. Az L4 nagy pókja (541) egy barlangban sokszor egymás után leugrik.
 - A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
   azonnal indul, csak találat ébreszt, 220-as lőtáv). Ez minden ellenség ébredését és lőtávját érintheti; játékban nem tesztelve.
 - ESEL / ESEL_AS / BARRACUDA (0x7635c): a vízfelismerés közelítés, a vízi modellcsere (WATER_TYP), a talajdőlés,

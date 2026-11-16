@@ -21,6 +21,10 @@ public:
     bool resolveSphere(Vec3& center, float radius, Vec3* velocity, Vec3* contactNormal = nullptr) const;
     // First hit along the segment a->b (ignores disabled owners). Returns false if nothing.
     bool raycast(Vec3 a, Vec3 b, Vec3& hit, int& owner, Vec3* normal = nullptr) const;
+    // Triangles whose closest point lies within r of c (0xe108a / 0xe1948): the plane normal turned towards c,
+    // the projection of c onto that plane and the distance to it.
+    struct Touch { Vec3 n, onPlane; float dist; int owner; };
+    void touching(Vec3 c, float r, std::vector<Touch>& out) const;
     // Destroyed objects stop colliding.
     void setOwnerEnabled(int owner, bool enabled);
     size_t triangleCount() const { return tris_.size(); }

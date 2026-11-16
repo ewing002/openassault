@@ -252,12 +252,33 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   lábak képkocka-sebessége, [0x94] += érték·tick/0x500, 60-nál körbefordul), ciklus 100, ACTIVATIONAREA, jelzők 0xb / 0xc).
   A döntések azonosak a 0x7635c járműrutinéval (útvonal, hazatérés, menekülés ≤ 2000 HP-nál, hátrálás közelről, célpont a
   játékos pontosan); a 8-as jelző itt a „találatkor döntés + ±1000..3000 elfordulás rand%193+64 tickig” (a 0x7635c-ben ez
-  a 2-es), a 0x40-es: találatkor ±(500..1500) elfordulás rand%51+200 tickig. Ezen felül: a pók bármely felületen jár, a
-  talajnormálhoz igazodva (0x7132c; falak, mennyezet); az 1-es jelzővel (SPIDER) mennyezetről (normál z < −32) leugrik:
-  [0x7c] = 1, ballisztikus pálya (sebesség a normálból, z −= 175/tick, sebesség ·62/64 képkockánként); a 2-es jelző a
-  lábakat animálja (0x7623c, 10 láb). Talaj nélkül 175/tick-kel esik, 20 sugárnyi esés után megsemmisül. A lövés a
-  visszatérés után 0x7c4d0 (ENEMY_SHOOT_SMALL sablon), ha a rutin nem jelez „nem lő” pontot és [0x84] ≠ 1.
-  A portban a pók a `vehicleAI`-t futtatja ezekkel az argumentumokkal; a falon/mennyezeten járás és a leugrás nincs meg.
+  a 2-es), a 0x40-es: találatkor ±(500..1500) elfordulás rand%51+200 tickig. Ezen felül: a pók bármely felületen jár,
+  a lábak animációját a 2-es jelző kapcsolja be (0x7623c, 10 láb). A lövés a visszatérés után 0x7c4d0
+  (ENEMY_SHOOT_SMALL sablon), ha a rutin nem jelez „nem lő” pontot, és [0x84] ≠ 1.
+  Mozgás (0x77f39-től), az objektum szögei: [+0x1c] → a0, a1, a2 szavak (a2 az irány):
+  - **Járás** ([0x7c] = 0):
+    - A régi helyzetet és a célszögeket elmenti.
+    - a0 és a1 tickenként 20-as lépéssel közelít a célhoz, a2 a DEF rotatespeed szerint (0x73a10).
+    - A test a saját irányában (0xe2b16 mátrix · (0, sebesség·tick, 0)) lép előre.
+    - Ezután az összes felületet lekéri, amely a sugár felén belül van (0xe0ff0 / 0xe108a), és síkokká alakítja (0xe1948:
+      16384-re normált normál, d).
+    - Ha nincs felület, 175/tick-kel esik; ha 20 sugárnál többet esett az utolsó talaj ([0xb0]) alá, 0x7281c megsemmisíti.
+    - Az 1-es jelzővel (SPIDER) lefelé néző síkot érintve (normál z < −32) visszaáll a régi helyzetre és célszögekre,
+      majd ugrásba vált: [0x7c] = 1, sebesség = −100 · normál. Ez a mennyezet felé mutat, de a gravitáció erősebb, így
+      lassan indul az esés.
+    - Egyébként a legközelebbi sík tartja (0x7132c): a középpont síkra vetítve + normál · (400 + a modell +0x22
+      magassága).
+    - A sík normáljából lesznek az új célszögek: a1 = −(atan(n) − 0x400), a0 ugyanígy a1-gyel elforgatott normálból.
+      A test „fel” iránya tehát a normál.
+    - Végül a többi objektummal ütközve visszaáll, és a cél irányszöge ±12·tick, döntés nélkül 200 tickig.
+  - **Ugrás** ([0x7c] = 1):
+    - a0 0x800, a1 0 felé fordul tickenként 16-tal; a test háttal esik.
+    - A helyzet a sebesség·tick értékkel nő, z −= 175·tick, a sebesség képkockánként ·62/64.
+    - Egy 10000/16384-nél nagyobb normál-z-jű síkon landol ([0x7c] = 0).
+    - Meredekebb síkról a járássebesség kétszeresével pattan le a normál irányában.
+  - A portban ez a `spiderMove`: a normált simítja a szögek helyett; a test forgatása = a +z-t a normálba vivő
+    legrövidebb forgatás · Rz(irány). A felület feletti magasságot a lerakott helyzetből méri (sugár mentén lefelé, ha
+    nincs találat, 0,4). A többi objektummal való ütközés nincs meg.
 * Az elosztó ugrótáblája: 0x880c8 + 4·(viselkedésindex − 0x53), 0x53..0x7c (0x891f9). A viselkedésindexek a 0x17CF50-es
   névtáblában 0x56 bájtos rekordokban vannak (0x57 PLUTO, 0x68 ESEL, 0x69 ESEL_AS, 0x6d SPIDER, 0x6e SPIDER360, 0x72 BARRACUDA).
 * ESEL / ESEL_AS / BARRACUDA (0x8a768, 0x8a8b2, 0x8b997): mindhárom a közös 0x7635c járműrutint hívja rögzített
