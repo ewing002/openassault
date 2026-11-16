@@ -234,6 +234,16 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
     // its own enemy set (else the nearest one), since L6 holds one mothership per set.
     {
         auto up = [](std::string s) { for (auto& c : s) c = char(std::toupper((unsigned char)c)); return s; };
+        // every other unit with ACTIVATION_WHEN_DESTROYED <TYP> is dormant while objects of that TYP exist: the
+        // event sets [0x84] = 1 each frame, which holds it like a waypoint wait and keeps it from firing (0x7c514).
+        // "Exists" is decided by typePresent (main.cpp: the active lists, like IF DESTROYED).
+        for (Enemy& u : enemies_) {
+            const ObjectType* ut = types.get(objs[size_t(u.wi)].objClass);
+            u.wakeType = ut ? up(ut->activateWhenDestroyed) : std::string();
+            if (u.kind == KPluto || u.wakeType.empty()) continue;
+            u.dormant = true;
+            if (std::getenv("XA_DEBUG")) std::printf("dormant %d (%s) until %s destroyed\n", u.wi, ut->name.c_str(), u.wakeType.c_str());
+        }
         for (Enemy& ship : enemies_) {
             if (ship.kind != KPluto) continue;
             const ObjectType* st = types.get(objs[size_t(ship.wi)].objClass);
@@ -326,6 +336,7 @@ void EnemySystem::setActive(int wi, bool active) {
     e.yaw = e.homeYaw; e.pathIdx = 0; e.pathEnd = false; e.salvoLeft = 0; e.burst = 0; e.pauseLeft = 0; e.intervalLeft = float(e.interval); e.ws = WNone; e.drift = {};
     e.shotTimer = e.salvoPause * 0.5f;
     if (e.kind == KVehicle || e.kind == KSpider) { e.gTargetYaw = e.yaw; e.rocketCnt = 0; e.bobPhase = 0; }
+    if (e.kind != KPluto && !e.wakeType.empty()) e.dormant = true;               // re-checked on the next update
     if (e.kind == KPluto) { e.dState = 0; e.dT = 0; e.pVz = 0; e.pIdx = 0; e.beamT = -1; e.collInit = false; if (active) applyRigid(e); }
     if (e.moving) { coll_->setOwnerEnabled(wi, active); combat_->setDynamic(wi, false); e.moving = false; }
     if (Renderer::Instance* in = renderer_->instanceForWorldObject(wi)) { in->pos = e.home; in->rot = e.baseRot; }
@@ -1393,6 +1404,18 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     }
 }
 
+// 0x57704: an object of the TYP is alive, or still waiting to appear (APPEAR_WHEN_DESTROYED lists
+// 0x1a5da8 / 0x1a5168); objects that cannot be destroyed never go away
+bool EnemySystem::wakeObjectsLeft(const Enemy& e) const {
+    if (typePresent && !e.wakeType.empty()) return typePresent(e.wakeType);
+    for (int w : e.wakeBy) {
+        const Combat::Target* t = combat_->target(w);
+        if (t && t->isTarget) { if (t->alive) return true; }
+        else if (renderer_->instanceForWorldObject(w)) return true;
+    }
+    return false;
+}
+
 // CONNECT_TO_FLYING (0x70b12): every child keeps its rest offset to the parent, turned by the parent's
 // change of angles, and adds that change to its own angles. Only the yaw of the mothership changes.
 void EnemySystem::applyRigid(Enemy& ship) {
@@ -1434,14 +1457,7 @@ void EnemySystem::plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     auto rr = [&](int mod, int mul, int sub) { return float(int(nextRnd() % unsigned(mod)) * mul - sub) * unitScale_; };
     e.state = Attack;
     if (e.dState == 0) {
-        bool awake = false;
-        for (int w : e.wakeBy) {
-            const Combat::Target* t = combat_->target(w);
-            // 0x57704: alive, or still waiting to appear (APPEAR_WHEN_DESTROYED lists 0x1a5da8 / 0x1a5168)
-            if (t && t->isTarget) { if (t->alive) { awake = true; break; } }
-            else if (renderer_->instanceForWorldObject(w)) { awake = true; break; }
-        }
-        if (awake) {
+        if (wakeObjectsLeft(e)) {
             e.yaw = wrapAngle(e.yaw + ticks * 0.5f * kU);
             float tz = e.pIdx ? e.pzB : e.pzA;
             float want = tz > e.pos.z ? 100.f : -100.f;
@@ -1699,6 +1715,11 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
             continue;
         }
         if (e.kind == KPluto) { plutoAI(e, player, playerAlive, dt); continue; }   // also runs its death sequence
+        if (e.dormant) {                                                            // ACTIVATION_WHEN_DESTROYED (0x59d1c)
+            if (wakeObjectsLeft(e)) { e.state = Idle; continue; }
+            e.dormant = false;
+            if (std::getenv("XA_DEBUG")) std::printf("dormant %d wakes up\n", e.wi);
+        }
         if (e.kind == KMover && e.attachedTo >= 0) continue;                        // rides on the mothership
         const Combat::Target* tg = combat_->target(e.wi);
         if (tg && (!tg->alive || !tg->active)) continue;

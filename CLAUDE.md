@@ -141,8 +141,9 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - ESEL / ESEL_AS / BARRACUDA (0x7635c): a vízfelismerés közelítés, a vízi modellcsere (WATER_TYP), a talajdőlés,
   a fák kidöntése és a zuhanás hiányzik (részletek: FORMATS.md).
 - PLUTO (L6 anyahajó): a halálsor FLASH2/FINALFACE sprite-jai helyett tűz- és robbanáseffektek; a villám és a
-  robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem. Az ACTIVATION_WHEN_DESTROYED „szunnyadás”
-  (0x59d1c) általános ellenségekre (pl. FUEHLER/EBOLAend) nincs megvalósítva.
+  robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem.
+- ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek
+  (BLOCK/MOVINGWALL) is pontosan így viselkednek-e a 0x85854-ben, nincs külön ellenőrizve.
 - L4 MISS_11 „DESTROYED ADV” cél: ZOOM nélküli eligazítás után teljesültnek vesszük.
 - Ellenséges jelölőkör színe: az eredeti kód 0x5acb (szürke), a felhasználó videója alapján világos fehérrel rajzoljuk.
 - Baráti egységek jelölése (kék kör, TARGETF.DAT, kék csík) csak kódból, játékban nem ellenőrizve.

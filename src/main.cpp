@@ -1186,6 +1186,27 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         for (size_t i = 0; i < types.size(); i++) if (upperS(types.get(i)->name) == un) return int(i);
         return -1;
     };
+    // 0x57704: the TYP counts as destroyed when no object of it is left in the active lists (alive, or still
+    // waiting to appear); objects of enemy sets that are not loaded don't count
+    auto typeGone = [&](const std::string& typ) {
+        int cls = typeIndexByName(typ);
+        if (cls < 0) return true;
+        for (size_t i = 0; i < world.objects().size(); i++) {
+            const WorldObject& o = world.objects()[i];
+            if (int(o.objClass) != cls || isTemplateSet(o.set)) continue;
+            std::string set = upperS(o.set);
+            if (enemySets.count(set) && !activeSets.count(set)) continue;
+            const ObjectType* et = types.get(o.objClass);
+            int kind = et && !et->whenDestroyed.empty() ? et->whenDestroyed.front().kind : -1;
+            if (i < shieldDown.size() && shieldDown[i] == 1 && kind != 4) continue;      // removed
+            const Combat::Target* t = combat.target(int(i));
+            if (t && t->isTarget && !t->alive) continue;
+            if (combat.pickupTaken(int(i))) continue;                                        // collected extras / hostages
+            return false;
+        }
+        return true;
+    };
+    enemies.typePresent = [&](const std::string& typ) { return !typeGone(typ); };   // ACTIVATION_WHEN_DESTROYED (0x59d1c)
     Briefing briefing;
     std::function<bool(const MissionFile::Cond&)> evalCond;
     evalCond = [&](const MissionFile::Cond& c) -> bool {
@@ -1760,26 +1781,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 goalTimer -= step;
                 if (goalTimer <= 0 && !enemies.anyCrashing()) {
                     goalTimer = 0.25f;
-                    // 0x57704: the trigger counts as destroyed when no object of its TYP is left in the active
-                    // lists (alive, or still waiting to appear); objects of enemy sets that are not loaded don't count
-                    auto triggerGone = [&](const std::string& typ) {
-                        int cls = typeIndexByName(typ);
-                        if (cls < 0) return true;
-                        for (size_t i = 0; i < world.objects().size(); i++) {
-                            const WorldObject& o = world.objects()[i];
-                            if (int(o.objClass) != cls || isTemplateSet(o.set)) continue;
-                            std::string set = upperS(o.set);
-                            if (enemySets.count(set) && !activeSets.count(set)) continue;
-                            const ObjectType* et = types.get(o.objClass);
-                            int kind = et && !et->whenDestroyed.empty() ? et->whenDestroyed.front().kind : -1;
-                            if (i < shieldDown.size() && shieldDown[i] == 1 && kind != 4) continue;      // removed
-                            const Combat::Target* t = combat.target(int(i));
-                            if (t && t->isTarget && !t->alive) continue;
-                            if (combat.pickupTaken(int(i))) continue;                                        // collected extras / hostages
-                            return false;
-                        }
-                        return true;
-                    };
+                    const auto& triggerGone = typeGone;
                     // *_WHEN_DESTROYED events (0x582f4): energy barriers go down, gates explode, objects appear
                     // once every object of the trigger TYP is destroyed. shieldDown[i]: 1 = done, 2 = timer running
                     if (shieldDown.size() != world.objects().size()) shieldDown.assign(world.objects().size(), 0);

@@ -290,7 +290,11 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     a 2/3-os vízi sebesség, a talajdőlés szerinti billenés, a fák kidöntése és a zuhanás nincs megvalósítva.
 * ACTIVATION_WHEN_DESTROYED <TYP> = 7-es esemény (0x4ffce). 0x59d1c: amíg a megnevezett TYP-ből van objektum (0x57704: élő,
   vagy APPEAR_WHEN_DESTROYED-re várakozó a 0x1a5da8 / 0x1a5168 listákban), az objektumon [0x84] = 1 („szunnyad”: a
-  0x7c514 nem lő, 0x89077 kihagyja a 0x85620-at). A port ezt csak a pályakapcsolókra és a PLUTO-ra valósítja meg.
+  0x7c514 nem lő). Mivel a [0x84] az útvonalpont-várakozás időzítője is, a szunnyadó egység áll (pl. L3 BIG-GATE a
+  GENERATOR-GATE, HEBEBUEHNE a GENERATOR-BUEHN, L4 AMBUSH/KILLER csapdák a TOR kapuk, mennyezetek a generátorok
+  pusztulásáig). A 0x89077-es [0x84] == 1 próba csak egy különleges DEF-paraméterű üzemmódé (0x85620), nem a szunnyadásé.
+  A portban: `Enemy::dormant` – a mesterséges intelligencia és a lövés szünetel, amíg `typePresent` (main.cpp, ugyanaz a
+  „még a listákban van” logika, mint az IF DESTROYED-é) igaz; a PLUTO fordítva használja (lásd lent).
 * PLUTO (0x8947b, LEVEL06 BIG_END_SHIP, az anyahajó, ACTIVATION_WHEN_DESTROYED FUEHLER): épp a szunnyadó állapotban
   aktív, azaz amíg a FUEHLER csápok léteznek (a megjelenésük előtt is). Ekkor 0x877d8, majd [0x84] = 0:
   - forog: gamma += tick/2 (egy fordulat 8192 tick);

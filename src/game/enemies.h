@@ -9,6 +9,8 @@
 #include "../audio/audio.h"
 #include <vector>
 #include <map>
+#include <functional>
+#include <string>
 
 namespace xa {
 
@@ -29,6 +31,8 @@ public:
     void contacts(std::vector<std::pair<Vec3, Vec3>>& out, std::vector<int>* ids = nullptr) const;   // hostile units: position, velocity
     void friends(std::vector<Vec3>& out, std::vector<int>& ids) const;                              // ADV_FRIEND units (blue marks)
     void sounds(Audio& audio, Vec3 listener, float dt, bool on);   // looping unit sounds (DEF soundeffekt)
+    // is any object of this TYP left in the active lists (main.cpp, 0x57704)? Drives ACTIVATION_WHEN_DESTROYED.
+    std::function<bool(const std::string&)> typePresent;
     bool dying(int worldIndex) const { return worldIndex >= 0 && size_t(worldIndex) < byWorld_.size() && byWorld_[size_t(worldIndex)] >= 0 && enemies_[size_t(byWorld_[size_t(worldIndex)])].dState > 0 && enemies_[size_t(byWorld_[size_t(worldIndex)])].dState < 3; }   // long death sequence running (PLUTO)
     bool anyCrashing() const { for (const auto& e : enemies_) if (e.crashing) return true; return false; }
 private:
@@ -75,7 +79,7 @@ private:
         float vSpeed = 0, vTurn = 0, bobPhase = 0, bobZ = 0, waterZ = 0; int vCycle = -1, vFlags = 0, rocketCnt = 0; bool vRockets = false;
         // PLUTO (L6 mothership, case 0x57 / 0x877d8): rides between the heights of its first two path points,
         // children (CONNECT_TO_FLYING) move with it; wakeBy = objects of its ACTIVATION_WHEN_DESTROYED TYP
-        std::vector<Attach> attached; std::vector<int> wakeBy; int attachedTo = -1;
+        std::vector<Attach> attached; std::vector<int> wakeBy; int attachedTo = -1; bool dormant = false; std::string wakeType;
         float pzA = 0, pzB = 0, pVz = 0, beamT = -1, flashDmg = 3; int pIdx = 0; Vec3 beamSrc;
         int dState = 0; float dT = 0, dVz = 0, plumeZ = 0; int dRing = 0;
         Vec3 collPos; float collYaw = 0; bool collInit = false;   // pose the collision triangles were last moved to
@@ -103,6 +107,7 @@ private:
     void vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void applyRigid(Enemy& ship);
+    bool wakeObjectsLeft(const Enemy& e) const;   // any object of the ACTIVATION_WHEN_DESTROYED TYP still there
     void terrorAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void moverAI(Enemy& e, Vec3 player, float dt);
     void imperatorAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
