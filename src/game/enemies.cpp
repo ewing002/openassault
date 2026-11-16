@@ -55,6 +55,21 @@ AreaDefaults areaDefaults(const std::string& b) {
 void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& defs, PathDB& paths,
                        Renderer& renderer, Combat& combat, CollisionWorld& coll) {
     renderer_ = &renderer; combat_ = &combat; coll_ = &coll; unitScale_ = renderer.unitScale; world_ = &world; types_ = &types;
+    flash2Model_ = flash2Cls_ = faceModel_ = faceCls_ = -1;
+    for (size_t k = 0; k < types.size(); k++) {                   // the level's FLASH2 / FINALFACE types (templates 0x1eb2e8 / 0x1eb328)
+        const std::string& tb = types.get(k)->behavior;
+        if (tb == "FLASH2" && flash2Cls_ < 0) { flash2Cls_ = int(k); flash2Model_ = combat.findModelForClass(int(k)); }
+        if (tb == "FINALFACE" && faceCls_ < 0) { faceCls_ = int(k); faceModel_ = combat.findModelForClass(int(k)); }
+    }
+    // the templates are the world objects of these types (NOSCAPE set); their model is the one to draw
+    for (size_t k = 0; k < world.objects().size(); k++) {
+        const int oc = int(world.objects()[k].objClass);
+        const Renderer::Instance* in = renderer.instanceForWorldObject(int(k));
+        if (!in) continue;
+        if (oc == flash2Cls_ && flash2Model_ < 0) flash2Model_ = in->model;
+        if (oc == faceCls_ && faceModel_ < 0) faceModel_ = in->model;
+    }
+    if (std::getenv("XA_DEBUG") && (flash2Cls_ >= 0 || faceCls_ >= 0)) std::printf("PLUTO effects: FLASH2 class %d model %d, FINALFACE class %d model %d\n", flash2Cls_, flash2Model_, faceCls_, faceModel_);
     static const std::set<std::string> air = {"WESPE_ENEMY", "MOSQUITO_ENEMY", "KOLIBRI_ENEMY", "BIENEN_ENEMY",
         "DEATHSTORM_ENEMY", "BIENENSTOCK_ENEMY", "MARS_ENEMY", "TUNNELPATH", "FLOH_ENEMY", "BANDIT_ENEMY", "KILLER_ENEMY", "PLUTO_ENEMY"};
     static const std::set<std::string> ground = {"BLITZ_ENEMY", "BUGGY_ENEMY", "PANTHER_ENEMY", "ESEL_ENEMY", "ESEL_AS_ENEMY",
@@ -80,7 +95,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         if (e.cat == Static && !e.armed) continue;
         e.home = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
         e.baseRot = worldObjectRotation(objs[i].angle);
-        e.homeYaw = objs[i].angle[4] * kTwoPi / 4096.f;
+        e.homeYaw = -objs[i].angle[4] * kTwoPi / 4096.f;                 // drawn angle (see worldObjectRotation)
         e.speed = float(defs.get(bh, "speed", e.cat == Air ? 600 : 250)) * kTick * unitScale_;
         e.turn = float(defs.get(bh, "rotatespeed", 10)) * kTick * kTwoPi / 4096.f;
         const char* goodKey = b == "WESPE_ENEMY" ? "wespe_good_r" : b == "PANTHER_ENEMY" ? "panther_good_r" :
@@ -281,7 +296,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
                 if (score < bestD) { bestD = score; best = &ship; }
             }
             if (!best) continue;
-            Attach a; a.wi = int(j); a.home = cp; a.baseRot = worldObjectRotation(objs[j].angle); a.baseYaw = objs[j].angle[4] * kTwoPi / 4096.f;
+            Attach a; a.wi = int(j); a.home = cp; a.baseRot = worldObjectRotation(objs[j].angle); a.baseYaw = -objs[j].angle[4] * kTwoPi / 4096.f;
             best->attached.push_back(a);
             if (byWorld_[j] >= 0) enemies_[size_t(byWorld_[j])].attachedTo = best->wi;
         }
@@ -423,6 +438,7 @@ bool EnemySystem::startCrash(int wi) {
     if (e.kind == KPluto) {                                   // 8947b: the long death of the mothership
         if (!e.active || e.dState != 0) return false;
         e.dState = 1; e.dT = 450; e.dVz = 0; e.beamT = -1;
+        if (std::getenv("XA_DEBUG")) std::printf("PLUTO %d destroyed at z %.0f\n", e.wi, e.pos.z);
         return true;
     }
     if (e.cat != Air || !e.active) return false;
@@ -1671,7 +1687,7 @@ void EnemySystem::plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     e.state = Attack;
     if (e.dState == 0) {
         if (wakeObjectsLeft(e)) {
-            e.yaw = wrapAngle(e.yaw + ticks * 0.5f * kU);
+            e.yaw = wrapAngle(e.yaw - ticks * 0.5f * kU);                    // its angle grows: clockwise
             float tz = e.pIdx ? e.pzB : e.pzA;
             float want = tz > e.pos.z ? 100.f : -100.f;
             if (std::fabs(tz - e.pos.z) < 1000.f * unitScale_) e.pIdx ^= 1;
@@ -1715,20 +1731,31 @@ void EnemySystem::plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
             if (e.pos.z <= 160.f) { e.pos.z = 160.f; e.dState = 2; e.dT = 0; e.plumeZ = e.pos.z; e.dRing = 0; }
         } else {
             e.dT += ticks;
+            // 0x89792: from t = 1024 four FLASH2 columns stand at 0x5dc0 * 16 units (384) around it, a quarter turn
+            // apart from its heading, at a height rising 1250 per tick; angles 0
             if (e.dT > 1024.f) {
                 e.plumeZ += 1250.f * ticks * unitScale_;
                 for (int k = 0; k < 4; k++) {
                     float a = e.yaw + float(k) * kTwoPi / 4.f;
-                    combat_->firePuff(Vec3{e.pos.x - std::sin(a) * 384.f, e.pos.y + std::cos(a) * 384.f, e.plumeZ}, 10.f);
+                    Vec3 at{e.pos.x - std::sin(a) * 384.f, e.pos.y + std::cos(a) * 384.f, e.plumeZ};
+                    if (flash2Model_ >= 0) extras.push_back({flash2Model_, flash2Cls_, at, Mat4()});
+                    if (k == 0 && std::getenv("XA_DEBUG") && int((e.dT - ticks) / 120.f) != int(e.dT / 120.f))
+                        std::printf("PLUTO t %.0f: FLASH2 at %.0f %.0f %.0f (ship %.0f %.0f %.0f), %zu effect objects\n", e.dT, at.x, at.y, at.z, e.pos.x, e.pos.y, e.pos.z, extras.size());
+                    else combat_->firePuff(at, 10.f);
                 }
             }
             for (int k = 0; k < steps; k++)
                 if (float(int(nextRnd() % 1024)) <= e.dT || int(nextRnd() % 1024) < 100)
                     combat_->explodeAt(e.pos + Vec3{rr(0x4002, 35, 0x46023), rr(0x4002, 35, 0x46023), rr(0x4002, 10, 0x1400a)},
                                        std::clamp((50000.f + 100.f * e.dT) * unitScale_ * 0.5f, 3.f, 60.f), true);
-            while (e.dRing < 32 && float(30 * (e.dRing + 1)) < e.dT) {                     // FINALFACE pieces
-                e.dRing++;
-                combat_->explodeAt(e.pos + Vec3{rr(0x4002, 10, 0x1400a), rr(0x4002, 10, 0x1400a), 0}, 20.f, true);
+            // 0x89a96: piece i (0..31) of FINALFACE shows while 30 * (i + 1) < t, at the ship's centre, turned by
+            // angles that step by 0x33b / 0xa43 / 0xe2b per piece (angle 0: mod 1300 - 400) plus rand % 20 each frame
+            for (int i = 0; i < 32 && float(30 * (i + 1)) < e.dT; i++) {
+                const int n = i + 1;
+                int16_t ang[5] = {0, 0, int16_t((0x33b * n) % 1300 - 400 + int(nextRnd() % 20)), int16_t((0xa43 * n) % 4096 + int(nextRnd() % 20)),
+                                  int16_t((0xe2b * n) % 4096 + int(nextRnd() % 20))};
+                if (faceModel_ >= 0) extras.push_back({faceModel_, faceCls_, e.pos, worldObjectRotation(ang)});
+                else if (n > e.dRing) { e.dRing = n; combat_->explodeAt(e.pos, 20.f, true); }
             }
             if (e.dT > 2048.f) { e.dState = 3; combat_->finishWreck(e.wi, e.pos); }
         }
@@ -1893,6 +1920,7 @@ bool EnemySystem::hiddenFromPlayer(const Enemy& e) const {
 }
 
 void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
+    extras.clear();
     if (dt > 0) { Vec3 v = (player - lastPlayer_) * (1.f / dt); if (dot(v, v) < 1e6f) playerVel_ = playerVel_ + (v - playerVel_) * std::min(1.f, dt * 15.f); }
     lastPlayer_ = player;
     static const char* trace = std::getenv("XA_TRACE");          // testing: XA_TRACE=worldIndex prints that unit once per second

@@ -142,7 +142,7 @@ void Combat::init(const World& world, const ModelLib& lib, const TypeDB& types, 
     std::printf("Extras: %d/19 models, %zu placed in the world\n", nx, pickups_.size());
     if (std::getenv("XA_DEBUG"))
         for (const auto& p : pickups_)
-            std::printf("  extra %s at %.0f,%.0f,%.0f r %.1f%s set %s\n", kExtraNames[p.extra], p.pos.x, p.pos.y, p.pos.z, float(objs[size_t(p.world)].radius) * renderer.unitScale, p.pooled ? " (pool)" : "", objs[size_t(p.world)].set.c_str());
+            std::printf("  extra %s at %.0f,%.0f,%.0f r %.1f%s set %s typ %s (world %d)\n", kExtraNames[p.extra], p.pos.x, p.pos.y, p.pos.z, float(objs[size_t(p.world)].radius) * renderer.unitScale, p.pooled ? " (pool)" : "", objs[size_t(p.world)].set.c_str(), types.get(objs[size_t(p.world)].objClass) ? types.get(objs[size_t(p.world)].objClass)->name.c_str() : "?", p.world);
     if (audio) {
         sGun_ = audio->sound("FIRE001.WAV"); sRocket_ = audio->sound("ROCKET.WAV");
         sHit_ = audio->sound("ENEMYHIT.WAV"); sSmall_ = audio->sound("SMLEXPLO.WAV");

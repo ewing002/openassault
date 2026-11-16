@@ -168,6 +168,15 @@ másodperc-visszaszámlálással, 780 tick után a küldetés elbukik.
 `IF DESTROYED [NR n] TYP a[,b]`, `IF RESCUED NR n TYP t` (felvett túszok), `IF ORDER k <feltétel>`, `IF COLLIDED TYP ADV WITH (SPHERE) x y z r`,
 `IF PATHLASTPOSREACHED TYP t`. [SUCCESSFULL]: minden feltétel; [FAILED]: bármelyik. Feltétel nélküli [SUCCESSFULL] + [LOADNEXTMISSION]:
 az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művelete.
+- `TYP a,b` (0x38bf0): a felsorolt típusok darabszámai összeadódnak. NR nélkül egyikből sem maradhat egy sem; NR-rel
+  az összesen elpusztítottak száma ≥ n. Nem „bármelyik típus”: az L1 MISS_04 shoot_house1,shoot_house2 feltételéhez
+  mind a 12 háznak pusztulnia kell.
+- Tárgyak lerakási szögei (WORLD angle[2..4]): az eredeti mindhárom tengely körül a port matematikájához képest
+  fordítva forgat. A port ezért Rz(−a4)·Rx(−a2)·Ry(−a3)-mal forgat (`worldObjectRotation`).
+  - Bizonyítékok: az L1 börtönének négy generátora (0, 1014, 2042, 3064) csak így néz befelé; a talajon álló, döntött
+    tárgyak felfelé mutató tengelye így illeszkedik legjobban a talaj normáljához (L5: 0,97 kontra 0,64).
+  - Az egységek kezdő iránya és a játékos indulási iránya is −a4. A PLUTO szöge nő, vagyis az óramutató járásával
+    megegyezően forog.
 
 ## Ellenfelek (XA_3DFX.EXE, Ghidra-val visszafejtve)
 * Viselkedés-elosztó: 0x88184; `switch (viselkedésindex)` (0x53 BUILDING … 0x7c R_TURM, név a 0x17CF50 táblában).
@@ -361,6 +370,11 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     gyorsítás 300) 0x27100-ig;
   - lent t nő: 1024 fölött négy FLASH2 oszlop emelkedik (1250/tick) a hajó körül 0x5dc0·16384/1024 távolságban
     (yaw + k·90°), a robbanások mérete 50000 + 100·t, 30 tickenként FINALFACE sprite (32 db); 2048-nál eltűnik (0x7295c).
+  - A FLASH2 viselkedésű típus az L6-on az ESCAPEPOD: a négy „oszlop” négy felszálló mentőkabin, 0-s szögekkel, a
+    0x21c594 effektlistában (sablon 0x1eb2e8). A FINALFACE a hajó középpontjában jelenik meg (sablon 0x1eb328): az
+    i. darab (0..31) akkor látszik, ha 30·(i+1) < t. Szögei: (0x33b·(i+1)) mod 1300 − 400, (0xa43·(i+1)) mod 4096,
+    (0xe2b·(i+1)) mod 4096, mindegyikhez képkockánként + rand%20 (0x89a96). A modellt a NOSCAPE készlet sablonobjektuma
+    adja. Az effektlista minden képkockán újraépül, a FLASH2-nek nincs DEF-sebzése.
 * CONNECT_TO_FLYING <TYP> (0x506f2: típus +0x66, jelző +0x64 |= 8): betöltéskor (0x58cc4, 0x621e9) a gyerek az első
   ilyen TYP-ű objektumhoz kötődik, eltárolja a helyzetkülönbséget (+0xc8..0xd0) és a szülő, ill. saját szögeit
   (+0xd4.., +0xda..). 0x70b12 minden képkockában: gyerek helye = szülő helye + a szülő szögváltozásával forgatott eltolás,
@@ -373,7 +387,7 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   robbanássor után teljesül.
 * A portban (enemies.cpp `plutoAI`, `applyRigid`): a FUEHLER-figyelés a hajó saját ellenségkészletére szűkül (az L6-ban
   készletenként egy anyahajó van), a gyerek is a saját készlete anyahajójához kötődik. Az ütközési háromszögek a hajóval
-  együtt forognak (`CollisionWorld::transformOwner`). A FLASH2/FINALFACE sprite-ok helyett tűz- és robbanáseffektek látszanak.
+  együtt forognak (`CollisionWorld::transformOwner`). A FLASH2 (mentőkabinok) és a FINALFACE darabok modellként rajzolódnak (`EnemySystem::extras`).
 * Találat (0x7281c): a 0x76 bájt 2-es és 4-es bitje beáll, [0x44] = a játékos távolsága × 1,5. Amíg a 2-es bit áll,
   az egység úgy viselkedik, mintha a játékos az aktiválási területen belül lenne (útvonal indul, pók/akna ébren); a bit
   törlődik, ha a játékos ennél messzebb kerül.

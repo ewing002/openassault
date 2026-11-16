@@ -16,7 +16,10 @@ Blend polygonBlend(const Polygon& p) {
 
 Mat4 worldObjectRotation(const int16_t angle[5]) {
     const float k = 6.2831853f / 4096.0f;
-    return Mat4::rotZ(angle[4] * k) * Mat4::rotX(angle[2] * k) * Mat4::rotY(angle[3] * k);
+    // The original turns the other way round on every axis: a positive angle is clockwise seen from the
+    // positive end of the axis (L1 jail generators at 0 / 1014 / 2042 / 3064 face the jail; tilted objects stand
+    // on the ground normal only this way).
+    return Mat4::rotZ(-angle[4] * k) * Mat4::rotX(-angle[2] * k) * Mat4::rotY(-angle[3] * k);
 }
 
 static Mat4 angleMatrix(ObjectType::Method method, const float a[3]) {

@@ -796,7 +796,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         const WorldObject& po = world.objects()[size_t(playerWorld)];
         configureVehicle(heli);
         heli.pos = playerInst->pos;
-        heli.yaw = po.angle[4] * 6.2831853f / 4096.f;
+        heli.yaw = -po.angle[4] * 6.2831853f / 4096.f;                    // placement angles turn clockwise
         float g = coll.groundBelow(heli.pos + Vec3{0, 0, 5});
         if (g > -1e8f) heli.pos.z = g + heli.clearance;
     }
@@ -890,7 +890,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         Vec3 d = missionStartPos - pad;
         heli = Heli{};
         configureVehicle(heli);
-        if (dot(d, d) < 2500.f * 2500.f) { heli.pos = pad; heli.yaw = po.angle[4] * 6.2831853f / 4096.f; }
+        if (dot(d, d) < 2500.f * 2500.f) { heli.pos = pad; heli.yaw = -po.angle[4] * 6.2831853f / 4096.f; }
         else { heli.pos = missionStartPos; heli.yaw = missionStartYaw; }
         lastGatePos = {1e9f, 0, 0};
         float g0 = coll.groundBelow(heli.pos + Vec3{0, 0, 5});
@@ -1183,6 +1183,16 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         if (!profile::write(sv)) std::printf("%s\n", ingameText.get(243).c_str());
         else std::printf("Saved P%dL%02dM%02d\n", sv.pilot, sv.level, sv.mission);
     };
+    if (const char* nr = std::getenv("XA_NEAR")) {   // testing: XA_NEAR=x,y,r lists the world objects around a point
+        float nx = 0, ny = 0, rad = 30; std::sscanf(nr, "%f,%f,%f", &nx, &ny, &rad);
+        for (size_t i = 0; i < world.objects().size(); i++) {
+            const WorldObject& o = world.objects()[i]; float x = o.pos[0] * r.unitScale, y = o.pos[1] * r.unitScale;
+            if ((x - nx) * (x - nx) + (y - ny) * (y - ny) > rad * rad) continue;
+            const ObjectType* t = types.get(o.objClass);
+            std::printf("near %zu %s (%s) set %s at %.0f %.0f %.0f angle %d %d %d%s%s\n", i, t ? t->name.c_str() : "?", t ? t->behavior.c_str() : "?", o.set.c_str(), x, y, o.pos[2] * r.unitScale,
+                        o.angle[2], o.angle[3], o.angle[4], t && !t->releaseExtra.empty() ? (" release " + t->releaseExtra).c_str() : "", t && !t->whenDestroyed.empty() ? " (events)" : "");
+        }
+    }
     auto typeIndexByName = [&](const std::string& n) {
         std::string un = upperS(n);
         for (size_t i = 0; i < types.size(); i++) if (upperS(types.get(i)->name) == un) return int(i);
@@ -1214,28 +1224,30 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     evalCond = [&](const MissionFile::Cond& c) -> bool {
         switch (c.kind) {
         case MissionFile::Cond::Destroyed: {
-            if (c.typ.find(',') != std::string::npos) {           // "TYP a,b": any of the listed types
-                std::string rest = c.typ; size_t p;
-                while (!rest.empty()) {
-                    p = rest.find(',');
-                    MissionFile::Cond one = c; one.typ = rest.substr(0, p);
-                    if (!one.typ.empty() && evalCond(one)) return true;
+            // 0x38bf0: "TYP a,b" sums the objects of all listed types: without NR none of them may be left,
+            // with NR the destroyed ones of all types together count.
+            // "DESTROYED TYP ADV" (L2 / L4 MISS_11, the ending flights): the loader never puts the player's
+            // types (ADV_HELI, ADV_TANK, cockpits, 0x608b4) into the object lists, so they count 0 and the goal
+            // is met as soon as goals are checked again, i.e. when the briefing flight is over.
+            std::vector<int> classes;
+            {
+                std::string rest = c.typ;
+                while (true) {
+                    size_t p = rest.find(',');
+                    std::string one = rest.substr(0, p);
+                    if (!one.empty()) {
+                        int cls = typeIndexByName(one); if (cls < 0) return false;
+                        const ObjectType* ct = types.get(size_t(cls));
+                        const std::string bh = ct ? ct->behavior : std::string();
+                        if (!(bh == "CAMERA" || bh.rfind("ADV_", 0) == 0 || bh.rfind("NET_", 0) == 0)) classes.push_back(cls);   // 0x608b4: never listed
+                    }
                     if (p == std::string::npos) break;
                     rest = rest.substr(p + 1);
                 }
-                return false;
-            }
-            // "DESTROYED TYP ADV" (L2 / L4 MISS_11, the ending flights): the loader never puts the player's
-            // types (ADV_HELI, ADV_TANK, cockpits, 0x608b4) into the object lists, so the count below is 0 and
-            // the goal is met as soon as goals are checked again, i.e. when the briefing flight is over.
-            int cls = typeIndexByName(c.typ); if (cls < 0) return false;
-            if (const ObjectType* ct = types.get(size_t(cls))) {
-                const std::string& bh = ct->behavior;
-                if (bh == "CAMERA" || bh.rfind("ADV_", 0) == 0 || bh.rfind("NET_", 0) == 0) return true;   // 0x608b4: never listed
             }
             int dead = 0, total = 0;
             for (size_t i = 0; i < world.objects().size(); i++) {
-                if (int(world.objects()[i].objClass) != cls || isTemplateSet(world.objects()[i].set)) continue;
+                if (std::find(classes.begin(), classes.end(), int(world.objects()[i].objClass)) == classes.end() || isTemplateSet(world.objects()[i].set)) continue;
                 std::string set = upperS(world.objects()[i].set);
                 if (enemySets.count(set) && !activeSets.count(set)) continue;
                 const Combat::Target* t = combat.target(int(i));
@@ -1247,7 +1259,14 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 // 0x38bf0 counts the objects still in the lists: a unit leaves them at the end of its death
                 // sequence (0x7295c), so the mothership counts until its explosions are over
                 if (enemies.dying(int(i))) continue;
-                if (t && t->alive && !removed) { if (std::getenv("XA_DEBUG")) std::printf("goal %s: obj %zu set %s still alive\n", c.typ.c_str(), i, set.c_str()); continue; }
+                if (t && t->alive && !removed) {
+                    if (std::getenv("XA_DEBUG")) {
+                        const Renderer::Instance* gi = r.instanceForWorldObject(int(i));
+                        std::printf("goal %s: obj %zu set %s still alive (target %d active %d hidden %d at %.0f %.0f %.0f)\n", c.typ.c_str(), i, set.c_str(), int(t->isTarget), int(t->active),
+                                    gi ? int(gi->hidden) : -1, gi ? gi->pos.x : 0.f, gi ? gi->pos.y : 0.f, gi ? gi->pos.z : 0.f);
+                    }
+                    continue;
+                }
                 dead++;
             }
             // 0x57704: met when no object of the TYP is left in the active lists, also when the
@@ -1644,7 +1663,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         else {
                             const WorldObject& bo = world.objects()[size_t(best)];
                             nh.pos = {bo.pos[0] * r.unitScale, bo.pos[1] * r.unitScale, bo.pos[2] * r.unitScale};
-                            nh.yaw = to.angle[4] * 6.2831853f / 4096.f;   // the template's placement angle
+                            nh.yaw = -to.angle[4] * 6.2831853f / 4096.f;  // the template's placement angle (clockwise)
                         }
                         float g = coll.groundBelow(nh.pos + Vec3{0, 0, 5});
                         if (g > -1e8f) nh.pos.z = g + nh.clearance;
@@ -2094,6 +2113,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         float t = opt.time >= 0 ? opt.time : simTime;
         if (playerInst) playerInst->hidden = inside || (deathTimer > 0 && !crashing);
         std::vector<Renderer::Extra> extras = combat.extras;
+        extras.insert(extras.end(), enemies.extras.begin(), enemies.extras.end());
         if (inside) extras.push_back({cockpitModel, typeIndexByName("ADV_COCKPIT"), heli.pos, heli.rotation()});
         r.draw(proj, view, camPos, w, h, t, &extras, &combat.sprites);
         audio.setListener(camPos, {view.m[0], view.m[4], view.m[8]});

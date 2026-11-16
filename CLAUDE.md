@@ -124,6 +124,7 @@ Linuxon Xvfb-vel: `Xvfb :96 &`, `DISPLAY=:96 SDL_AUDIODRIVER=dummy ./openassault
   `XA_PADDEBUG`, `XA_DEBUG` (eligazítás-parancsok), `XA_ZOOMK`, `XA_LOOKAT`, `XA_LOADSAVE`, `XA_SAVETEST`, `XA_VEH`.
 - `XA_WATCH=<világindex>` a kamerát egy objektumra állítja (eltolás: `XA_WATCHOFS=x,y,z`). Az `XA_WATCHSIDE=1`
   oldalról mutatja, így a mozgás iránya a képernyőn jobbra esik.
+- `XA_NEAR=x,y,r` kilistázja a pont körüli világobjektumokat (típus, viselkedés, készlet, szögek, kiengedés).
 - Windows-exe próbája Linuxon: `wine openassault.exe --game . ...` (ugyanazokkal a kapcsolókkal).
 
 ## Kész funkciók (a 13 lépéses ütemterv + extrák)
@@ -154,8 +155,8 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - IMPERATOR sugara: a sebzés az IMPERATOR_BEAM DEF `cause_damage` értéke. Ilyen blokk nincs, így 0, mint az eredeti
   friss indításkor; a felhasználó így döntött 2026-11-16-án. Az eredetiben pályák között a memóriában maradt érték
   sebezhetett. A sugár csak akkor él, ha a csőtől a játékosig szabad a rálátás; a hang (0x17) nincs meg.
-- PLUTO (L6 anyahajó): a halálsor FLASH2/FINALFACE sprite-jai helyett tűz- és robbanáseffektek; a villám és a
-  robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem.
+- PLUTO (L6 anyahajó): a halálsor mentőkabinjai (FLASH2 = ESCAPEPOD) és FINALFACE darabjai 2026-11-16 óta modellként
+  látszanak (képernyőképen ellenőrizve). A villám csak számokkal ellenőrzött (XA_TRACE), játékban nem.
 - ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek
   (BLOCK/MOVINGWALL) is pontosan így viselkednek-e a 0x85854-ben, nincs külön ellenőrizve.
 - Ellenséges jelölőkör színe: az eredeti kód 0x5acb (szürke), a felhasználó videója alapján világos fehérrel rajzoljuk.

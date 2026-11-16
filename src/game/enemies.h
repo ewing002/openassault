@@ -34,6 +34,7 @@ public:
     // is any object of this TYP left in the active lists (main.cpp, 0x57704)? Drives ACTIVATION_WHEN_DESTROYED.
     std::function<bool(const std::string&)> typePresent;
     bool dying(int worldIndex) const { return worldIndex >= 0 && size_t(worldIndex) < byWorld_.size() && byWorld_[size_t(worldIndex)] >= 0 && enemies_[size_t(byWorld_[size_t(worldIndex)])].dState > 0 && enemies_[size_t(byWorld_[size_t(worldIndex)])].dState < 3; }   // long death sequence running (PLUTO)
+    std::vector<Renderer::Extra> extras;   // effect objects for this frame (PLUTO death: FLASH2, FINALFACE)
     bool anyCrashing() const { for (const auto& e : enemies_) if (e.crashing) return true; return false; }
 private:
     enum Cat { Static, Ground, Air };
@@ -130,7 +131,8 @@ private:
     Vec3 lastPlayer_{0, 0, 0}, playerVel_{0, 0, 0};
     Renderer* renderer_ = nullptr; Combat* combat_ = nullptr; CollisionWorld* coll_ = nullptr;
     float unitScale_ = 0.001f;
-    float beamDamage_ = 0;   // IMPERATOR_BEAM DEF cause_damage per original frame (no DEF block sets it)
+    float beamDamage_ = 0;
+    int flash2Model_ = -1, flash2Cls_ = -1, faceModel_ = -1, faceCls_ = -1;   // PLUTO death effect objects   // IMPERATOR_BEAM DEF cause_damage per original frame (no DEF block sets it)
     const World* world_ = nullptr; const TypeDB* types_ = nullptr;
 };
 
