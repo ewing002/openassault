@@ -275,7 +275,7 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   A döntések azonosak a 0x7635c járműrutinéval (útvonal, hazatérés, menekülés ≤ 2000 HP-nál, hátrálás közelről, célpont a
   játékos pontosan); a 8-as jelző itt a „találatkor döntés + ±1000..3000 elfordulás rand%193+64 tickig” (a 0x7635c-ben ez
   a 2-es), a 0x40-es: találatkor ±(500..1500) elfordulás rand%51+200 tickig. Ezen felül: a pók bármely felületen jár,
-  a lábak animációját a 2-es jelző kapcsolja be (0x7623c, 10 láb). A lövés a visszatérés után 0x7c4d0
+  a lábak animációját a 2-es / 4-es jelző kapcsolja be (0x78898 → 0x7623c, lásd lent). A lövés a visszatérés után 0x7c4d0
   (ENEMY_SHOOT_SMALL sablon), ha a rutin nem jelez „nem lő” pontot, és [0x84] ≠ 1.
   Mozgás (0x77f39-től), az objektum szögei: [+0x1c] → a0, a1, a2 szavak (a2 az irány):
   - **Járás** ([0x7c] = 0):
@@ -302,6 +302,14 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     - A helyzet a sebesség·tick értékkel nő, z −= 175·tick, a sebesség képkockánként ·62/64.
     - Egy 10000/16384-nél nagyobb normál-z-jű síkon landol ([0x7c] = 0).
     - Meredekebb síkról a járássebesség kétszeresével pattan le a normál irányában.
+  - **Lábak** (0x78898): a képkocka ([0x94]) a DEF `spider_frame_speed` (ENEM_PAR 7, minden DEF-ben 500) szerint
+    lép: felületen `érték·tick/512` (0x7857c), eséskor és a mennyezetről leváláskor `/0x500`; 60 fölött −60.
+    Ugrás közben áll. Minden frissítéskor a 0x7623c kulcskocka-táblákból kapják a szögeiket a VARIABLE_OFFSET 6, 12,
+    18, 24 (… 30, 36) részek (FussB2, FussA1, FussA2, FussB1, FussB3, FussA3). A 2-es jelző (SPIDER) 4 táblát
+    használ (0x70f00, 0x70f3c, 0x70f78, 0x70fb4), a 4-es (SPIDER360) 6-ot (0x70ff0 … 0x7111c, az első négy
+    ugyanaz). Rekord: 10 bájt `{int képkocka; short alpha, beta, gamma}`, a 0, 5, 30, 35, 60 kockákon, −1 zárja.
+    Két rekord között lineáris, a rövidebb úton (0x73b74), `& 0xfff`. Az értékek ±170 / ±284 (a 360-as hátsó
+    párjánál a beta 113), tehát a láb emelése 15°, lendítése 25°.
   - A portban ez a `spiderMove`: a normált simítja a szögek helyett; a test forgatása = a +z-t a normálba vivő
     legrövidebb forgatás · Rz(irány). A felület feletti magasságot a lerakott helyzetből méri (sugár mentén lefelé, ha
     nincs találat, 0,4).

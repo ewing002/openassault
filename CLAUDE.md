@@ -141,7 +141,8 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   - Megvan: a falon és mennyezeten járás, valamint a leugrás (`spiderMove`, 0x77534).
   - Megvan: csak GROUND objektumon jár, a többi tárgy elfordítja (±12·tick).
   - Megvan: ütközés a mozgó egységekkel (−12·tick); ugyanez a járműveknél is. A játékossal az eredetiben sincs ütközés.
-  - Nincs meg: a lábanimáció (0x7623c).
+  - Megvan: a lábanimáció (0x7623c, `spiderLegs`; a részszögeket a `Renderer::Instance::vars` adja át a pózolásnak).
+    Képernyőképen rögzített képkockákkal ellenőrizve, járás közben még nem.
   - Bizonytalan: hogy az a0, a1 szög pontosan milyen sorrendben forgat.
   - Játékban, képernyőképen még nincs ellenőrizve.
 - A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal

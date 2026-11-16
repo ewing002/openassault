@@ -75,6 +75,7 @@ private:
         float imC = 0; int imSmokeT = 50, imBeamT = 150, imBeamEndT = 300, imEndT = 400; bool beamOn = false;
         int mvState = 0, mvIdx = 0, mvDir = 1;   // MOVINGWALL / BLOCK (0x85854)
         int spFlags = 0; float spSpeed = 0;
+        float spFrame = 0, spFrameSpeed = 0;   // leg animation frame [0x94] (0..60) and DEF spider_frame_speed
         // SPIDER surface walking (0x77534): spUp = smoothed surface normal (its body's up), spUpT = target normal,
         // spH = height of the origin above the surface, spAir = ballistic jump ([0x7c]), spLastZ = height of the
         // last surface it stood on (falls of more than 20 radii destroy it)
@@ -115,6 +116,7 @@ private:
     void marsAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void spiderMove(Enemy& e, float speedRaw, float ticks);
+    static void spiderLegs(const Enemy& e, int16_t* vars, int& nVars);
     // a moving unit (list 0x21c578) within r of p besides self: moving units are out of the collision world
     bool movingUnitNear(const Enemy& self, Vec3 p, float r) const;
     static Mat4 spiderRot(const Enemy& e);

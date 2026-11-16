@@ -19,6 +19,8 @@ struct PoseInput {
     Mat4 billboardLocal;        // rotation that makes a part face the camera (in instance space)
     bool aim = false;           // turret aiming: "turm" parts turn by aimYaw, "rohr" parts pitch by aimPitch (radians)
     float aimYaw = 0, aimPitch = 0;
+    const int16_t* vars = nullptr;   // object angle words (4096 = 360 degrees), indexed by VARIABLE_OFFSET / 2
+    int nVars = 0;
 };
 
 // Orientation of a placed world object (angle[2..4] = alpha/X, beta/Y, gamma/Z; 4096 = 360 degrees).

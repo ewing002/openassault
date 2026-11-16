@@ -21,7 +21,8 @@ public:
         int worldIndex = -1; bool hidden = false;
         float rotorTicks = -1;          // per-instance rotor clock (player helicopter)
         float animTicks = -1;
-        bool aim = false; float aimYaw = 0, aimPitch = 0;   // turret aiming (relative to the hull)           // >= 0: frozen/own animation clock for all parts (wrecks, crashing units)
+        bool aim = false; float aimYaw = 0, aimPitch = 0;   // turret aiming (relative to the hull)
+        int16_t vars[32] = {}; int nVars = 0;   // object angle words ([+0x1c], 3 per VARIABLE_OFFSET/2) set by behaviour code           // >= 0: frozen/own animation clock for all parts (wrecks, crashing units)
     };
     struct Extra { int model; int objClass; Vec3 pos; Mat4 rot; };        // dynamic objects (projectiles)
     struct Sprite { Vec3 pos; float size; int layer; float alpha; };        // additive billboard frames

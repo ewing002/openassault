@@ -364,6 +364,7 @@ void Renderer::addItem(int model, const ObjectType* t, Vec3 pos, float radius, c
     pin.rotorTicks = animTicks >= 0 && rotorTicks < 0 ? animTicks : rotorTicks;
     pin.billboardLocal = rot.rotationTransposed() * camBasis;
     if (inst && inst->aim) { pin.aim = true; pin.aimYaw = inst->aimYaw; pin.aimPitch = inst->aimPitch; }
+    if (inst && inst->nVars > 0) { pin.vars = inst->vars; pin.nVars = inst->nVars; }
     computePose(models[size_t(geo)], t, pin, &partPool_[size_t(it.partOffset)], kMaxParts);
     items_.push_back(it);
 }

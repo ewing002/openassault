@@ -36,6 +36,8 @@ int computePose(const Model& m, const ObjectType* t, const PoseInput& in, Mat4* 
     for (int i = 1; i < n; i++) {
         const ModelPart& p = m.parts[size_t(i)];
         float ang[3] = {0, 0, 0};
+        if (in.vars && p.variableOffset > 0 && p.variableOffset / 2 + 2 < in.nVars)   // e.g. spider legs (0x7623c)
+            for (int k = 0; k < 3; k++) ang[k] = float(in.vars[p.variableOffset / 2 + k]);
         ObjectType::Method method = ObjectType::TranslateRotate;
         if (t) {
             // Animation variables are shared by all parts with the same offset.

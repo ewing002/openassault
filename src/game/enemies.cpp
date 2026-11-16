@@ -182,6 +182,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             // case 0x6d / 0x6e call 0x77534 with DEF speed / rotatespeed, cycle 100 and flags 0xb / 0xc; its
             // decisions match the vehicle routine 0x7635c (spider flag 8 = vehicle flag 2: turn away when hit)
             e.spFlags = b == "SPIDER_ENEMY" ? 0xb : 0xc;
+            e.spFrameSpeed = float(defs.get(bh, "spider_frame_speed", 0));
             e.vSpeed = e.rawSpeed; e.vTurn = std::max(e.rotSpeed, 1.f); e.vCycle = 100; e.vFlags = 2; e.gTargetYaw = wrapAngle(e.homeYaw + kPiF);
         }
         if (e.kind == KPluto) e.flashDmg = float(defs.get("FLASH1", "cause_damage", 3));
@@ -1374,8 +1375,8 @@ void EnemySystem::marsAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
 // a third DEF value (leg frame speed), cycle 100 and flags 0xb / 0xc. Its decisions are those of the
 // vehicle routine 0x7635c (path, return home, flee at <= 2000 HP, back off when close, the player as the
 // exact target, flag 8: a hit forces a decision and turns it by +-1000..3000 for rand%193+64 ticks),
-// so vehicleAI runs it and hands the movement to spiderMove. Flag 2 (leg animation, 0x7623c) is left
-// to the model animation. Always fires.
+// so vehicleAI runs it and hands the movement to spiderMove. Flags 2 / 4 animate the legs (spiderLegs,
+// 0x7623c). Always fires.
 void EnemySystem::spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     if (e.spAir) { spiderMove(e, e.spSpeed, dt * kTick); return; }   // a jump runs to its end
     vehicleAI(e, player, playerAlive, dt);
@@ -1441,6 +1442,12 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
         return b;
     };
     auto anyGround = [&]() { for (const auto& t : touch) if (t.ground) return true; return false; };
+    // leg frame [0x94] += spider_frame_speed * tick / div, wraps above 60: /512 on a surface (0x7857c), /0x500 while
+    // falling (0x785ef) and when dropping off a ceiling (0x783e8); it stands still during a jump
+    auto legStep = [&](float div) {
+        e.spFrame += e.spFrameSpeed * ticks / div;
+        while (e.spFrame > 60.f) e.spFrame -= 60.f;
+    };
     // 0x78665: other objects within half the radius undo the move; the heading target becomes the old one
     // +12 per tick (objects, 0x21c57c) or -12 per tick (friendly buildings 0x21c5a4, units 0x21c578), and no
     // decision is taken for 200 ticks. Trees (0x21c580) are walked through.
@@ -1498,6 +1505,7 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     coll_->touching(e.pos, qr, touch);
     if (!anyGround()) {
         e.pos.z -= 175.f * ticks * unitScale_;
+        legStep(1280.f);
         if (std::fabs(e.pos.z - e.spLastZ) > 20.f * e.radius) {
             if (std::getenv("XA_DEBUG")) std::printf("spider %d fell to death at %.1f %.1f %.1f\n", e.wi, e.pos.x, e.pos.y, e.pos.z);
             combat_->kill(e.wi, e.pos);
@@ -1514,6 +1522,7 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
             e.pos = oldPos - b->n * (dot(oldPos - b->onPlane, b->n) - e.spH);
             e.spVel = b->n * -100.f;                                                    // 0x78454: -100 * normal (gravity wins)
             e.spAir = true;
+            legStep(1280.f);
             if (std::getenv("XA_DEBUG")) std::printf("spider %d drops at %.1f %.1f %.1f\n", e.wi, e.pos.x, e.pos.y, e.pos.z);
             return;
         }
@@ -1522,7 +1531,46 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     e.pos = t->onPlane + t->n * e.spH;
     e.spUpT = t->n;
     e.spLastZ = e.pos.z;
+    legStep(512.f);
     objectBlock(oldPos, oldUpT, oldYawT);
+}
+
+// Spider legs (0x78898 -> 0x7623c): with flag 2 (SPIDER) four, with flag 4 (SPIDER360) six keyframe tables give
+// the angle words of the parts at VARIABLE_OFFSET 6, 12, ... (FussB2, FussA1, FussA2, FussB1, FussB3, FussA3).
+// Records: {frame, alpha, beta, gamma}; between two records the angles are interpolated linearly along the
+// shorter way round (0x73b74), a frame on a record takes it exactly.
+void EnemySystem::spiderLegs(const Enemy& e, int16_t* vars, int& nVars) {
+    struct Key { int f; int16_t a[3]; };
+    static const Key kLegs[10][5] = {
+        {{0, {0, 0, 284}}, {5, {-170, 0, 284}}, {30, {-170, 0, -284}}, {35, {0, 0, -284}}, {60, {0, 0, 284}}},     // 0x70f00
+        {{0, {-170, 0, 284}}, {5, {0, 0, 284}}, {30, {0, 0, -284}}, {35, {-170, 0, -284}}, {60, {-170, 0, 284}}},  // 0x70f3c
+        {{0, {170, 0, -284}}, {5, {0, 0, -284}}, {30, {0, 0, 284}}, {35, {170, 0, 284}}, {60, {170, 0, -284}}},    // 0x70f78
+        {{0, {0, 0, -284}}, {5, {170, 0, -284}}, {30, {170, 0, 284}}, {35, {0, 0, 284}}, {60, {0, 0, -284}}},      // 0x70fb4
+        {{0, {0, 0, 284}}, {5, {-170, 0, 284}}, {30, {-170, 0, -284}}, {35, {0, 0, -284}}, {60, {0, 0, 284}}},     // 0x70ff0
+        {{0, {-170, 0, 284}}, {5, {0, 0, 284}}, {30, {0, 0, -284}}, {35, {-170, 0, -284}}, {60, {-170, 0, 284}}},  // 0x7102c
+        {{0, {170, 0, -284}}, {5, {0, 0, -284}}, {30, {0, 0, 284}}, {35, {170, 0, 284}}, {60, {170, 0, -284}}},    // 0x71068
+        {{0, {0, 0, -284}}, {5, {170, 0, -284}}, {30, {170, 0, 284}}, {35, {0, 0, 284}}, {60, {0, 0, -284}}},      // 0x710a4
+        {{0, {0, 113, -284}}, {5, {0, 0, -284}}, {30, {0, 0, 284}}, {35, {0, 113, 284}}, {60, {0, 113, -284}}},    // 0x710e0
+        {{0, {0, 0, -284}}, {5, {0, -113, -284}}, {30, {0, -113, 284}}, {35, {0, 0, 284}}, {60, {0, 0, -284}}},    // 0x7111c
+    };
+    nVars = 0;
+    int first, count;
+    if (e.spFlags & 2) { first = 0; count = 4; }
+    else if (e.spFlags & 4) { first = 4; count = 6; }
+    else return;
+    const float f = std::clamp(e.spFrame, 0.f, 60.f);
+    for (int l = 0; l < count; l++) {
+        const Key* k = kLegs[first + l];
+        int i = 0;
+        while (i < 3 && f > float(k[i + 1].f)) i++;
+        const float u = (f - float(k[i].f)) / float(k[i + 1].f - k[i].f);
+        for (int c = 0; c < 3; c++) {
+            int d = (int(k[i + 1].a[c]) - int(k[i].a[c])) & 0xfff;
+            if (d > 0x800) d -= 0x1000;
+            vars[3 * (l + 1) + c] = int16_t(int(std::lround(float(k[i].a[c]) + float(d) * u)) & 0xfff);
+        }
+    }
+    nVars = 3 * (count + 1);
 }
 
 // ESEL_ENEMY (dispatcher case 0x68), ESEL_AS_ENEMY (0x69), BARRACUDA_ENEMY (0x72): the shared vehicle
@@ -2185,6 +2233,7 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
                 if ((e.kind == KVehicle || (e.kind >= KBlitz && e.kind <= KBuggy)) && e.landModel >= 0) in->model = e.inWater && e.waterModel >= 0 ? e.waterModel : e.landModel;
                 in->rot = (e.kind == KSpider || (e.kind == KVehicle && !(e.vFlags & 8))) ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : (e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw)) * Mat4::rotZ(faceFlip(e));
             } else if (e.cat == Static) in->pos = e.pos;
+            if (e.kind == KSpider) spiderLegs(e, in->vars, in->nVars);
             if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - modelYaw); in->aimPitch = e.aimPitch; }
         }
 
