@@ -866,6 +866,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     std::string missionStatus;
     struct Banner { std::string text; float time = 0; bool big = false; };
     Banner banner, goalBanner, pickupMsg;
+    std::string tickerText; float tickerStart = 0;   // mission text ticker (0x1a28a0, start 0x21be24)
     std::string speakQueued;                      // speech requested by callbacks (played in the frame loop)
     std::vector<char> startAlive;                // per world object: alive when the current mission began
     // Mission area ([BORDER] *.BRD). RE 0x3dd3f: outside the area a "RETURN TO MISSION AREA!" warning
@@ -1336,7 +1337,13 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     auto startMissionIntro = [&]() {
         bool scriptedRun = (opt.flySeconds > 0 || opt.haveCam) && opt.briefShot < 0;
         if (!scriptedRun) briefing.start(mission, fs, lv, r.unitScale);
-        goalBanner = {mission.scrollText >= 0 ? missionText.get(mission.scrollText) : "", 8.f, false};
+        // 0x35be3: [SCROLLTEXT] n puts MISSION.CHR text n (if shorter than 128 characters) into the ticker at the
+        // bottom of the screen and restarts it; without it the previous text keeps running
+        if (mission.scrollText >= 0) {
+            std::string st = missionText.get(mission.scrollText);
+            for (auto& ch : st) if (ch == '\n' || ch == '\r' || ch == '\t') ch = ' ';
+            if (st.size() < 128) { tickerText = st; tickerStart = -1; }   // started on the next frame
+        }
     };
     if (playerInst) startMissionIntro();
 
@@ -1988,6 +1995,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                     }
                 }
                 accumulator -= step; simTime += step;
+                if (tickerStart < 0) tickerStart = simTime;              // the ticker starts with the flight
             }
             combat.setGunSound(gun && heli.rotorSpeed > 0.5f);
             audio.setVoice(rotorVoice, 0.15f + 0.5f * heli.rotorSpeed, 0.6f + 0.5f * heli.rotorSpeed);
@@ -2337,10 +2345,15 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (!hs.leadValid) leadSmooth = {1e9f, 0, 0};
             hud2d.build(hud, hs, w, h);
             const uint8_t yellow[4] = {255, 220, 90, 240};
-            if (goalBanner.time > 0 && !goalBanner.text.empty()) {
-                auto lines = text.wrap(text.small, goalBanner.text, 420.f);
-                float y = 380.f;
-                for (const auto& ln : lines) { text.draw(hud, text.small, ln, 320.f - text.width(text.small, ln) / 2, y, yellow); y += 17.f; }
+            // 0x41d78: the ticker runs right to left at 1 pixel per tick in the strip x 6..633, y 459 (17 high) and
+            // starts again once the whole text has left the strip
+            if (!tickerText.empty()) {
+                if (tickerStart < 0) tickerStart = simTime;   // (no simulation step yet)
+                const float tw = text.width(text.small, tickerText);
+                float el = (simTime - tickerStart) * 60.f;
+                if (el > tw + 627.f) { tickerStart = simTime; el = 0; }
+                const uint8_t tick[4] = {200, 240, 210, 255};
+                text.drawClipped(hud, text.small, tickerText, 6.f + 627.f - el, 460.f, tick, 6.f, 633.f);
             }
             if (combat.incomingMissile() && int(simTime * 4) % 2 == 0) { const std::string im = ingameText.get(13); const uint8_t red2[4] = {255, 80, 60, 255}; text.draw(hud, text.big, im, 320.f - text.width(text.big, im) / 2, 120.f, red2); }
             if (outsideTicks > 180.f) {

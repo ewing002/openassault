@@ -78,6 +78,19 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
     static const std::set<std::string> turrets = {"G_TURM", "R_TURM", "BUILDING_ENEMY", "ADLER_ENEMY", "IMPERATOR_ENEMY", "TERROR_GOD_ENEMY"};
     const auto& objs = world.objects();
     byWorld_.assign(objs.size(), -1);
+    // model of a TYP by name: the model list's entry for that class, else the one its template object
+    // (NOSCAPE set) uses - look-only types like WATER_BLITZ have no model entry of their own
+    auto modelOfType = [&](const std::string& name) {
+        for (size_t k = 0; k < types.size(); k++) {
+            if (types.get(k)->name != name) continue;
+            int m = combat.findModelForClass(int(k));
+            if (m >= 0) return m;
+            for (size_t j = 0; j < objs.size(); j++)
+                if (int(objs[j].objClass) == int(k)) if (const Renderer::Instance* in = renderer.instanceForWorldObject(int(j))) return in->model;
+            return -1;
+        }
+        return -1;
+    };
     for (size_t i = 0; i < objs.size(); i++) {
         const ObjectType* t = types.get(objs[i].objClass);
         if (!t || isTemplateSet(objs[i].set)) continue;
@@ -182,12 +195,15 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             else { e.vSpeed = 175; e.vTurn = 6; e.vCycle = -1; e.vFlags = b == "ESEL_AS_ENEMY" ? 4 : 0; }
             e.armed = false; e.gTargetYaw = wrapAngle(e.homeYaw + kPiF);
             // WATER_TYP: the look in water (0x770c2), not for boats
-            if (!(e.vFlags & 8) && !t->waterTyp.empty()) {
-                for (size_t k = 0; k < types.size(); k++)
-                    if (types.get(k)->name == t->waterTyp) { e.waterModel = combat.findModelForClass(int(k)); break; }
-            }
+            if (!(e.vFlags & 8) && !t->waterTyp.empty()) e.waterModel = modelOfType(t->waterTyp);
             if (Renderer::Instance* in = renderer.instanceForWorldObject(int(i))) e.landModel = in->model;
             if (std::getenv("XA_DEBUG")) std::printf("vehicle %d %s water typ '%s' model %d\n", int(i), t->name.c_str(), t->waterTyp.c_str(), e.waterModel);
+        }
+        if (e.kind >= KBlitz && e.kind <= KBuggy) {
+            // 0x7abb4: in WATER they take their WATER_TYP look; without one water blocks them
+            if (!t->waterTyp.empty()) e.waterModel = modelOfType(t->waterTyp);
+            if (Renderer::Instance* in = renderer.instanceForWorldObject(int(i))) e.landModel = in->model;
+            if (std::getenv("XA_DEBUG") && !t->waterTyp.empty() && e.waterModel < 0) std::printf("ground unit %d: no model for %s\n", int(i), t->waterTyp.c_str());
         }
         if (e.kind == KDeathstorm) {
             e.pGood = float(defs.get(bh, "tank_good_r", 100000)) * unitScale_;
@@ -378,7 +394,7 @@ void EnemySystem::setActive(int wi, bool active) {
     e.shotTimer = e.salvoPause * 0.5f;
     if (e.kind == KVehicle || e.kind == KSpider) { e.gTargetYaw = e.yaw; e.rocketCnt = 0; e.bobPhase = 0; }
     if (e.kind == KSpider) { e.spAir = false; e.spUp = e.spUpT = e.spHome; e.spVel = {}; e.spLastZ = e.home.z; }
-    if (e.kind == KVehicle) {
+    if (e.kind == KVehicle || (e.kind >= KBlitz && e.kind <= KBuggy)) {
         e.spUp = e.spUpT = {0, 0, 1}; e.spLastZ = e.home.z; e.inWater = false;
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(wi); in && e.landModel >= 0) in->model = e.landModel;
     }
@@ -771,6 +787,19 @@ void EnemySystem::groundAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     Vec3 a = e.pos + Vec3{0, 0, 3.f}, b = next + Vec3{0, 0, 3.f} + dir * (e.radius * 0.7f);
     Vec3 hp; int owner = -1;
     if (coll_->raycast(a, b, hp, owner)) { e.collided = true; return; }
+    // 0x7abb4: touching WATER - a unit with a WATER_TYP look switches to it (and drives on the river bed),
+    // one without is blocked like by an object (0x807e1)
+    {
+        float w = coll_->surfaceBelow(next + Vec3{0, 0, e.radius}, CollisionWorld::KWater, nullptr);
+        float g = coll_->surfaceBelow(next + Vec3{0, 0, 5.f}, CollisionWorld::KGround, nullptr);
+        bool wet = w > -1e8f && w >= (g > -1e8f ? g : next.z - e.groundOffset);
+        if (wet && e.waterModel < 0) {
+            if (std::getenv("XA_DEBUG") && !e.collided) std::printf("ground unit %d kind %d stops at water %.0f %.0f z %.1f (water %.1f ground %.1f any %.1f)\n", e.wi, int(e.kind), next.x, next.y, next.z, w, g, coll_->groundBelow(next + Vec3{0, 0, 5.f}));
+            e.collided = true; return;
+        }
+        if (wet != e.inWater && std::getenv("XA_DEBUG")) std::printf("ground unit %d kind %d %s water at %.0f %.0f\n", e.wi, int(e.kind), wet ? "enters" : "leaves", next.x, next.y);
+        e.inWater = wet;
+    }
     e.pos = next;
 }
 
@@ -2071,7 +2100,7 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         }
         if (e.cat == Ground && e.moving && e.kind != KSpider) {
             // probe from just above the unit so bridges and overhangs are not taken as ground
-            const bool landVehicle = e.kind == KVehicle && !(e.vFlags & 8);   // only GROUND objects carry it (0x21c568)
+            const bool landVehicle = (e.kind == KVehicle && !(e.vFlags & 8)) || (e.kind >= KBlitz && e.kind <= KBuggy);   // only GROUND objects carry it (0x21c568, 0x7ac34)
             float g = !e.groundSnap ? -1e9f : landVehicle ? coll_->surfaceBelow(e.pos + Vec3{0, 0, 5}, CollisionWorld::KGround, nullptr)
                                                           : coll_->groundBelow(e.pos + Vec3{0, 0, 5});
             if (g > -1e8f) e.pos.z = g + e.groundOffset + e.bobZ;
@@ -2125,7 +2154,7 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) {
             if (e.moving) {
                 in->pos = e.pos;
-                if (e.kind == KVehicle && e.landModel >= 0) in->model = e.inWater && e.waterModel >= 0 ? e.waterModel : e.landModel;
+                if ((e.kind == KVehicle || (e.kind >= KBlitz && e.kind <= KBuggy)) && e.landModel >= 0) in->model = e.inWater && e.waterModel >= 0 ? e.waterModel : e.landModel;
                 in->rot = (e.kind == KSpider || (e.kind == KVehicle && !(e.vFlags & 8))) ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : (e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw)) * Mat4::rotZ(faceFlip(e));
             } else if (e.cat == Static) in->pos = e.pos;
             if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - modelYaw); in->aimPitch = e.aimPitch; }

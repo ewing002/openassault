@@ -215,6 +215,15 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     (4×4096). Szabad úton 0x7d448 fordul a célra (clamp(diff, ±16r)·r/512, r = clamp(rotatespeed·tick, 2, 480)); oldalt
     akadály → elfordul tőle, előre akadály → fél sebesség, a szabad oldal felé fordul (fordulás rotatespeed·tick/div, div 32-ről
     ugyanazon esetben felére csökken). Ütközéskor (0x7afb8) a mozgás visszavonva, következő képkockán véletlen irányba fordul.
+  - Lépésenként (0x8077e): tárgyütközés (0x7afb8), GROUND-talaj és meredekség (0x7ac34, 15000), küldetésterület (0x7ab7c),
+    majd víz (0x7abb4).
+    - A víz a WATER lista (0x21c56c): valódi poligonérintés, az e108a 2-es eredménye (az 1-es csak befoglaló doboz).
+    - Ha a típusnak van WATER_TYP-modellje ([AI+0x9c] ≠ −1), átvált rá, és mehet tovább (a mederben). Ha nincs, a lépés
+      ütközésnek számít.
+    - Az L1-en majdnem minden BLITZ/PANTHER/BUGGY-típusnak van vízi modellje (WATER_BLITZ, WATER_PANTHER, WATER_BUGGY),
+      ezek átkelnek a folyón. Az L5/L6 WATER_BLITZ2-jének nincs típusa, ezek megállnak a víznél.
+    - A port: a talaj csak GROUND (a vízfelszín nem). A vízi modellt a sablonobjektumból veszi, ha a modellek közt nincs
+      ilyen osztályú.
   - Sebesség: a kívánt sebesség felé tengelyenként accelerate (gyorsítás) ill. brake (lassítás) · tick/60 lépéssel (0x7bb0c).
 * BLITZ: 8 megközelítés tank_good_r-ig → 2 áll tank_shoot_t tickig → 0x10 megfordul és elhajt 1000 tickig vagy
   good_r + tank_escape_ofset távolságig → 8. Találatkor hit_reaction %-kal 0x10 (távolság + escape_ofset). Lövés: útvonalon,
@@ -465,7 +474,17 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
 - **Fejléc-kulcsszavak:**
   - [DONOTSAVEGAME]: ehhez a küldetéshez nincs mentés.
   - [NOMISSIONBORDER]: nincs küldetésterület-határ.
-  - [SHOWMISSIONTEXTALWAYS].
+  - [SHOWMISSIONTEXTALWAYS] (0x253ce6).
+  - [SCROLLTEXT] n (0x5293f → 0x21be70): futó szöveg a képernyő alján.
+    - Küldetés indulásakor (0x35be3) a MISSION.CHR n. szövege, ha 128 karakternél rövidebb, a 0x1a28a0 pufferbe
+      kerül, az indulási idő a 0x21be24-be. Ha nincs [SCROLLTEXT], az előző szöveg fut tovább. A puffert a pálya
+      indításakor törli (0x2fc65).
+    - Rajzolás (0x41d78), ha nincs szünet és eligazítás: kivágott sáv x = 6, y = 459, 627×17 pixelben (lores: 5, 191,
+      313×8). A szöveg az x = 627 − eltelt tick helyen áll a sávban, tehát tickenként 1 pixellel fut balra.
+    - Amikor az eltelt idő meghaladja a hossz·betűszélesség + 627 értéket, újraindul.
+    - A betűkészlet 0x1ec3d8; a port az S_HIGH-t használja (200, 240, 210) színnel.
+    - A HI.RLE alsó zöld sávján fut. Széles képernyőn a port a két alsó panelfél közti rést a sáv középső darabjával
+      tölti ki.
   - [SCALESPEED] HELI|TANK FORWARD|ROTATE|SLIDE|HEIGHT %: a mozgási sebességek szorzói (0x21bda4…, alapérték 100, csak területváltáskor áll vissza). Az L1 és L6 helis küldetései 115%-os fordulást adnak.
 - **DESTROYED feltétel (0x57704):** akkor teljesül, ha az aktív listákban nem maradt élő objektum az adott típusból. Ez akkor is igaz, ha az adott nehézség ellenségfájljában nincs ilyen objektum (pl. L1 MISS_04 e-PANTHER-04-4).
 - **\*_WHEN_DESTROYED események:**

@@ -121,6 +121,15 @@ void Hud::build(std::vector<Renderer::HudQuad>& out, const State& st, int w, int
     blit(out, panel_, 190, 100, 450, 310, 190, 100, Center, w, h);
     blit(out, panel_, 0, 340, 320, 480, 0, 340, Left, w, h);
     blit(out, panel_, 320, 340, 640, 480, 320, 340, Right, w, h);
+    // wider than 4:3: the two bottom halves leave a gap; the strip the mission ticker runs in (y 454..478 in
+    // 640x480) is continuous in the original, so its middle piece is stretched across the gap
+    if (panel_.tex >= 0 && float(w) > float(h) * 4.f / 3.f + 1.f) {
+        const float x0 = 320.f * s, x1 = float(w) - 320.f * s;
+        Renderer::HudQuad q{x0, 454.f * s, x1, 478.f * s, {255, 255, 255, 255}};
+        q.font = panel_.tex;
+        q.u0 = 300.f / float(panel_.w); q.u1 = 340.f / float(panel_.w); q.v0 = 454.f / float(panel_.h); q.v1 = 478.f / float(panel_.h);
+        out.push_back(q);
+    }
     frame_++;
     // shield bar (RE 0x3edb8): width = img_w * shield / 9900 at (275,10); blinks while immortal
     if (shield_.tex >= 0 && !(st.shieldBlink && (frame_ & 32))) {
