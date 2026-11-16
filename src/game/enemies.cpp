@@ -336,35 +336,13 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         l.last = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
         loops_.push_back(l);
     }
-    // Height of each ground unit's origin above the terrain. All units are taken out of the
-    // collision world while measuring: alternative enemy sets place twins at the same spot,
-    // whose roofs would otherwise count as ground (moving units then sank into the terrain).
-    for (const Enemy& e : enemies_) if (e.cat == Ground) coll.setOwnerEnabled(e.wi, false);
-    for (Enemy& e : enemies_) {
-        if (e.cat != Ground || e.kind == KMover) continue;
-        float g = coll.groundBelow(e.home + Vec3{0, 0, 30});
-        e.groundSnap = g > -1e8f && g <= e.home.z + 1.f;      // boats / units under bridges keep their height
-        e.groundOffset = e.groundSnap ? std::min(e.home.z - g, 10.f) : 0.f;
-        e.waterZ = g > -1e8f ? g : e.home.z;
-        if (std::getenv("XA_DEBUG")) std::printf("ground unit %d offset %.2f (z %.1f ground %.1f)\n", e.wi, e.groundOffset, e.home.z, g);
-    }
-    // spiders stand on any surface: the one below their feet (along the placed body's -z) gives the
-    // height of the origin above it
     for (Enemy& e : enemies_) {
         if (e.kind != KSpider) continue;
-        coll.setOwnerEnabled(e.wi, false);
         Vec3 up = normalize(e.baseRot.transformPoint({0, 0, 1}));
         if (dot(up, up) < 0.5f) up = {0, 0, 1};
-        Vec3 hit; int owner = -1;
-        e.spH = 0.4f;
-        if (coll.raycast(e.home + up * 0.5f, e.home - up * (e.radius * 2.f + 2.f), hit, owner)) e.spH = std::clamp(dot(e.home - hit, up), 0.05f, e.radius);
-        e.spHome = e.spUp = e.spUpT = up; e.spLastZ = e.home.z;
-        if (std::getenv("XA_DEBUG")) {
-            Vec3 h2; int o2; bool above = coll.raycast(e.home, e.home + Vec3{0, 0, 100}, h2, o2);
-            std::printf("spider %d up %.2f %.2f %.2f height %.2f radius %.2f ground %.2f above %.2f\n", e.wi, up.x, up.y, up.z, e.spH, e.radius,
-                        e.home.z - coll.groundBelow(e.home + Vec3{0, 0, 0.5f}), above ? h2.z - e.home.z : -1.f);
-        }
+        e.spH = 0.4f; e.spHome = e.spUp = e.spUpT = up; e.spLastZ = e.home.z;
     }
+    measureGround();
     for (const Enemy& e : enemies_) if (e.cat == Ground || e.kind == KSpider) coll.setOwnerEnabled(e.wi, true);
     // Turrets built into the rock (e.g. inside the hidden base, behind its door) have solid
     // terrain above them; they are left off the radar and the target lists.
@@ -1571,6 +1549,38 @@ void EnemySystem::spiderLegs(const Enemy& e, int16_t* vars, int& nVars) {
         }
     }
     nVars = 3 * (count + 1);
+}
+
+void EnemySystem::measureGround() {
+    if (!coll_) return;
+    CollisionWorld& coll = *coll_;
+    // All units are taken out of the collision world while measuring: alternative enemy sets place twins at
+    // the same spot, whose roofs would otherwise count as ground (moving units then sank into the terrain).
+    std::vector<std::pair<int, bool>> was;
+    for (const Enemy& e : enemies_)
+        if (e.cat == Ground || e.kind == KSpider) { was.push_back({e.wi, coll.ownerEnabled(e.wi)}); coll.setOwnerEnabled(e.wi, false); }
+    for (Enemy& e : enemies_) {
+        if (e.groundMeasured || e.moving) continue;
+        if (e.kind == KSpider) {
+            // spiders stand on any surface: the one below their feet (along the placed body's -z)
+            const Vec3 up = e.spHome;
+            Vec3 hit; int owner = -1;
+            if (coll.raycast(e.home + up * 0.5f, e.home - up * (e.radius * 2.f + 2.f), hit, owner)) {
+                e.spH = std::clamp(dot(e.home - hit, up), 0.05f, e.radius);
+                e.groundMeasured = true;
+            }
+            if (std::getenv("XA_DEBUG")) std::printf("spider %d up %.2f %.2f %.2f height %.2f radius %.2f found %d\n", e.wi, up.x, up.y, up.z, e.spH, e.radius, int(e.groundMeasured));
+            continue;
+        }
+        if (e.cat != Ground || e.kind == KMover) continue;
+        float g = coll.groundBelow(e.home + Vec3{0, 0, 30});
+        e.groundMeasured = g > -1e8f;
+        e.groundSnap = g > -1e8f && g <= e.home.z + 1.f;      // boats / units under bridges keep their height
+        e.groundOffset = e.groundSnap ? std::min(e.home.z - g, 10.f) : 0.f;
+        e.waterZ = g > -1e8f ? g : e.home.z;
+        if (std::getenv("XA_DEBUG")) std::printf("ground unit %d offset %.2f (z %.1f ground %.1f)\n", e.wi, e.groundOffset, e.home.z, g);
+    }
+    for (auto [wi, en] : was) coll.setOwnerEnabled(wi, en);
 }
 
 // ESEL_ENEMY (dispatcher case 0x68), ESEL_AS_ENEMY (0x69), BARRACUDA_ENEMY (0x72): the shared vehicle

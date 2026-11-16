@@ -959,6 +959,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         }
         ceilingZ = t->hasMaxHeight ? t->maxHeight * r.unitScale : 1e9f;
         std::printf("Scape %s (%zu sets, ceiling %.0f)\n", t->name.c_str(), on.size(), ceilingZ);
+        enemies.measureGround();   // units of the area that just became solid
     };
     auto applyScapeByName = [&](const std::string& n) {
         std::string un = upperS(n);
@@ -1859,6 +1860,11 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         if (g.fired || !gt || gt->activateWhenDestroyed.empty()) continue;
                         MissionFile::Cond c; c.kind = MissionFile::Cond::Destroyed; c.typ = gt->activateWhenDestroyed;
                         if (evalCond(c)) { g.fired = true; applyScape(g.type); }
+                    }
+                    if (static const char* hp = std::getenv("XA_HELIPOS"); hp && !briefing.active() && !endScreen) {   // testing: start at x,y,z
+                        static bool done = false; float x, y, z;
+                        if (!done && std::sscanf(hp, "%f,%f,%f", &x, &y, &z) == 3) { heli.pos = {x, y, z}; heli.vel = {}; heli.landed = false; }
+                        done = true;
                     }
                     static const char* autoGoal = std::getenv("XA_AUTOGOAL");      // testing: solve the goals of every mission
                     static float autoT = 0;

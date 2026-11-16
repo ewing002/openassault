@@ -125,6 +125,11 @@ Linuxon Xvfb-vel: `Xvfb :96 &`, `DISPLAY=:96 SDL_AUDIODRIVER=dummy ./openassault
 - `XA_WATCH=<világindex>` a kamerát egy objektumra állítja (eltolás: `XA_WATCHOFS=x,y,z`). Az `XA_WATCHSIDE=1`
   oldalról mutatja, így a mozgás iránya a képernyőn jobbra esik.
 - `XA_NEAR=x,y,r` kilistázja a pont körüli világobjektumokat (típus, viselkedés, készlet, szögek, kiengedés).
+- `XA_HELIPOS=x,y,z` az eligazítás után egyszer a megadott pontra teszi a helikoptert (pl. egy küldetés
+  célpontjai mellé, hogy azok aktiválódjanak).
+- A földi egységek talaj feletti magassága (`EnemySystem::measureGround`) csak az aktuális terület tájkészletein
+  mérhető, ezért minden tájváltás (SCAPESWITCH) után újra lefut a még álló, még nem mért egységekre. Korábban a
+  SWITCH_TO_seg2-es küldetések (pl. L1 MISS_97) egységei mérés nélkül maradtak, és nem követték a terepet.
 - Windows-exe próbája Linuxon: `wine openassault.exe --game . ...` (ugyanazokkal a kapcsolókkal).
 
 ## Kész funkciók (a 13 lépéses ütemterv + extrák)

@@ -51,6 +51,7 @@ private:
         float speed = 0, turn = 0, goodR = 60, activation = 250, pathActivation = 600, shootRange = 220;
         int salvo = 1, salvoLeft = 0; float salvoPause = 3, shotTimer = 0, shotSpeed = 60; bool rockets = false; float shotDamage = 300; float anim = 0, animRate = 1; bool groundSnap = true, enclosed = false;
         float circle = 0, hover = 15, groundOffset = 0;
+        bool groundMeasured = false;   // groundSnap / groundOffset (spiders: spH) come from a surface actually found
         bool hasTurret = false; float aimYaw = 0, aimPitch = 0, turretSpeed = 1.2f;   // world yaw / pitch of the gun
         float pitch = 0, strafeDir = 1, strafeT = 0; Vec3 drift;
         WState ws = WNone; float wTimer = 0, wTarget = 0, wDir = 1; int wCount = 0; bool wasHit = false;
@@ -117,6 +118,12 @@ private:
     void spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void spiderMove(Enemy& e, float speedRaw, float ticks);
     static void spiderLegs(const Enemy& e, int16_t* vars, int& nVars);
+public:
+    // Measures the height of ground units / spiders above the surface they were placed on. Only the landscape
+    // sets of the current area are solid, so main calls it again after every scape switch; units already
+    // moving and units measured before keep their values.
+    void measureGround();
+private:
     // a moving unit (list 0x21c578) within r of p besides self: moving units are out of the collision world
     bool movingUnitNear(const Enemy& self, Vec3 p, float r) const;
     static Mat4 spiderRot(const Enemy& e);

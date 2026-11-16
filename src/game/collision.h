@@ -33,6 +33,7 @@ public:
     float surfaceBelow(Vec3 from, int kind, Vec3* normal) const;
     // Destroyed objects stop colliding.
     void setOwnerEnabled(int owner, bool enabled);
+    bool ownerEnabled(int owner) const { return owner < 0 || size_t(owner) >= ownerDisabled_.size() || !ownerDisabled_[size_t(owner)]; }
     size_t triangleCount() const { return tris_.size(); }
     // Moving walls / blocks: shift all triangles of an owner (re-bucketed in the grid).
     void moveOwner(int owner, Vec3 delta);
