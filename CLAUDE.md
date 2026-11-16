@@ -154,7 +154,10 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
     `XA_VEH=1` nyomkövetés mutatja ezeket.
 - IMPERATOR sugara: a sebzés az IMPERATOR_BEAM DEF `cause_damage` értéke. Ilyen blokk nincs, így 0, mint az eredeti
   friss indításkor; a felhasználó így döntött 2026-11-16-án. Az eredetiben pályák között a memóriában maradt érték
-  sebezhetett. A sugár csak akkor él, ha a csőtől a játékosig szabad a rálátás; a hang (0x17) nincs meg.
+  sebezhetett. A sugár csak akkor él, ha a csőtől a játékosig szabad a rálátás. Érintéskor a BMBLITZ.WAV szól (0x17), játékban még
+  nem hallottuk.
+- ROTATE_PART (rotorok, radarok) forgásiránya: a szögjavítás után tükrözött lehet. Szándékosan nincs átírva, mert az
+  eredetivel nem összevethető, és a póz kódját a tornyok célzása is használja.
 - PLUTO (L6 anyahajó): a halálsor mentőkabinjai (FLASH2 = ESCAPEPOD) és FINALFACE darabjai 2026-11-16 óta modellként
   látszanak (képernyőképen ellenőrizve). A villám csak számokkal ellenőrzött (XA_TRACE), játékban nem.
 - ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek

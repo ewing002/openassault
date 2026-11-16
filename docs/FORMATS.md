@@ -416,7 +416,9 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     cső helyére és szögével. Csak akkor, ha a csőtől a játékosig nincs útban baráti épület (0x21c5a4), egység
     (0x21c578) vagy talaj (0x21c568), ezt 0x7a714 ellenőrzi.
   - Sebzés (0x8ea6f): képkockánként egyszer a játékos gömbjét az effektlistával ütközteti (0xe119e). Találatkor
-    0x56e28 a találat típusának `cause_damage` DEF-értékét (0x1ece74 + 33·4) vonja le, és megszólal a 0x17-es hang.
+    0x56e28 a találat típusának `cause_damage` DEF-értékét (0x1ece74 + 33·4) vonja le, és megszólal a 0x17-es hang
+    (0x571cc). A hangazonosító a 0x180608-as, 32 bájtos névtábla indexe: 0x17 = BMBLITZ.WAV. Ha az azonosító már
+    szól egy slotban, csak a helye frissül, így érintés közben folyamatosan szól.
   - IMPERATOR_BEAM DEF-blokk egyik DEF-fájlban sincs. A TYP-rekord DEF-mezőit sem a TYP-, sem a DEF-betöltő nem
     nullázza (csak a meglévő kulcsokat írja, 0x4d6e6), így friss indításkor 0: a sugár nem sebez. A port ezt követi
     (DEF-érték, ha nincs, 0).

@@ -1878,7 +1878,10 @@ void EnemySystem::imperatorAI(Enemy& e, Vec3 player, bool playerAlive, float dt)
         for (float t = 0; t < sl; t += 6.f) combat_->firePuff(mz + seg * (t / std::max(sl, 1e-3f)), 1.5f);
         float tproj = std::clamp(dot(player - mz, seg) / std::max(sl * sl, 1e-3f), 0.f, 1.f);
         Vec3 closest = mz + seg * tproj, off = player - closest;
-        if (dot(off, off) < 5.f * 5.f) combat_->damagePlayer(beamDamage_ * ticks / kOrigFrame);
+        if (dot(off, off) < 5.f * 5.f) {
+            combat_->damagePlayer(beamDamage_ * ticks / kOrigFrame);
+            beamTouch_ = true; beamTouchAt_ = player;           // 0x8eade: sound 0x17 (BMBLITZ.WAV) at the hit
+        }
     }
     if (e.imC > float(e.imEndT)) e.imC = 0;
 }
@@ -1915,6 +1918,10 @@ void EnemySystem::moverAI(Enemy& e, Vec3 player, float dt) {
 }
 
 void EnemySystem::sounds(Audio& audio, Vec3 listener, float dt, bool on) {
+    // 0x571cc: a sound id already in a slot only moves, so the beam hit sound runs on while the player touches it
+    if (on && beamTouch_) {
+        if (!beamVoice_ || !audio.playing(beamVoice_)) beamVoice_ = audio.playAt(audio.sound("BMBLITZ.WAV"), beamTouchAt_, 1.f);
+    }
     // 0x39757: units within the view range (per axis) whose sound is set; at most 16 loops run (0x571cc)
     const float range = 450.f;
     int running = 0;
@@ -1950,6 +1957,7 @@ bool EnemySystem::hiddenFromPlayer(const Enemy& e) const {
 
 void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
     extras.clear();
+    beamTouch_ = false;
     if (dt > 0) { Vec3 v = (player - lastPlayer_) * (1.f / dt); if (dot(v, v) < 1e6f) playerVel_ = playerVel_ + (v - playerVel_) * std::min(1.f, dt * 15.f); }
     lastPlayer_ = player;
     static const char* trace = std::getenv("XA_TRACE");          // testing: XA_TRACE=worldIndex prints that unit once per second
