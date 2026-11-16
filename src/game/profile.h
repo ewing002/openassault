@@ -41,9 +41,12 @@ struct HiScore { std::string name; int score = 0, diff = 0; };
 // Remappable controls (Options > Controls Setup > ADJUST CONTROLS, GFX.CHR 17..36).
 // Two keys per function; values are SDL scancodes, mouse buttons are kMouse + button, 0 = none.
 enum Control { CForward, CBackward, CTurnLeft, CTurnRight, CUp, CDown, CDriftLeft, CDriftRight,
-               CFire, CChangeWeapon, CRocket, CSmartBomb, CThunderbolt, CCockpit, CControlCount };
+               CFire, CChangeWeapon, CRocket, CSmartBomb, CThunderbolt, CCockpit, CLock1, CLock2, CControlCount };
 constexpr int kMouse = 1000;
-constexpr int kControlText[CControlCount] = {20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 36};
+constexpr int kControlText[CControlCount] = {20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32, 33, 36, 34, 291};
+// menu order of the original list (Lock Target No. 1 / 2 come before Cockpit/External); appended to the enum so
+// saved KEY<n> / PAD<n> lines keep their meaning
+constexpr int kControlOrder[CControlCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 13};
 void defaultControls(int keys[CControlCount][2]);
 void defaultPad(int pad[CControlCount]);
 // analog sticks: forward/back, turn, drift, height; value = SDL axis * 2 + inverted, -1 = none

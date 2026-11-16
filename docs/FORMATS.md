@@ -538,6 +538,25 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
 - Kijelölt cél: TARGET.DAT (sárga kör + kereszt) + energiacsík a bal oldalán: szürke 0x8410 keret 7x30 a sprite
   bal széle - 8-tól, sárga 0xffe0 töltés 5 széles, energia*28 magas, alulról. Vorhalt: VORHLT.DAT, 1/10 tick
   simítással. HAIRCR.DAT be van töltve, de soha nincs kirajzolva.
+- Célkiválasztás (0x3ad1b, 0x3b09e, 0x53914):
+  - A kijelölt cél (0x253800) az objektum 0xed-bájtjának 4-es bitjében él (0x3b5de beállítja, 0x3b5aa minden
+    objektumon törli). Billentyű nélkül nem változik, és induláskor nincs kijelölt cél.
+  - Billentyűk (GFX.CHR 34, 291): „Lock Target No. 1” (0x253760, alapból 0x10d) → 0x253cc0; „Lock Target No. 2”
+    (0x25375c, alapból „q”) → 0x253cc2 (0x31d87).
+  - Jelöltek (0x20dbc8 lista, számláló 0x2537fc, csak billentyűnyomáskor épül), a 0x21c57c objektumlistából:
+    - tengelyenként a jármű látótávolságán belül (0x253620[jármű], F7/F8 ±25000), életereje > 0;
+    - a képernyőn, a középponttól (0x253648 / 0x25364c) 128 pixelen (0x253604) belül;
+    - nem takarja semmi (0xe6bb9, mélységpróba sugár·1,25-tel);
+    - nem SHIELD_ENEMY, és nincs 0x10-es TYP-jelzője.
+    - Minden jelölthöz eltárolja a távolságát is.
+  - No. 1 (0x3b16b): a képernyő közepéhez legközelebbi jelölt, a jelenlegi kivételével. Ha előtte léptetés volt
+    (0x1930fc = 1), előbb törli a célt.
+  - No. 2 (0x3b265): a jelenleginél távolabbi jelöltek közül a legközelebbi; ha nincs ilyen, a legközelebbi. Ha az
+    előző lenyomás óta 40 ticknél több telt el (0x253844), vagy előtte No. 1 volt, a legközelebbinél kezdi újra.
+  - A cél elpusztul (0x72a8a): törlődik, és No. 2 fut. Kikerül a látótávolság-dobozból: No. 1 fut.
+  - Ha nem talál célt, egy „nincs cél” hangot ad (0x21ae28).
+  - A portban a takarást sugárvetés vizsgálja. A jelöltek a jelölt ellenségek. A képernyőkör sugara magasság·128/480,
+    a látótávolság a köd vége (r.fogFar). Billentyűk: G / középső egérgomb / R3 és H / L3.
 - Kontroller rezgés (OpenAssault): Options > Rumble Off/Low/High (OPENASSAULT.CFG RUMBLE 0..2, 0 / 50 / 100 %).
   Gépágyú (heli 0.12/60 ms, tank 0.3/120 ms), rakéta 0.4/150 ms, smart bomb / thunderbolt 0.8/400 ms, találat a
   sebzéssel arányosan, lezuhanás 1.0/700 ms, közeli robbanás távolsággal és mérettel csökkenő. Gyengébb impulzus

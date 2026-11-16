@@ -84,6 +84,7 @@ static void usage() {
               "Helicopter: W/S forward/back, A/D strafe, mouse or arrows turn, Space/E up, Ctrl/Q down, Shift boost\n"
               "Fire: left mouse / F = weapon, 1/2/3 / Tab / wheel = select weapon, right mouse / R = guided rocket,\n"
               "B = smart bomb, T = thunderbolt (guns fire ahead, auto-aim on the locked target), F2 / V cockpit view\n"
+              "G / middle mouse = lock the target nearest the screen centre, H = lock the next target further away\n"
               "F1 toggles free camera (WASD, Q/E, right mouse look), F12 screenshot, Esc quit");
 }
 
@@ -295,7 +296,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 for (auto& c : n) c = char(std::toupper((unsigned char)c));
                 return n.empty() ? "?" : n;
             };
-            for (int c = 0; c < CControlCount; c++) {
+            for (int ci = 0; ci < CControlCount; ci++) {
+                const int c = kControlOrder[ci];
                 std::string l = gfx.get(kControlText[c]) + ":  ";
                 if (capturing == c) l += "?";
                 else {
@@ -348,7 +350,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     };
     // layout in the 640x480 picture: content panel x 130..620, y 20..465
     const float panelX0 = 140, panelX1 = 610;
-    auto rowH = [&]() { return page == Missions ? 21.f : page == Keys ? 17.f : 30.f; };
+    auto rowH = [&]() { return page == Missions ? 21.f : page == Keys ? 16.f : 30.f; };   // Keys: 22 rows (16 controls, 4 sticks, reset, back)
     auto firstY = [&]() { return page == Keys ? 100.f : 130.f; };
     // CHOOSE PILOT: the four portraits of PLAYER.DAT
     const float pq[4][2] = {{10, 8}, {330, 8}, {10, 248}, {330, 248}};
@@ -1346,7 +1348,9 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     float aimPitch = -0.05f;
     size_t pylon = 0;
     Vec3 leadSmooth{1e9f, 0, 0};                 // lead point on the screen (smoothed)
-    int lockedTarget = -1;                       // world index of the locked enemy (guided rockets)
+    int lockedTarget = -1;                       // world index of the locked enemy (0x253800; guided rockets)
+    bool lockReq1 = false, lockReq2 = false;     // Lock Target No. 1 / No. 2 pressed (0x253cc0 / 0x253cc2)
+    bool lockCycling = false; float lockCycleTick = -1;   // 0x1930fc / 0x253844: stepping outwards with No. 2
     std::vector<int> visibleTargets;             // on-screen enemies (smart bomb)
 
     // Free camera state
@@ -1438,6 +1442,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (e.type == SDL_KEYDOWN && opt.cheats && (e.key.keysym.mod & KMOD_ALT) && (e.key.keysym.sym == SDLK_8 || e.key.keysym.sym == SDLK_9))
                 forceVehicle = e.key.keysym.sym == SDLK_8 ? 1 : 2;
             if (pressed(CCockpit, e) && playerInst && cockpitModel >= 0 && !playerTank) cockpit = !cockpit;
+            if (pressed(CLock1, e) && playerInst) lockReq1 = true;
+            if (pressed(CLock2, e) && playerInst) lockReq2 = true;
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F1 && playerInst) {
                 flying = !flying;
                 SDL_SetRelativeMouseMode(flying ? SDL_TRUE : SDL_FALSE);
@@ -2186,8 +2192,11 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             std::vector<std::pair<Vec3, Vec3>> contacts;
             std::vector<int> contactIds;
             enemies.contacts(contacts, &contactIds);
-            lockedTarget = -1;
             std::vector<int> markIds;
+            struct LockCand { int id; float scr2, dist; };
+            std::vector<LockCand> lockCands;
+            const float lockScrR = float(h) * 128.f / 480.f;                     // 0x253604: 128 pixels at 640x480
+            const float sightR = r.fogFar > 0 ? r.fogFar : 700.f;               // 0x253620: sight range of the vehicle
             visibleTargets.clear();
             float bestD = 1e30f; int best = -1;
             const float radarRange = 500.f;
@@ -2211,8 +2220,11 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                     hs.marks.push_back({sx, sy, false, markRadius(contacts[i].first, contactIds[i], sx, sy), Hud::MEnemy, energyOf(contactIds[i])});
                     markIds.push_back(contactIds[i]);
                     visibleTargets.push_back(contactIds[i]);
-                    float dd = (sx - hs.aimX) * (sx - hs.aimX) + (sy - hs.aimY) * (sy - hs.aimY);
-                    if (dd < bestD) { bestD = dd; best = int(hs.marks.size()) - 1; }
+                    // 0x3ad1b: a candidate is inside the sight box (per axis), on the screen within 128 pixels of
+                    // its centre and not hidden; its distance is kept for stepping (0x20dbc8)
+                    float cx = sx - float(w) / 2, cy = sy - float(h) / 2;
+                    if (std::fabs(d.x) < sightR && std::fabs(d.y) < sightR && std::fabs(d.z) < sightR && cx * cx + cy * cy < lockScrR * lockScrR)
+                        lockCands.push_back({contactIds[i], cx * cx + cy * cy, dist});
                 }
             }
             {
@@ -2233,9 +2245,45 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 }
             }
             hs.radar.push_back({0, 0, false});
-            if (best >= 0 && bestD < float(h * h) * 0.04f) {
+            // Target selection (0x3b09e): the locked target stays until a key changes it.
+            //  - destroyed (0x72a8a): cleared, and No. 2 runs; outside the sight box: No. 1 runs
+            //  - No. 1 (0x3b16b): the candidate nearest to the screen centre, not the current one
+            //  - No. 2 (0x3b265): the nearest candidate farther away than the current one, else the nearest; a
+            //    press more than 40 ticks after the last one, or after No. 1, starts again from the nearest
+            if (lockedTarget >= 0) {
+                const Combat::Target* tg = combat.target(lockedTarget);
+                const Renderer::Instance* ti = r.instanceForWorldObject(lockedTarget);
+                if (!tg || !tg->alive || !tg->active || !ti) { lockedTarget = -1; lockReq2 = true; }
+                else {
+                    Vec3 d = ti->pos - heli.pos;
+                    if (std::fabs(d.x) > sightR || std::fabs(d.y) > sightR || std::fabs(d.z) > sightR) lockReq1 = true;
+                }
+            }
+            if (opt.autoAim && lockedTarget < 0) lockReq1 = true;               // testing: --autoaim keeps a target locked
+            const float nowTick = simTime * 60.f;
+            if (lockReq2) { if (lockCycleTick >= 0 && nowTick - lockCycleTick > 40.f) lockCycling = false; lockCycleTick = nowTick; }
+            if (lockReq1) {
+                if (lockCycling) lockedTarget = -1;
+                lockCycling = false;
+                int pick = -1; float bd = 1e30f;
+                for (const auto& lc : lockCands) if (lc.scr2 < bd && lc.id != lockedTarget) { bd = lc.scr2; pick = lc.id; }
+                lockedTarget = pick;
+            }
+            if (lockReq2) {
+                if (!lockCycling) lockedTarget = -1;
+                lockCycling = true;
+                float d0 = -1;
+                for (const auto& lc : lockCands) if (lc.id == lockedTarget) d0 = lc.dist;
+                int pick = -1; float bd = 1e30f;
+                if (d0 >= 0) for (const auto& lc : lockCands) if (lc.dist > d0 && lc.dist - d0 < bd) { bd = lc.dist - d0; pick = lc.id; }
+                if (pick < 0) { bd = 1e30f; for (const auto& lc : lockCands) if (lc.dist < bd) { bd = lc.dist; pick = lc.id; } }
+                lockedTarget = pick;
+            }
+            lockReq1 = lockReq2 = false;
+            best = -1;
+            for (size_t m = 0; m < markIds.size(); m++) if (markIds[m] == lockedTarget) best = int(m);
+            if (best >= 0) {
                 hs.marks[size_t(best)].locked = true;
-                lockedTarget = markIds[size_t(best)];
                 // lead point for the cannon (projectile speed 600 units/s)
                 for (const auto& c : contacts) {
                     float sx, sy;

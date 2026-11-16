@@ -160,7 +160,11 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - Ellenséges jelölőkör színe: az eredeti kód 0x5acb (szürke), a felhasználó videója alapján világos fehérrel rajzoljuk.
 - Baráti egységek jelölése (kék kör, TARGETF.DAT, kék csík) csak kódból, játékban nem ellenőrizve.
 - A kijelölt cél a cockpit panel fölé rajzolódik; az eredetiben nem ellenőrizve.
-- A kijelölt cél a képernyőn a célkereszthez legközelebbi jelölt; az eredeti kiválasztás (0x253800) nincs teljesen visszafejtve.
+- Célkiválasztás (0x253800): 2026-11-16 óta az eredeti szerint működik. A célpont megmarad, a két „Lock Target”
+  billentyű (G, H) választ, induláskor nincs cél (részletek: FORMATS.md).
+  - Eltérés: a „nincs cél” hang hiányzik.
+  - Eltérés: a jelöltek csak a jelölt ellenségek (az eredetiben a 0x21c57c lista minden élő objektuma).
+  - A `--autoaim` tesztkapcsoló magától kijelöl.
 - Rezgés és kontroller csak virtuális kontrollerrel tesztelve.
 
 ## HD textúracsomag
