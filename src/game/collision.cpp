@@ -129,7 +129,7 @@ void CollisionWorld::moveOwner(int owner, Vec3 delta) {
 }
 
 void CollisionWorld::setOwnerEnabled(int owner, bool en) {
-    if (owner >= 0 && size_t(owner) < ownerDisabled_.size()) ownerDisabled_[size_t(owner)] = en ? 0 : 1;
+    if (owner >= 0 && size_t(owner) < ownerDisabled_.size()) ownerDisabled_[size_t(owner)] = uint8_t((ownerDisabled_[size_t(owner)] & 2) | (en ? 0 : 1));
 }
 
 void CollisionWorld::gather(float x0, float y0, float x1, float y1, std::vector<uint32_t>& out) const {

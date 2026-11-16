@@ -33,7 +33,13 @@ public:
     float surfaceBelow(Vec3 from, int kind, Vec3* normal) const;
     // Destroyed objects stop colliding.
     void setOwnerEnabled(int owner, bool enabled);
-    bool ownerEnabled(int owner) const { return owner < 0 || size_t(owner) >= ownerDisabled_.size() || !ownerDisabled_[size_t(owner)]; }
+    bool ownerEnabled(int owner) const { return owner < 0 || size_t(owner) >= ownerDisabled_.size() || !(ownerDisabled_[size_t(owner)] & 1); }
+    // Landscape sets outside the current area (SCAPESWITCH): not solid for the player, but the original's ground
+    // and object lists keep them (its queries check no set), so enemy movement sees them (includeHiddenScape).
+    void setScapeHidden(int owner, bool hidden) {
+        if (owner >= 0 && size_t(owner) < ownerDisabled_.size()) ownerDisabled_[size_t(owner)] = uint8_t((ownerDisabled_[size_t(owner)] & 1) | (hidden ? 2 : 0));
+    }
+    void includeHiddenScape(bool on) const { includeHidden_ = on; }
     size_t triangleCount() const { return tris_.size(); }
     // Moving walls / blocks: shift all triangles of an owner (re-bucketed in the grid).
     void moveOwner(int owner, Vec3 delta);
@@ -54,7 +60,12 @@ private:
     std::unordered_map<int, std::vector<Tri>> ownerRest_;
     const std::vector<uint32_t>& trisOf(int owner);
     void bucket(uint32_t id, bool add);
-    bool enabled(const Tri& t) const { return t.owner < 0 || size_t(t.owner) >= ownerDisabled_.size() || !ownerDisabled_[size_t(t.owner)]; }
+    bool enabled(const Tri& t) const {
+        if (t.owner < 0 || size_t(t.owner) >= ownerDisabled_.size()) return true;
+        const uint8_t f = ownerDisabled_[size_t(t.owner)];
+        return f == 0 || (f == 2 && includeHidden_);
+    }
+    mutable bool includeHidden_ = false;
     mutable std::vector<uint32_t> stamp_;
     mutable uint32_t frame_ = 0;
     mutable int lastContact_ = -1;

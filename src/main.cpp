@@ -950,7 +950,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (!done.count(sn)) { done.insert(sn); if (vis && !colOnly) r.hiddenSets.erase(sn); else r.hiddenSets.insert(sn); }
             if (noCollide[i] || combat.isPickupObject(int(i))) continue;
             const Combat::Target* tg = combat.target(int(i));
-            coll.setOwnerEnabled(int(i), vis && !(tg && tg->isTarget && !tg->alive));
+            coll.setOwnerEnabled(int(i), !(tg && tg->isTarget && !tg->alive));
+            coll.setScapeHidden(int(i), !vis);   // enemies still walk on it (see CollisionWorld::includeHiddenScape)
         }
         if (t->hasFog) {
             for (int k = 0; k < 3; k++) r.fogColor[k] = float(t->fogColor[k]) / 255.f;

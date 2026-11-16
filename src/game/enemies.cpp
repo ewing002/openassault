@@ -52,6 +52,14 @@ AreaDefaults areaDefaults(const std::string& b) {
 }
 }
 
+// The original's queries see the landscape of every area (no set check in 0xe108a / 0xe122c), so enemies
+// keep walking where the player is not.
+struct HiddenScapeScope {
+    const CollisionWorld* c;
+    explicit HiddenScapeScope(const CollisionWorld* cw) : c(cw) { if (c) c->includeHiddenScape(true); }
+    ~HiddenScapeScope() { if (c) c->includeHiddenScape(false); }
+};
+
 void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& defs, PathDB& paths,
                        Renderer& renderer, Combat& combat, CollisionWorld& coll) {
     renderer_ = &renderer; combat_ = &combat; coll_ = &coll; unitScale_ = renderer.unitScale; world_ = &world; types_ = &types;
@@ -1400,7 +1408,13 @@ static void approachAngle(float& a, float target, float rate, float ticks) {
 
 void EnemySystem::tiltTowards(Enemy& e, Vec3 normal, float rate, float ticks) {
     float t0, t1;
-    tiltAngles(normal, t0, t1);
+    if (e.kind == KSpider) tiltAngles(normal, t0, t1);
+    else {
+        // vehicles (0x77015..0x77064): each angle from its own plane, a0 = atan2(n.y, n.z), a1 = atan2(n.x, n.z)
+        const float k = 4096.f / 6.2831853f;
+        t0 = std::atan2(normal.y, normal.z) * k;
+        t1 = std::atan2(normal.x, normal.z) * k;
+    }
     approachAngle(e.spA0, t0, rate, ticks);
     approachAngle(e.spA1, t1, rate, ticks);
     e.spUp = (Mat4::rotX(-e.spA0 * kU) * Mat4::rotY(e.spA1 * kU)).transformPoint({0, 0, 1});
@@ -1563,6 +1577,7 @@ void EnemySystem::spiderLegs(const Enemy& e, int16_t* vars, int& nVars) {
 void EnemySystem::measureGround() {
     if (!coll_) return;
     CollisionWorld& coll = *coll_;
+    HiddenScapeScope scapeScope(coll_);
     // All units are taken out of the collision world while measuring: alternative enemy sets place twins at
     // the same spot, whose roofs would otherwise count as ground (moving units then sank into the terrain).
     std::vector<std::pair<int, bool>> was;
@@ -2041,6 +2056,7 @@ bool EnemySystem::hiddenFromPlayer(const Enemy& e) const {
 }
 
 void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
+    HiddenScapeScope scapeScope(coll_);
     extras.clear();
     beamTouch_ = false;
     if (dt > 0) { Vec3 v = (player - lastPlayer_) * (1.f / dt); if (dot(v, v) < 1e6f) playerVel_ = playerVel_ + (v - playerVel_) * std::min(1.f, dt * 15.f); }

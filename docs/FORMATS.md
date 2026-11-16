@@ -315,7 +315,13 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     0x73a10 (eltérés a rövidebb úton · clamp(sebesség·tick, 2, 480)/512), járáskor 20, ugráskor 16 a sebesség. A test
     mátrixa a lerakott objektumoké (a port `worldObjectRotation`-je: Rx(−a0)·Ry(a1)·Rz(−a2)), ebben a1 = asin(n.x),
     a0 = atan2(n.y, n.z); a kezdőszögek a lerakási szögek. A port 2026-11-16 óta így számol (`tiltTowards`), a
-    járművek dőlése is (16-os sebesség).
+    járművek dőlése is (16-os sebesség). A járművek célszögei (0x77015..0x77064) egyszerűbbek: a0 = atan2(n.y, n.z),
+    a1 = atan2(n.x, n.z), egymástól függetlenül.
+  - A talaj- és tárgylekérdezések (0xe108a → 0xe122c) nem nézik, melyik terület látható: a GROUND lista minden
+    tájkészlet talaját tartalmazza, a modellmutatók (0x187b6c) a betöltéskor rögzülnek. A pókok és járművek tehát a
+    nem látható területeken is járnak. A port tájváltáskor a rejtett készleteket `setScapeHidden`-nel jelöli: a játékos
+    számára nem szilárdak, az ellenségek frissítése és mérése (`includeHiddenScape`) viszont látja őket. Korábban az
+    L3 kráterfalán álló pókok átestek a talajon, ha a játékos máshol volt.
   - A régi leírás a port korábbi változatáról: a normált simította a szögek helyett; a test forgatása = a +z-t a normálba vivő
     legrövidebb forgatás · Rz(irány). A felület feletti magasságot a lerakott helyzetből méri (sugár mentén lefelé, ha
     nincs találat, 0,4).
@@ -525,6 +531,13 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   mindent ide tesz). Ha egyik sem, a 0x21c5a8 0. rekordja, és csak akkor esik le, ha az extra (0x734ca,
   viselkedés 0x80..0x99). A rekordot lemásolja a 0x21c5a8 végére, helye a roncsé (a 2-es jelzővel + sugár/2
   magasság); a forrás a helyén marad, tehát bármennyi leeshet.
+  - Helye (0x73504): a pusztító rutin (0x7295c) jelzője szerint. A diszpécser földi esetei (ESEL, ESEL_AS, BLITZ,
+    DRILL, BLOCK/MOVINGWALL, PANTHER, BARRACUDA, BUGGY, SPIDER(360), ADLER, R_TURM, G_TURM, IMPERATOR,
+    BUILDING_ENEMY, VAPORATOR) 2-vel hívják: az objektum helye + sugár/2 magasság. A légi esetek (MARS, PLUTO,
+    BIENENSTOCK, WESPE, MOSQUITO, DEATHSTORM, FLOH, KILLER, BANDIT, TERROR_GOD) 1-gyel, a zuhanás végén
+    (visszaszámláló, pl. WESPE 0x8a3f6): az objektum helye. A 8-as jelző a fák kidöntése (0x376bd …, lista
+    0x21c584), ekkor nincs extra (0x73191). Az extrának nincs gravitációja: a lerakottak is jellemzően 4–20 egységgel
+    a talaj fölött lebegnek. A port 2026-11-16 óta így teszi le (korábban a talajra + 3).
   - Az adatokban a tájfájlokban nincs extra, így minden ledobott extra a sablonkészletből (pl. noscape.3dw) jön.
     Minden pályán minden fajtának van mintája, kivéve az L4 túszt.
   - A portban: `Combat::setDropSources` (a küldetéskészleteken kívüli és a sablonkészletek extrái, betöltési

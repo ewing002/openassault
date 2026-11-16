@@ -309,6 +309,16 @@ void Combat::dropExtra(int wi, Vec3 at) {
     if (wi < 0 || size_t(wi) >= releaseOf_.size()) return;
     int code = releaseOf_[size_t(wi)];
     if (code == RNone) return;
+    // 0x7295c flags: trees (8, 0x376bd ...) release nothing; the ground kinds of the dispatcher call it with 2,
+    // which puts the extra half a radius above the object (0x73519); air units (1) and the rest leave it where the
+    // object is. Extras have no gravity: they float like the placed ones.
+    const ObjectType* ot = world_ && size_t(wi) < world_->objects().size() ? types_->get(world_->objects()[size_t(wi)].objClass) : nullptr;
+    const std::string beh = ot ? ot->behavior.substr(0, ot->behavior.find('.')) : std::string();
+    if (beh == "TREE") return;
+    static const std::set<std::string> raised = {"ESEL_ENEMY", "ESEL_AS_ENEMY", "BLITZ_ENEMY", "DRILL", "BLOCK_ENEMY",
+        "BLOCK_NO_GRND_ENEMY", "MOVINGWALL", "PANTHER_ENEMY", "BARRACUDA_ENEMY", "BUGGY_ENEMY", "SPIDER_ENEMY",
+        "SPIDER360_ENEMY", "ADLER_ENEMY", "R_TURM", "G_TURM", "IMPERATOR_ENEMY", "BUILDING_ENEMY", "VAPORATOR"};
+    if (raised.count(beh)) at.z += targets_[size_t(wi)].radius * 0.5f;
     if (code == RRandom || code == RSeldom) {
         releaseCounter_++;
         int need = code == RRandom ? 3 + int(nextRand(rng_) % 2) : 10 + int(nextRand(rng_) % 3);
@@ -384,9 +394,7 @@ void Combat::spawnExtra(int x, Vec3 at) {
     if (!src) for (const auto& s : dropTemplate_) if (s.extra == x) { src = &s; break; }
     if (!src && dropFirst_ >= 0 && !dropLand_.empty()) { src = &dropLand_[0]; x = src->extra; }
     if (!src) { if (std::getenv("XA_DEBUG")) std::printf("drop %s: no record to copy\n", kExtraNames[x]); return; }
-    float g = coll_->groundBelow(at + Vec3{0, 0, 20});
-    Vec3 p = at;
-    if (g > -1e8f) p.z = g + 3.f;
+    const Vec3 p = at;   // the copy takes the object's place (0x73504), it is not put on the ground
     const ObjectType* st = types_->get(size_t(src->cls));
     if (std::getenv("XA_DEBUG")) std::printf("drop %s (%s) at %.0f,%.0f,%.0f\n", kExtraNames[x], st ? st->name.c_str() : "?", p.x, p.y, p.z);
     pickups_.push_back({x, p, src->model, src->cls, -1});
