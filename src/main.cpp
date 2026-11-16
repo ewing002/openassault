@@ -2279,6 +2279,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 if (pick < 0) { bd = 1e30f; for (const auto& lc : lockCands) if (lc.dist < bd) { bd = lc.dist; pick = lc.id; } }
                 lockedTarget = pick;
             }
+            // 0x3b5f1: a request that finds nothing shows NO TARGET AVAILABLE (INGAME 27) for 60 ticks
+            if ((lockReq1 || lockReq2) && lockedTarget < 0) pickupMsg = {ingameText.get(27), 1.f, false};
             lockReq1 = lockReq2 = false;
             best = -1;
             for (size_t m = 0; m < markIds.size(); m++) if (markIds[m] == lockedTarget) best = int(m);

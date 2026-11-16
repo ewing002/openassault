@@ -554,7 +554,10 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
   - No. 2 (0x3b265): a jelenleginél távolabbi jelöltek közül a legközelebbi; ha nincs ilyen, a legközelebbi. Ha az
     előző lenyomás óta 40 ticknél több telt el (0x253844), vagy előtte No. 1 volt, a legközelebbinél kezdi újra.
   - A cél elpusztul (0x72a8a): törlődik, és No. 2 fut. Kikerül a látótávolság-dobozból: No. 1 fut.
-  - Ha nem talál célt, egy „nincs cél” hangot ad (0x21ae28).
+  - Ha egy kérés (billentyű, elpusztult vagy túl messzi cél) nem talál célt, 60 tickig a „NO TARGET AVAILABLE” üzenet
+    látszik (INGAME.CHR 27, 0x252780; 0x3b5f1, üzenetpuffer 0x21ae28, idő 0x182d14). A szövegmutatók tömbje
+    0x252714 + 4·index. A 28-as „TARGET OUT OF RANGE” csak a hálózati játékban van (0x3b05f). A smart bomb ugyanezt
+    a 27-est írja ki, ha nincs célpont (0x3c17a).
   - A portban a takarást sugárvetés vizsgálja. A jelöltek a jelölt ellenségek. A képernyőkör sugara magasság·128/480,
     a látótávolság a köd vége (r.fogFar). Billentyűk: G / középső egérgomb / R3 és H / L3.
 - Kontroller rezgés (OpenAssault): Options > Rumble Off/Low/High (OPENASSAULT.CFG RUMBLE 0..2, 0 / 50 / 100 %).

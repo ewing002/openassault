@@ -162,7 +162,6 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - A kijelölt cél a cockpit panel fölé rajzolódik; az eredetiben nem ellenőrizve.
 - Célkiválasztás (0x253800): 2026-11-16 óta az eredeti szerint működik. A célpont megmarad, a két „Lock Target”
   billentyű (G, H) választ, induláskor nincs cél (részletek: FORMATS.md).
-  - Eltérés: a „nincs cél” hang hiányzik.
   - Eltérés: a jelöltek csak a jelölt ellenségek (az eredetiben a 0x21c57c lista minden élő objektuma).
   - A `--autoaim` tesztkapcsoló magától kijelöl.
 - Rezgés és kontroller csak virtuális kontrollerrel tesztelve.
