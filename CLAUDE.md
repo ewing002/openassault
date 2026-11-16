@@ -141,8 +141,12 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   - Bizonytalan: hogy az a0, a1 szög pontosan milyen sorrendben forgat.
   - Játékban, képernyőképen még nincs ellenőrizve.- A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
   azonnal indul, csak találat ébreszt, 220-as lőtáv). Ez minden ellenség ébredését és lőtávját érintheti; játékban nem tesztelve.
-- ESEL / ESEL_AS / BARRACUDA (0x7635c): a vízfelismerés közelítés, a vízi modellcsere (WATER_TYP), a talajdőlés,
-  a fák kidöntése és a zuhanás hiányzik (részletek: FORMATS.md).
+- ESEL / ESEL_AS / BARRACUDA (0x7635c):
+  - Megvan: a GROUND talaj, a talajdőlés, a túl meredek lejtő, a zuhanás, valamint a vízi modell (WATER_TYP) és a
+    2/3-os sebesség.
+  - A vízi modellcsere még nem volt látható: egy szárazföldi jármű sem ért vízbe.
+  - Hiányzik: a fák kidöntése, a hajók vízfelismerése (ott még a waterZ közelítés él), és az akadályok szerinti
+    ±12-es fordulás.
 - PLUTO (L6 anyahajó): a halálsor FLASH2/FINALFACE sprite-jai helyett tűz- és robbanáseffektek; a villám és a
   robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem.
 - ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek

@@ -2,11 +2,13 @@
 #include "pose.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 namespace xa {
 
 void CollisionWorld::build(const World& world, const ModelLib& lib, const TypeDB& types, float unitScale, int skipWorldIndex) {
-    tris_.clear(); grid_.clear();
+    tris_.clear(); grid_.clear(); waterOnly_.clear();
     const auto& models = lib.models();
     const auto& objs = world.objects();
     Mat4 parts[64];
@@ -26,9 +28,11 @@ void CollisionWorld::build(const World& world, const ModelLib& lib, const TypeDB
         PoseInput pin; pin.unitScale = unitScale;
         computePose(m, t, pin, parts, 64);
         Mat4 xf = Mat4::translate({o.pos[0] * unitScale, o.pos[1] * unitScale, o.pos[2] * unitScale}) * worldObjectRotation(o.angle);
+        const bool water = t && t->behavior == "WATER";
         for (const Polygon& p : m.polys) {
             Blend b = polygonBlend(p);
-            if (b != Blend::Opaque && b != Blend::ColorKey) continue;
+            const bool solid = b == Blend::Opaque || b == Blend::ColorKey;
+            if (!solid && !water) continue;   // see-through water is not solid, but vehicles notice it
             auto P = [&](size_t k) {
                 size_t vi = p.idx[k];
                 const int32_t* v = &m.verts[vi * 3];
@@ -44,6 +48,7 @@ void CollisionWorld::build(const World& world, const ModelLib& lib, const TypeDB
                 float len = std::sqrt(dot(n, n));
                 if (len < 1e-6f) continue;
                 tr.n = n * (1.f / len);
+                if (!solid) { waterOnly_.push_back(tr); continue; }
                 uint32_t id = uint32_t(tris_.size());
                 tris_.push_back(tr);
                 float x0 = std::min({tr.a.x, tr.b.x, tr.c.x}), x1 = std::max({tr.a.x, tr.b.x, tr.c.x});
@@ -55,11 +60,21 @@ void CollisionWorld::build(const World& world, const ModelLib& lib, const TypeDB
     }
     stamp_.assign(tris_.size(), 0);
     ownerDisabled_.assign(objs.size(), 0);
-    // GROUND / GROUND_LAVA objects (list 0x21c568, behaviour 0x38 / 0x39): what spiders walk on
-    ownerGround_.assign(objs.size(), 0);
+    // object lists of the loader (0x60769): GROUND / GROUND_LAVA (0x21c568, what spiders and vehicles stand
+    // on), WATER (0x21c56c), TREE
+    ownerKind_.assign(objs.size(), KOther);
     for (size_t oi = 0; oi < objs.size(); oi++) {
         const ObjectType* t = types.get(objs[oi].objClass);
-        ownerGround_[oi] = t && (t->behavior == "GROUND" || t->behavior == "GROUND_LAVA");
+        if (!t) continue;
+        if (t->behavior == "GROUND" || t->behavior == "GROUND_LAVA") ownerKind_[oi] = KGround;
+        else if (t->behavior == "WATER") ownerKind_[oi] = KWater;
+        else if (t->behavior == "TREE") ownerKind_[oi] = KTree;
+    }
+    if (std::getenv("XA_DEBUG")) {
+        size_t n[4] = {0, 0, 0, 0}, o[4] = {0, 0, 0, 0};
+        for (const Tri& t : tris_) n[ownerKind(t.owner)]++;
+        for (uint8_t k : ownerKind_) o[k]++;
+        std::printf("collision: tris other %zu ground %zu water %zu (+%zu see-through) tree %zu; objects water %zu tree %zu\n", n[0], n[1], n[2], waterOnly_.size(), n[3], o[2], o[3]);
     }
 }
 
@@ -128,13 +143,16 @@ void CollisionWorld::gather(float x0, float y0, float x1, float y1, std::vector<
         }
 }
 
-float CollisionWorld::groundBelow(Vec3 from) const {
+float CollisionWorld::groundBelow(Vec3 from) const { return surfaceBelow(from, -1, nullptr); }
+
+float CollisionWorld::surfaceBelow(Vec3 from, int kind, Vec3* normal) const {
     static thread_local std::vector<uint32_t> ids;
     gather(from.x, from.y, from.x, from.y, ids);
     float best = -1e9f;
     for (uint32_t id : ids) {
         const Tri& t = tris_[id];
         if (std::fabs(t.n.z) < 0.05f || !enabled(t)) continue;
+        if (kind >= 0 && ownerKind(t.owner) != kind) continue;
         // barycentric in XY
         float d = (t.b.y - t.c.y) * (t.a.x - t.c.x) + (t.c.x - t.b.x) * (t.a.y - t.c.y);
         if (std::fabs(d) < 1e-9f) continue;
@@ -143,8 +161,21 @@ float CollisionWorld::groundBelow(Vec3 from) const {
         float l3 = 1 - l1 - l2;
         if (l1 < -1e-4f || l2 < -1e-4f || l3 < -1e-4f) continue;
         float z = l1 * t.a.z + l2 * t.b.z + l3 * t.c.z;
-        if (z <= from.z + 0.01f && z > best) best = z;
+        if (z <= from.z + 0.01f && z > best) { best = z; if (normal) *normal = t.n.z < 0 ? t.n * -1.f : t.n; }
     }
+    if (kind == KWater)
+        for (const Tri& t : waterOnly_) {
+            if (from.x < std::min({t.a.x, t.b.x, t.c.x}) || from.x > std::max({t.a.x, t.b.x, t.c.x}) ||
+                from.y < std::min({t.a.y, t.b.y, t.c.y}) || from.y > std::max({t.a.y, t.b.y, t.c.y}) || std::fabs(t.n.z) < 0.05f) continue;
+            float d = (t.b.y - t.c.y) * (t.a.x - t.c.x) + (t.c.x - t.b.x) * (t.a.y - t.c.y);
+            if (std::fabs(d) < 1e-9f) continue;
+            float l1 = ((t.b.y - t.c.y) * (from.x - t.c.x) + (t.c.x - t.b.x) * (from.y - t.c.y)) / d;
+            float l2 = ((t.c.y - t.a.y) * (from.x - t.c.x) + (t.a.x - t.c.x) * (from.y - t.c.y)) / d;
+            float l3 = 1 - l1 - l2;
+            if (l1 < -1e-4f || l2 < -1e-4f || l3 < -1e-4f) continue;
+            float z = l1 * t.a.z + l2 * t.b.z + l3 * t.c.z;
+            if (z <= from.z + 0.01f && z > best) { best = z; if (normal) *normal = t.n.z < 0 ? t.n * -1.f : t.n; }
+        }
     return best;
 }
 

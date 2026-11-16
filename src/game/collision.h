@@ -25,8 +25,12 @@ public:
     // the projection of c onto that plane and the distance to it.
     struct Touch { Vec3 n, onPlane; float dist; int owner; bool ground; };
     void touching(Vec3 c, float r, std::vector<Touch>& out) const;
-    // the owner is a GROUND / GROUND_LAVA object (list 0x21c568)
-    bool isGround(int owner) const { return owner >= 0 && size_t(owner) < ownerGround_.size() && ownerGround_[size_t(owner)]; }
+    // object list of an owner (loader 0x60769)
+    enum OwnerKind { KOther = 0, KGround = 1, KWater = 2, KTree = 3 };
+    int ownerKind(int owner) const { return owner >= 0 && size_t(owner) < ownerKind_.size() ? ownerKind_[size_t(owner)] : KOther; }
+    bool isGround(int owner) const { return ownerKind(owner) == KGround; }
+    // highest surface of that kind (-1: any) below from, with its upward normal; -1e9 if none
+    float surfaceBelow(Vec3 from, int kind, Vec3* normal) const;
     // Destroyed objects stop colliding.
     void setOwnerEnabled(int owner, bool enabled);
     size_t triangleCount() const { return tris_.size(); }
@@ -42,8 +46,9 @@ private:
     void gather(float x0, float y0, float x1, float y1, std::vector<uint32_t>& out) const;
     float cellSize_ = 40.f;
     std::vector<Tri> tris_;
+    std::vector<Tri> waterOnly_;   // see-through WATER polygons: only for surfaceBelow(KWater)
     std::unordered_map<int64_t, std::vector<uint32_t>> grid_;
-    std::vector<uint8_t> ownerDisabled_, ownerGround_;
+    std::vector<uint8_t> ownerDisabled_, ownerKind_;
     std::unordered_map<int, std::vector<uint32_t>> ownerTris_;
     std::unordered_map<int, std::vector<Tri>> ownerRest_;
     const std::vector<uint32_t>& trisOf(int owner);

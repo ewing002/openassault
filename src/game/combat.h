@@ -108,7 +108,9 @@ private:
     struct Effect { int anim; Vec3 pos; float age, duration, size; };
     void damage(int worldIndex, float amount, Vec3 at);
     void explode(Vec3 at, float size, bool big);
-    int findModelForClass(int cls) const;
+public:
+    int findModelForClass(int cls) const;   // model of an object class (TYP index), -1 if none
+private:
     const ModelLib* lib_ = nullptr;
     const TypeDB* types_ = nullptr;
     const SpriteLib* sprites_ = nullptr;

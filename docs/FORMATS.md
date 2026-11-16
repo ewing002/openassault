@@ -312,6 +312,18 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
     Fák (0x21c580) alatt a jármű átgázol (a fát kidönti). Ha nincs alatta talaj, 100/tick sebességgel zuhan, és
     20 sugárnyi esés után megsemmisül.
   - Vízben (0x21c56c lista) a nem hajó jármű a WATER_TYP modellre vált (pl. WATER_ESEL), sebessége 2/3.
+    - A modellt minden képkockán visszaállítja a szárazföldire ([AI+0x98]); vízzel érintkezve [AI+0x9c] lesz, ha
+      nem −1.
+    - A sebesség akkor 2/3, ha az aktuális modell a vízi (0x76d7c).
+    - A WATER_TYP kulcsot a TYP-betöltő 0x503c4-nél olvassa: típusnév, vagy NOTHING, ha nincs.
+  - Talaj (0x76ee6): csak a GROUND / GROUND_LAVA lista (0x21c568) síkjai számítanak, a legmagasabb tartja
+    (vetület + modellmagasság + 400). Ennek normálja a dőlés célja: a0 és a1 tickenként 16-tal fordul (0x73a10).
+    Ha a normál z < 10000/16384, a lépést visszavonja (túl meredek). A listát tájkép-szakaszonként tölti újra
+    (0x5b493 / 0x5e2ad), ezért a még be nem töltött szakaszon nincs alatta talaj.
+  - A port a járművet úgy forgatja, mint a pókot: a +z-t a talajnormálba vivő forgatás · Rz(irány). Az áttetsző
+    vizet csak a vízfelismeréshez tartja meg, szilárdnak nem számít.
+  - A port a víz modellcseréjét még nem látta működni: a tesztlánc során egy szárazföldi jármű sem ért vízbe.
+    Az L5-ön nincs WATER objektum, az L1-en a folyó (RIVER_COLI) csak a hajók alatt van.
   - ESEL és ESEL_AS nem lő. BARRACUDA (0x8ba03): ha a játékos a SHOOTACTIVATIONAREA dobozában van (|dz| < fele;
     a nehézségi maximum 0x253620 korlátozza, láthatatlanság alatt 1), tickenként számláló fut: 5-nél az 1., 15-nél
     a 2. indítóból SMALL_ROCKET_ENEMY rakéta, 1000 után nullázódik. SHOOTACTIVATIONAREA nélkül az alapérték (300000) él.

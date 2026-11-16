@@ -81,6 +81,7 @@ private:
         // ESEL / ESEL_AS / BARRACUDA (0x7635c): fixed speed, turn rate, decision cycle and flags from the dispatcher
         // (waterZ: height of the flat water surface a boat started on)
         float vSpeed = 0, vTurn = 0, bobPhase = 0, bobZ = 0, waterZ = 0; int vCycle = -1, vFlags = 0, rocketCnt = 0; bool vRockets = false;
+        int landModel = -1, waterModel = -1; bool inWater = false;   // WATER_TYP look while in water (speed 2/3)
         // PLUTO (L6 mothership, case 0x57 / 0x877d8): rides between the heights of its first two path points,
         // children (CONNECT_TO_FLYING) move with it; wakeBy = objects of its ACTIVATION_WHEN_DESTROYED TYP
         std::vector<Attach> attached; std::vector<int> wakeBy; int attachedTo = -1; bool dormant = false; std::string wakeType;

@@ -164,6 +164,13 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             }
             else { e.vSpeed = 175; e.vTurn = 6; e.vCycle = -1; e.vFlags = b == "ESEL_AS_ENEMY" ? 4 : 0; }
             e.armed = false; e.gTargetYaw = e.homeYaw;
+            // WATER_TYP: the look in water (0x770c2), not for boats
+            if (!(e.vFlags & 8) && !t->waterTyp.empty()) {
+                for (size_t k = 0; k < types.size(); k++)
+                    if (types.get(k)->name == t->waterTyp) { e.waterModel = combat.findModelForClass(int(k)); break; }
+            }
+            if (Renderer::Instance* in = renderer.instanceForWorldObject(int(i))) e.landModel = in->model;
+            if (std::getenv("XA_DEBUG")) std::printf("vehicle %d %s water typ '%s' model %d\n", int(i), t->name.c_str(), t->waterTyp.c_str(), e.waterModel);
         }
         if (e.kind == KDeathstorm) {
             e.pGood = float(defs.get(bh, "tank_good_r", 100000)) * unitScale_;
@@ -354,6 +361,10 @@ void EnemySystem::setActive(int wi, bool active) {
     e.shotTimer = e.salvoPause * 0.5f;
     if (e.kind == KVehicle || e.kind == KSpider) { e.gTargetYaw = e.yaw; e.rocketCnt = 0; e.bobPhase = 0; }
     if (e.kind == KSpider) { e.spAir = false; e.spUp = e.spUpT = e.spHome; e.spVel = {}; e.spLastZ = e.home.z; }
+    if (e.kind == KVehicle) {
+        e.spUp = e.spUpT = {0, 0, 1}; e.spLastZ = e.home.z; e.inWater = false;
+        if (Renderer::Instance* in = renderer_->instanceForWorldObject(wi); in && e.landModel >= 0) in->model = e.landModel;
+    }
     if (e.kind != KPluto && !e.wakeType.empty()) e.dormant = true;               // re-checked on the next update
     if (e.kind == KPluto) { e.dState = 0; e.dT = 0; e.pVz = 0; e.pIdx = 0; e.beamT = -1; e.collInit = false; if (active) applyRigid(e); }
     if (e.moving) { coll_->setOwnerEnabled(wi, active); combat_->setDynamic(wi, false); e.moving = false; }
@@ -1514,7 +1525,9 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     }
     if (cycle != -1) { e.gTimer -= ticks; if (e.gTimer < 0) e.gTimer = 0; }
     Vec3 fwd{-std::sin(e.yaw), std::cos(e.yaw), 0};
-    Vec3 step = (!(e.vFlags & 4) || onPath) ? fwd * (e.spSpeed * ticks * unitScale_) : Vec3{};
+    const float moveSpeed = e.inWater ? e.spSpeed * 2.f / 3.f : e.spSpeed;                // 0x76d7c: water look -> 2/3
+    Vec3 step = (!(e.vFlags & 4) || onPath) ? fwd * (moveSpeed * ticks * unitScale_) : Vec3{};
+    const bool land = !(e.vFlags & 8) && e.groundSnap;                                     // stands on GROUND objects
     auto blocked = [&](float waitTicks) {
         e.gTargetYaw = wrapAngle(e.yaw + 12.f * ticks * kU);
         e.gTimer = waitTicks;
@@ -1525,7 +1538,32 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
         Vec3 hp; int owner = -1;
         if (coll_->raycast(e.pos + Vec3{0, 0, 3.f}, next + Vec3{0, 0, 3.f} + fwd * (e.radius * 0.5f), hp, owner)) blocked(200);
         else if ((e.vFlags & 8) && std::fabs(coll_->groundBelow(next + Vec3{0, 0, 30.f}) - e.waterZ) > 0.5f) blocked(250);   // boat: no water ahead
+        else if (Vec3 gn; land && coll_->surfaceBelow(next + Vec3{0, 0, 5.f}, CollisionWorld::KGround, &gn) > -1e8f && gn.z < 10000.f / 16384.f) blocked(250);   // 0x77067: too steep
         else { e.pos = next; e.anim += ticks; }
+    }
+    if (land && e.moving) {
+        // 0x76ee6: the highest GROUND plane holds it, its normal is the tilt target (16 per tick); none: it
+        // falls 100 per tick and dies after 20 radii (0x77172). In WATER (0x770c2) it takes its WATER_TYP look.
+        Vec3 gn{0, 0, 1};
+        float g = coll_->surfaceBelow(e.pos + Vec3{0, 0, 5.f}, CollisionWorld::KGround, &gn);
+        if (g > -1e8f) { e.spUpT = gn; e.spLastZ = g; }
+        else {
+            e.pos.z -= 100.f * ticks * unitScale_;
+            if (e.spLastZ - e.pos.z > 20.f * e.radius) {
+                if (std::getenv("XA_DEBUG")) std::printf("vehicle %d fell to death\n", e.wi);
+                combat_->kill(e.wi, e.pos);
+                return;
+            }
+        }
+        float k = std::clamp(16.f * kOrigFrame, 2.f, 480.f) / 512.f;
+        float f = 1.f - std::pow(1.f - k, ticks / kOrigFrame);
+        e.spUp = normalize(e.spUp + (e.spUpT - e.spUp) * f);
+        float w = coll_->surfaceBelow(e.pos + Vec3{0, 0, e.radius}, CollisionWorld::KWater, nullptr);
+        const bool wet = w > -1e8f && w >= (g > -1e8f ? g : e.pos.z - e.groundOffset);
+        if (wet != e.inWater && std::getenv("XA_DEBUG")) std::printf("vehicle %d %s water\n", e.wi, wet ? "enters" : "leaves");
+        e.inWater = wet;
+        if (std::getenv("XA_VEH") && int(e.anim / 120.f) != int((e.anim + ticks) / 120.f))
+            std::printf("vehicle %d pos %.1f %.1f %.1f ground %.1f water %.1f up %.2f %.2f %.2f\n", e.wi, e.pos.x, e.pos.y, e.pos.z, g, w, e.spUp.x, e.spUp.y, e.spUp.z);
     }
     if (e.vFlags & 1) {                                                                                  // bob (sin / rand(600..800) per tick)
         e.bobPhase += 12.f * ticks;
@@ -1964,7 +2002,9 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         }
         if (e.cat == Ground && e.moving && e.kind != KSpider) {
             // probe from just above the unit so bridges and overhangs are not taken as ground
-            float g = e.groundSnap ? coll_->groundBelow(e.pos + Vec3{0, 0, 5}) : -1e9f;
+            const bool landVehicle = e.kind == KVehicle && !(e.vFlags & 8);   // only GROUND objects carry it (0x21c568)
+            float g = !e.groundSnap ? -1e9f : landVehicle ? coll_->surfaceBelow(e.pos + Vec3{0, 0, 5}, CollisionWorld::KGround, nullptr)
+                                                          : coll_->groundBelow(e.pos + Vec3{0, 0, 5});
             if (g > -1e8f) e.pos.z = g + e.groundOffset + e.bobZ;
         }
         if (dt > 0) e.vel = (e.pos - e.prevPos) * (1.f / dt);
@@ -2013,7 +2053,8 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) {
             if (e.moving) {
                 in->pos = e.pos;
-                in->rot = e.kind == KSpider ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw);
+                if (e.kind == KVehicle && e.landModel >= 0) in->model = e.inWater && e.waterModel >= 0 ? e.waterModel : e.landModel;
+                in->rot = (e.kind == KSpider || (e.kind == KVehicle && !(e.vFlags & 8))) ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw);
             } else if (e.cat == Static) in->pos = e.pos;
             if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - hullYaw); in->aimPitch = e.aimPitch; }
         }

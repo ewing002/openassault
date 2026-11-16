@@ -73,6 +73,9 @@ bool TypeDB::load(const GameFS& fs, const std::string& levelDir) {
             ls >> cur->activateWhenDestroyed;
         } else if (w == "CONNECT_TO_FLYING") {
             ls >> cur->connectToFlying;
+        } else if (w == "WATER_TYP") {         // 0x503c4: model used in water (NOTHING = none)
+            ls >> cur->waterTyp;
+            if (cur->waterTyp == "NOTHING") cur->waterTyp.clear();
         } else if (w == "ROTATE_PART") {
             ObjectType::Spin s; std::string kw;
             ls >> s.part >> kw >> s.speed[0] >> s.speed[1] >> s.speed[2];
