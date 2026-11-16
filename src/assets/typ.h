@@ -23,6 +23,7 @@ struct ObjectType {
     int magmaSpeed = -1, magmaTime = -1;            // MAGMA_SPEED_AND_TIME (speed-up pads)
     std::string flickerWhenDestroyed;              // energy barrier: switched off once all objects of this TYP are destroyed
     std::string activateWhenDestroyed;             // switch fires when this TYP is destroyed
+    std::string connectToFlying;                   // CONNECT_TO_FLYING <TYP> (0x506f2): rides rigidly on that (flying) object
     // *_WHEN_DESTROYED <TYP> (events 0x4f215, run by 0x582f4): when every object of the named TYP is
     // destroyed, objects of this TYP are removed (0), explode (1), explode after n ticks (2),
     // flicker for 90 ticks and vanish (3, FLICKER_WHEN_DESTROYED) or appear (4).

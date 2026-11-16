@@ -13,9 +13,8 @@
 namespace xa {
 
 // Enemy behaviour. Parameters come from OBJECT.TYP (PATH, *ACTIVATIONAREA) and ENEMY.DEF
-// (speed, rotatespeed, shoot_*, *_good_r ...). WESPE, BLITZ, PANTHER and BUGGY follow the
-// reverse engineered behaviour code (see docs/FORMATS.md); the other units use a simplified
-// re-creation.
+// (speed, rotatespeed, shoot_*, *_good_r ...). The behaviours follow the reverse engineered code of
+// the original (dispatcher 0x88184, see docs/FORMATS.md); SPIDER/SPIDER360 are still simplified.
 class EnemySystem {
 public:
     void init(const World& world, const TypeDB& types, const DefDB& defs, PathDB& paths,
@@ -30,12 +29,14 @@ public:
     void contacts(std::vector<std::pair<Vec3, Vec3>>& out, std::vector<int>* ids = nullptr) const;   // hostile units: position, velocity
     void friends(std::vector<Vec3>& out, std::vector<int>& ids) const;                              // ADV_FRIEND units (blue marks)
     void sounds(Audio& audio, Vec3 listener, float dt, bool on);   // looping unit sounds (DEF soundeffekt)
+    bool dying(int worldIndex) const { return worldIndex >= 0 && size_t(worldIndex) < byWorld_.size() && byWorld_[size_t(worldIndex)] >= 0 && enemies_[size_t(byWorld_[size_t(worldIndex)])].dState > 0 && enemies_[size_t(byWorld_[size_t(worldIndex)])].dState < 3; }   // long death sequence running (PLUTO)
     bool anyCrashing() const { for (const auto& e : enemies_) if (e.crashing) return true; return false; }
 private:
     enum Cat { Static, Ground, Air };
     enum State { Idle, OnPath, Attack };
     enum WState { WNone, WApproach, WClimb, WHover, WAim, WStrafe, WRetreat };
-    enum Kind { KOther, KWespe, KMosquito, KBlitz, KPanther, KBuggy, KDeathstorm, KFloh, KKiller, KAmbush, KTunnel, KMars, KSpider, KTerror, KImperator, KMover };
+    enum Kind { KOther, KWespe, KMosquito, KBlitz, KPanther, KBuggy, KDeathstorm, KFloh, KKiller, KAmbush, KTunnel, KMars, KSpider, KTerror, KImperator, KMover, KVehicle, KPluto };
+    struct Attach { int wi = -1; Vec3 home; Mat4 baseRot; float baseYaw = 0; };   // CONNECT_TO_FLYING child at rest
     struct Enemy {
         int wi = -1; Cat cat = Static; State state = Idle;
         bool active = false, armed = false, friendly = false, pathEnd = false, moving = false;
@@ -69,6 +70,15 @@ private:
         float imC = 0; int imSmokeT = 50, imBeamT = 150, imBeamEndT = 300, imEndT = 400; bool beamOn = false;
         int mvState = 0, mvIdx = 0, mvDir = 1;   // MOVINGWALL / BLOCK (0x85854)
         int spFlags = 0; float spSpeed = 0;
+        // ESEL / ESEL_AS / BARRACUDA (0x7635c): fixed speed, turn rate, decision cycle and flags from the dispatcher
+        // (waterZ: height of the flat water surface a boat started on)
+        float vSpeed = 0, vTurn = 0, bobPhase = 0, bobZ = 0, waterZ = 0; int vCycle = -1, vFlags = 0, rocketCnt = 0; bool vRockets = false;
+        // PLUTO (L6 mothership, case 0x57 / 0x877d8): rides between the heights of its first two path points,
+        // children (CONNECT_TO_FLYING) move with it; wakeBy = objects of its ACTIVATION_WHEN_DESTROYED TYP
+        std::vector<Attach> attached; std::vector<int> wakeBy; int attachedTo = -1;
+        float pzA = 0, pzB = 0, pVz = 0, beamT = -1, flashDmg = 3; int pIdx = 0; Vec3 beamSrc;
+        int dState = 0; float dT = 0, dVz = 0, plumeZ = 0; int dRing = 0;
+        Vec3 collPos; float collYaw = 0; bool collInit = false;   // pose the collision triangles were last moved to
         float mineOfs = 0, causeDmg = 1000; bool bandit = false;
         float glEndR = 80, glGoHigherT = 50, glMinR = 15, glNeigung = 16, glMaxWait = 50, glDirekt = 100;
     };
@@ -90,6 +100,9 @@ private:
     void tunnelAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void marsAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void spiderAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
+    void vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
+    void plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
+    void applyRigid(Enemy& ship);
     void terrorAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
     void moverAI(Enemy& e, Vec3 player, float dt);
     void imperatorAI(Enemy& e, Vec3 player, bool playerAlive, float dt);

@@ -71,6 +71,8 @@ bool TypeDB::load(const GameFS& fs, const std::string& levelDir) {
             cur->whenDestroyed.push_back(e);
         } else if (w == "ACTIVATION_WHEN_DESTROYED") {
             ls >> cur->activateWhenDestroyed;
+        } else if (w == "CONNECT_TO_FLYING") {
+            ls >> cur->connectToFlying;
         } else if (w == "ROTATE_PART") {
             ObjectType::Spin s; std::string kw;
             ls >> s.part >> kw >> s.speed[0] >> s.speed[1] >> s.speed[2];

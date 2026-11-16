@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(OpenAssault C CXX)
+# MSVC: link the C/C++ runtime statically, so the exe runs without the Visual C++ redistributable
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -10,6 +12,7 @@ if(NOT SDL2_FOUND)
   set(SDL_SHARED OFF CACHE BOOL "" FORCE)
   set(SDL_STATIC ON CACHE BOOL "" FORCE)
   set(SDL_TEST OFF CACHE BOOL "" FORCE)
+  set(SDL_CCACHE OFF CACHE BOOL "" FORCE)   # SDL picks up any ccache on PATH, which can vanish between builds
   FetchContent_Declare(SDL2 URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-2.30.9.tar.gz)
   FetchContent_MakeAvailable(SDL2)
 endif()

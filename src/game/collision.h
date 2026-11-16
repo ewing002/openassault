@@ -26,6 +26,8 @@ public:
     size_t triangleCount() const { return tris_.size(); }
     // Moving walls / blocks: shift all triangles of an owner (re-bucketed in the grid).
     void moveOwner(int owner, Vec3 delta);
+    // Rigid motion: the owner's triangles become m * (their pose at the first call).
+    void transformOwner(int owner, const Mat4& m);
     // owner of the last triangle resolveSphere pushed against (-1: none); reading clears it
     int takeContact() const { int o = lastContact_; lastContact_ = -1; return o; }
 private:
@@ -37,6 +39,8 @@ private:
     std::unordered_map<int64_t, std::vector<uint32_t>> grid_;
     std::vector<uint8_t> ownerDisabled_;
     std::unordered_map<int, std::vector<uint32_t>> ownerTris_;
+    std::unordered_map<int, std::vector<Tri>> ownerRest_;
+    const std::vector<uint32_t>& trisOf(int owner);
     void bucket(uint32_t id, bool add);
     bool enabled(const Tri& t) const { return t.owner < 0 || size_t(t.owner) >= ownerDisabled_.size() || !ownerDisabled_[size_t(t.owner)]; }
     mutable std::vector<uint32_t> stamp_;

@@ -5,6 +5,9 @@ Windowsra és Linuxra. Cél: **pontosan úgy viselkedjen, mint az eredeti** („
 játékmenet-szabályt az eredeti `XA_3DFX.EXE` visszafejtéséből veszünk, nem kitalálunk. Az eredeti
 játékadatokat (DATA, DATA.SFX, MUSIC) futásidőben olvassuk; a program nem tartalmaz eredeti adatot.
 
+Hatókör: csak az egyjátékos rész. A hálózati játék (DATA\NETWORK: ARCTIC, CITY, DUEL, HIGHLAND; NET_* típusok) a
+felhasználó döntése szerint **nem kell**, ne valósítsd meg.
+
 A felhasználó magyar; a válaszok, a riportok és a `docs/FORMATS.md` jegyzetei magyarul, a kódkommentek angolul.
 
 ## Munkamenet a felhasználóval
@@ -31,8 +34,10 @@ Külső kód: `third_party/stb_vorbis.c`, `third_party/stb_image.h` (HD textúr�
 
 ## Windowson (a felhasználó gépén)
 A projekt eddig Linuxon készült (natív build + MinGW kereszt-fordítás a Windows-exe-hez, tesztelés Xvfb-vel és wine-nal).
-**MSVC-vel még nem volt lefordítva** – az első Windowsos fordításnál számíts apró javítanivalóra (figyelmeztetések, hiányzó
-`#include`-ok, `M_PI` stb.). A MinGW-build bizonyítottan működik.
+Az MSVC-build (VS 2022 Build Tools) 2026-11-16 óta működik, javítás nélkül fordult; a C/C++ futtatókörnyezet statikusan
+linkelt (`CMAKE_MSVC_RUNTIME_LIBRARY`), így az exe nem kér Visual C++ redistributable-t, az SDL ccache-támogatása ki van
+kapcsolva. A felhasználó gépén a `python` parancs a Store álparancsa: **`py`-t használj** (3.14, benne capstone, numpy, pillow).
+A „Developer PowerShell” helyett a `vcvars64.bat` is jó: `cmd /c "<VS>\VC\Auxiliary\Build\vcvars64.bat && cmake --build build"`.
 
 Telepítendő (PowerShell, `winget`):
 ```
@@ -129,6 +134,15 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 (gombok és botok állíthatók, rezgés Off/Low/High); HD textúrák (Real-ESRGAN, kapcsolható); anizotróp szűrés.
 
 ## Feltételezések / nyitott kérdések
+- SPIDER / SPIDER360: a döntések az eredeti szerint (vehicleAI), de a falon/mennyezeten járás (0x7132c) és a
+  mennyezetről leugrás (1-es jelző) nincs megvalósítva – a pók csak a talajon jár.
+- A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
+  azonnal indul, csak találat ébreszt, 220-as lőtáv). Ez minden ellenség ébredését és lőtávját érintheti; játékban nem tesztelve.
+- ESEL / ESEL_AS / BARRACUDA (0x7635c): a vízfelismerés közelítés, a vízi modellcsere (WATER_TYP), a talajdőlés,
+  a fák kidöntése és a zuhanás hiányzik (részletek: FORMATS.md).
+- PLUTO (L6 anyahajó): a halálsor FLASH2/FINALFACE sprite-jai helyett tűz- és robbanáseffektek; a villám és a
+  robbanássor csak számokkal (XA_TRACE) ellenőrizve, játékban nem. Az ACTIVATION_WHEN_DESTROYED „szunnyadás”
+  (0x59d1c) általános ellenségekre (pl. FUEHLER/EBOLAend) nincs megvalósítva.
 - L4 MISS_11 „DESTROYED ADV” cél: ZOOM nélküli eligazítás után teljesültnek vesszük.
 - Ellenséges jelölőkör színe: az eredeti kód 0x5acb (szürke), a felhasználó videója alapján világos fehérrel rajzoljuk.
 - Baráti egységek jelölése (kék kör, TARGETF.DAT, kék csík) csak kódból, játékban nem ellenőrizve.

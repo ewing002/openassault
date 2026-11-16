@@ -187,7 +187,12 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   [good_r, max_r] között. wespe_min_r-nél közelebb vagy találatkor (hit_reaction %) 0x200 hátrálás (sebesség×−2, orral a játékos
   felé) távolság + delta_r-ig. Lövés a 0x100 és 0x200 állapotban (különben shoot_random). Sebességszorzók: 0x7a6c4..0x7a6d0 = 1, 3, −2, 1.
 * OBJECT.TYP területek (ACTIVATIONAREA +0x30, SHOOTACTIVATIONAREA +0x34, PATHACTIVATIONAREA +0x38) ×1600 nyers egységként
-  tárolódnak (0x4fca0), hiányzó kulcs = −1 (sosem teljesül). A területpróbák tengelyenkénti dobozok (|dx|, |dy| < r).
+  tárolódnak (0x4fca0). A hiányzó kulcs (−1) helyére a betöltés végén (0x50e1d) a viselkedés alapértéke kerül a 0x17CF50-es
+  névtábla rekordjának +0x40 / +0x44 / +0x48 mezőjéből (nyers egység; 0 = sosem teljesül). Néhány (aktiválás / lövés / útvonal):
+  WESPE 500000/300000/800000, MOSQUITO 600000/400000/800000, BLITZ 450000/350000/800000, PANTHER és BUGGY 400000/300000/800000,
+  SPIDER(360) 450000/350000/800000, ESEL(_AS) 500000/0/800000, BARRACUDA 450000/300000/800000, G_TURM, R_TURM, AMBUSH,
+  TUNNELPATH, MOVINGWALL 445000/345000/800000, FLOH 300000/300000/2000000; BUILDING_ENEMY, BLOCK_ENEMY, MARS, ADLER, PLUTO 0.
+  A teljes tábla az enemies.cpp `areaDefaults` függvényében. A területpróbák tengelyenkénti dobozok (|dx|, |dy| < r).
 * Földi járművek (BLITZ 0x7f99c, PANTHER 0x818bc, BUGGY 0x82950), közös rész:
   - Útvonal (0x20f3c8, 0x1e bájtos rekord: pos +0/+4/+8, TIME +0x12, SPEED +0x16, FLAG +0x1a): indul, ha a játékos az első
     pont PATHACTIVATIONAREA dobozában van; addig a jármű áll. FLAG 1 = fél sebesség, 0x10 = SPEED érvényes (csak ekkor!),
@@ -243,9 +248,73 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
 * MARS (0x85e44): útvonalát egyenesen repüli (pont 3 sugáron belül), utána lebeg (8, csak ekkor lő). panther_min_r-en belül
   vagy találatkor 2: véletlen irányú kitörés (függőleges ±speed/8) 50 (találat: 100) tickig; panther_max_r-en túl 0x10:
   rárontás a játékosra 50 tickig. Magassága a játékos alatt 10 és felett 50 egység között marad.
-* SPIDER / SPIDER360 (0x77534, egyszerűsítve): útvonal után, amíg a játékos az ACTIVATIONAREA-ban van, 100 tickes
-  szakaszokban a játékos felé (szórással) megy; 2001 HP alatt 50 tickig menekül, ~32 egységen belül gyorsan hátrál.
-  SPIDER360 találatra véletlen szögben elfordul 64..256 tickig. A területen kívül visszamegy a kiindulási helyére.
+* SPIDER / SPIDER360 (0x8c4ab / 0x8c710 → 0x77534, argumentumok: DEF speed, rotatespeed, egy harmadik DEF-érték (a
+  lábak képkocka-sebessége, [0x94] += érték·tick/0x500, 60-nál körbefordul), ciklus 100, ACTIVATIONAREA, jelzők 0xb / 0xc).
+  A döntések azonosak a 0x7635c járműrutinéval (útvonal, hazatérés, menekülés ≤ 2000 HP-nál, hátrálás közelről, célpont a
+  játékos pontosan); a 8-as jelző itt a „találatkor döntés + ±1000..3000 elfordulás rand%193+64 tickig” (a 0x7635c-ben ez
+  a 2-es), a 0x40-es: találatkor ±(500..1500) elfordulás rand%51+200 tickig. Ezen felül: a pók bármely felületen jár, a
+  talajnormálhoz igazodva (0x7132c; falak, mennyezet); az 1-es jelzővel (SPIDER) mennyezetről (normál z < −32) leugrik:
+  [0x7c] = 1, ballisztikus pálya (sebesség a normálból, z −= 175/tick, sebesség ·62/64 képkockánként); a 2-es jelző a
+  lábakat animálja (0x7623c, 10 láb). Talaj nélkül 175/tick-kel esik, 20 sugárnyi esés után megsemmisül. A lövés a
+  visszatérés után 0x7c4d0 (ENEMY_SHOOT_SMALL sablon), ha a rutin nem jelez „nem lő” pontot és [0x84] ≠ 1.
+  A portban a pók a `vehicleAI`-t futtatja ezekkel az argumentumokkal; a falon/mennyezeten járás és a leugrás nincs meg.
+* Az elosztó ugrótáblája: 0x880c8 + 4·(viselkedésindex − 0x53), 0x53..0x7c (0x891f9). A viselkedésindexek a 0x17CF50-es
+  névtáblában 0x56 bájtos rekordokban vannak (0x57 PLUTO, 0x68 ESEL, 0x69 ESEL_AS, 0x6d SPIDER, 0x6e SPIDER360, 0x72 BARRACUDA).
+* ESEL / ESEL_AS / BARRACUDA (0x8a768, 0x8a8b2, 0x8b997): mindhárom a közös 0x7635c járműrutint hívja rögzített
+  argumentumokkal; az ENEMY.DEF speed/rotatespeed értékét nem használják.
+  | | sebesség | fordulás | döntési ciklus | jelzők |
+  |---|---|---|---|---|
+  | ESEL | 175 | 6 | −1 (nincs) | 0 |
+  | ESEL_AS | 175 | 6 | −1 | 4 |
+  | BARRACUDA | 350 | 12 | 15 tick | 9 |
+  Jelzők: 1 ringatózik a vízen (z += sin(fázis)·tick / rand(600..800), fázis += 12·tick), 2 találatkor véletlen
+  elfordulás (±1000..3000 egység, rand%193+64 tick), 4 csak az útvonalán mozog, 8 nem hagyhatja el a vizet (hajó).
+  - Útvonal: mint a földi járműveknél (PATHACTIVATIONAREA az első pontnál, addig áll; útvonalon a ciklus 8 tick,
+    dupla fordulás; TIME, FLAG 1/2/4/8/0x10/0x20).
+  - Útvonalon kívül: ha a játékos nincs az ACTIVATIONAREA dobozban és nincs riasztás, visszamegy a kiinduló helyére
+    (2 sugáron belül megáll); különben a játékos a cél.
+  - Ciklusonként új irány: legfeljebb 2000 HP-nál menekül (cél = 3·poz − 2·játékos, 50 tick); ha
+    ((dx/32)² + (dy/32)²)/256 < 4000 (kb. 32 egység), elhátrál (cél = poz + 2·(poz − játékos)), a sebesség erre a
+    képkockára (4000 − q)·2·sebesség/4000-rel nő, 5 tick. −1-es ciklusnál (ESEL) sosem választ új irányt: egyenesen
+    megy tovább, csak akadálynál fordul.
+  - Sebesség: a kívánt felé tickenként 24/512 aránnyal (0xa0). Az irány 0x73a10-zal fordul (fordulás·tick).
+  - Akadály: tárgy (0x21c57c) → a mozgás visszavonva, célirány = jelenlegi + 12·tick, 200 tick nincs döntés;
+    egység/játékos (0x21c5a4, 0x21c578) → −12·tick; túl meredek talaj (normál z < 10000) vagy vízből kilépő hajó → 250 tick.
+    Fák (0x21c580) alatt a jármű átgázol (a fát kidönti). Ha nincs alatta talaj, 100/tick sebességgel zuhan, és
+    20 sugárnyi esés után megsemmisül.
+  - Vízben (0x21c56c lista) a nem hajó jármű a WATER_TYP modellre vált (pl. WATER_ESEL), sebessége 2/3.
+  - ESEL és ESEL_AS nem lő. BARRACUDA (0x8ba03): ha a játékos a SHOOTACTIVATIONAREA dobozában van (|dz| < fele;
+    a nehézségi maximum 0x253620 korlátozza, láthatatlanság alatt 1), tickenként számláló fut: 5-nél az 1., 15-nél
+    a 2. indítóból SMALL_ROCKET_ENEMY rakéta, 1000 után nullázódik. SHOOTACTIVATIONAREA nélkül az alapérték (300000) él.
+  - A portban: a vízfelismerés közelítés (a hajó azon a sík felületen marad, amelyen indult), a vízi modellcsere,
+    a 2/3-os vízi sebesség, a talajdőlés szerinti billenés, a fák kidöntése és a zuhanás nincs megvalósítva.
+* ACTIVATION_WHEN_DESTROYED <TYP> = 7-es esemény (0x4ffce). 0x59d1c: amíg a megnevezett TYP-ből van objektum (0x57704: élő,
+  vagy APPEAR_WHEN_DESTROYED-re várakozó a 0x1a5da8 / 0x1a5168 listákban), az objektumon [0x84] = 1 („szunnyad”: a
+  0x7c514 nem lő, 0x89077 kihagyja a 0x85620-at). A port ezt csak a pályakapcsolókra és a PLUTO-ra valósítja meg.
+* PLUTO (0x8947b, LEVEL06 BIG_END_SHIP, az anyahajó, ACTIVATION_WHEN_DESTROYED FUEHLER): épp a szunnyadó állapotban
+  aktív, azaz amíg a FUEHLER csápok léteznek (a megjelenésük előtt is). Ekkor 0x877d8, majd [0x84] = 0:
+  - forog: gamma += tick/2 (egy fordulat 8192 tick);
+  - az ENDSHIP.PTH első két pontjának magassága között ingázik (a pontok xy-ja azonos): a függőleges sebesség ±100/tick
+    felé 50-es gyorsítással (0x7bb0c), 1000 egységen belül a másik pont a cél;
+  - villám: tickenként egy véletlen sugár a játékostól (tengelyenként ±0x40000) – ha a hajótestet éri, onnan 32 tickes
+    csapás indul ([0xfc], [0x108]); a forráspont képkockánként ±2048-cal remeg. 128000 egységen belül a játékos
+    tickenként a FLASH1 cause_damage-ét kapja (L6: 3), a sugár mentén 12800-anként FLASH1 sprite.
+  Megsemmisülve (élete 9 000 000, az eND_GEN_BIG generátorok EXPLODE_WHEN_DESTROYED eseménye öli meg):
+  - 0x27100 fölött: t = 450-ről csökken, tickenként (rand%450 > t) eséllyel robbanás a hajó körül (xy ±0x46023, z ±0x1400a,
+    méret 50000 − 100·t), a hajó helyzete képkockánként ±0x400-zal remeg; t < 0 után zuhan (cél −10000 egység/képkocka,
+    gyorsítás 300) 0x27100-ig;
+  - lent t nő: 1024 fölött négy FLASH2 oszlop emelkedik (1250/tick) a hajó körül 0x5dc0·16384/1024 távolságban
+    (yaw + k·90°), a robbanások mérete 50000 + 100·t, 30 tickenként FINALFACE sprite (32 db); 2048-nál eltűnik (0x7295c).
+* CONNECT_TO_FLYING <TYP> (0x506f2: típus +0x66, jelző +0x64 |= 8): betöltéskor (0x58cc4, 0x621e9) a gyerek az első
+  ilyen TYP-ű objektumhoz kötődik, eltárolja a helyzetkülönbséget (+0xc8..0xd0) és a szülő, ill. saját szögeit
+  (+0xd4.., +0xda..). 0x70b12 minden képkockában: gyerek helye = szülő helye + a szülő szögváltozásával forgatott eltolás,
+  gyerek szögei = saját kezdőszögek + szögváltozás.
+* Az IF DESTROYED (célrekord-jelző 0x20, kiértékelés 0x38bf0) az objektumlistákban még meglévő objektumokat számolja;
+  egy egység a halálidőzítője végén kerül ki belőlük (0x7295c). Ezért az anyahajós küldetés (L6 MISS_98) csak a teljes
+  robbanássor után teljesül.
+* A portban (enemies.cpp `plutoAI`, `applyRigid`): a FUEHLER-figyelés a hajó saját ellenségkészletére szűkül (az L6-ban
+  készletenként egy anyahajó van), a gyerek is a saját készlete anyahajójához kötődik. Az ütközési háromszögek a hajóval
+  együtt forognak (`CollisionWorld::transformOwner`). A FLASH2/FINALFACE sprite-ok helyett tűz- és robbanáseffektek látszanak.
 * Találat (0x7281c): a 0x76 bájt 2-es és 4-es bitje beáll, [0x44] = a játékos távolsága × 1,5. Amíg a 2-es bit áll,
   az egység úgy viselkedik, mintha a játékos az aktiválási területen belül lenne (útvonal indul, pók/akna ébren); a bit
   törlődik, ha a játékos ennél messzebb kerül.

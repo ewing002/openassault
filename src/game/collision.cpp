@@ -69,14 +69,38 @@ void CollisionWorld::bucket(uint32_t id, bool add) {
         }
 }
 
-void CollisionWorld::moveOwner(int owner, Vec3 delta) {
+const std::vector<uint32_t>& CollisionWorld::trisOf(int owner) {
     auto it = ownerTris_.find(owner);
     if (it == ownerTris_.end()) {
         std::vector<uint32_t> ids;
         for (uint32_t i = 0; i < tris_.size(); i++) if (tris_[i].owner == owner) ids.push_back(i);
         it = ownerTris_.emplace(owner, std::move(ids)).first;
     }
-    for (uint32_t id : it->second) {
+    return it->second;
+}
+
+void CollisionWorld::transformOwner(int owner, const Mat4& m) {
+    const auto& ids = trisOf(owner);
+    auto rit = ownerRest_.find(owner);
+    if (rit == ownerRest_.end()) {
+        std::vector<Tri> rest; rest.reserve(ids.size());
+        for (uint32_t id : ids) rest.push_back(tris_[id]);
+        rit = ownerRest_.emplace(owner, std::move(rest)).first;
+    }
+    for (size_t k = 0; k < ids.size(); k++) {
+        uint32_t id = ids[k];
+        const Tri& r = rit->second[k];
+        bucket(id, false);
+        Tri& t = tris_[id];
+        t.a = m.transformPoint(r.a); t.b = m.transformPoint(r.b); t.c = m.transformPoint(r.c);
+        Vec3 n = cross(t.b - t.a, t.c - t.a); float len = std::sqrt(dot(n, n));
+        if (len > 1e-6f) t.n = n * (1.f / len);
+        bucket(id, true);
+    }
+}
+
+void CollisionWorld::moveOwner(int owner, Vec3 delta) {
+    for (uint32_t id : trisOf(owner)) {
         bucket(id, false);
         Tri& t = tris_[id]; t.a = t.a + delta; t.b = t.b + delta; t.c = t.c + delta;
         bucket(id, true);

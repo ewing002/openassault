@@ -1222,6 +1222,9 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 if (i < shieldDown.size() && shieldDown[i] == 1)
                     if (const ObjectType* et = types.get(world.objects()[i].objClass); et && !et->whenDestroyed.empty())
                         removed = et->whenDestroyed.front().kind != 4;
+                // 0x38bf0 counts the objects still in the lists: a unit leaves them at the end of its death
+                // sequence (0x7295c), so the mothership counts until its explosions are over
+                if (enemies.dying(int(i))) continue;
                 if (t && t->alive && !removed) { if (std::getenv("XA_DEBUG")) std::printf("goal %s: obj %zu set %s still alive\n", c.typ.c_str(), i, set.c_str()); continue; }
                 dead++;
             }
