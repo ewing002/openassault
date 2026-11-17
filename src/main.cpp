@@ -2,6 +2,7 @@
 // Milestone 1: loads original level data and renders it with OpenGL 3.3.
 #include <SDL.h>
 #include "core/fs.h"
+#include "core/lang.h"
 #include "assets/textures.h"
 #include "assets/model.h"
 #include "assets/world.h"
@@ -243,7 +244,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         }
     };
     struct Item { std::string label; int action; bool enabled = true; };
-    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AHdTex, ARumble, ABriefing, AKeys, AResetKeys, AStick0 = 280, AKey0 = 300,
+    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AHdTex, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, AStick0 = 280, AKey0 = 300,
            AArea0 = 100, AMission0 = 200 };
     std::function<void()> confirmYes; Page confirmBack = Main; int confirmText = 53;
     // top ten (0xa1e58): a finished game enters its score; the name is typed in place
@@ -278,7 +279,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         } else if (page == Missions) {
             for (size_t m = 0; m < missions.size(); m++) {
                 int n = missionNo[m];
-                std::string l = n <= 16 ? gfx.get(150 + n) : "Mission " + std::to_string(n);
+                std::string l = n <= 16 ? gfx.get(150 + n) : lang::tr("Mission") + " " + std::to_string(n);
                 v.push_back({l, AMission0 + int(m)});
             }
             v.push_back({gfx.get(16), ABack});
@@ -286,13 +287,14 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             v = {{gfx.get(99), AYes}, {gfx.get(100), ANo}};
         } else if (page == Options) {
             v = {{gfx.get(56), ASound}, {gfx.get(57), ANone, false}, {gfx.get(58), ADetail}, {gfx.get(59), AKeys},
-                 {std::string("Rumble: ") + (opt.settings.rumble == 0 ? "Off" : opt.settings.rumble == 1 ? "Low" : "High"), ARumble}, {gfx.get(16), ABack}};
+                 {lang::tr("Rumble") + ": " + gfx.get(opt.settings.rumble == 0 ? 72 : opt.settings.rumble == 1 ? 127 : 129), ARumble},
+                 {lang::tr("Language") + ": " + lang::displayName(lang::code()), ALanguage}, {gfx.get(16), ABack}};
         } else if (page == Keys) {
             auto keyName = [&](int v) -> std::string {
                 if (v <= 0) return "-";
                 if (v == kMouse + SDL_BUTTON_LEFT) return gfx.get(282);
                 if (v == kMouse + SDL_BUTTON_RIGHT) return gfx.get(283);
-                if (v >= kMouse) return "Mouse " + std::to_string(v - kMouse);
+                if (v >= kMouse) return lang::tr("Mouse") + " " + std::to_string(v - kMouse);
                 std::string n = SDL_GetScancodeName(SDL_Scancode(v));
                 for (auto& c : n) c = char(std::toupper((unsigned char)c));
                 return n.empty() ? "?" : n;
@@ -303,21 +305,21 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (capturing == c) l += "?";
                 else {
                     l += keyName(opt.settings.keys[c][0]); if (opt.settings.keys[c][1] > 0) l += " / " + keyName(opt.settings.keys[c][1]);
-                    if (opt.settings.pad[c] >= pad::kPad) l += " / " + pad::name(opt.settings.pad[c] - pad::kPad);
+                    if (opt.settings.pad[c] >= pad::kPad) l += " / " + lang::tr(pad::name(opt.settings.pad[c] - pad::kPad));
                 }
                 v.push_back({l, AKey0 + c});
             }
             static const char* stickText[SCount] = {"Stick forward/back", "Stick turn", "Stick drift", "Stick height"};
             for (int s = 0; s < SCount; s++)
-                v.push_back({std::string(stickText[s]) + ":  " + (capturingStick == s ? std::string("?") : pad::stickName(opt.settings.stick[s])), AStick0 + s});
+                v.push_back({lang::tr(stickText[s]) + ":  " + (capturingStick == s ? std::string("?") : lang::tr(pad::stickName(opt.settings.stick[s]))), AStick0 + s});
             v.push_back({gfx.get(52), AResetKeys});
             v.push_back({gfx.get(16), ABack});
         } else if (page == Detail) {
             auto trim = [](std::string s) { size_t a = s.find_first_not_of(' '); return a == std::string::npos ? s : s.substr(a); };
             v = {{trim(gfx.get(124)) + " " + gfx.get(127 + opt.settings.viewRange), AViewRange},
-                 {"View distance: " + distanceBar(opt.settings.viewDistance), AViewDist},
-                 {std::string("HD textures: ") + (!hdPack ? "Not installed" : opt.settings.hdTextures ? "On" : "Off"), AHdTex, hdPack},
-                 {std::string("Fullscreen: ") + (opt.settings.fullscreen ? "On" : "Off"), AFullscreen}, {gfx.get(16), ABack}};
+                 {lang::tr("View distance") + ": " + distanceBar(opt.settings.viewDistance), AViewDist},
+                 {lang::tr("HD textures") + ": " + (!hdPack ? lang::tr("Not installed") : gfx.get(opt.settings.hdTextures ? 71 : 72)), AHdTex, hdPack},
+                 {lang::tr("Fullscreen") + ": " + gfx.get(opt.settings.fullscreen ? 71 : 72), AFullscreen}, {gfx.get(16), ABack}};
         } else if (page == Sound) {
             auto trim = [](std::string s) { size_t a = s.find_first_not_of(' '); return a == std::string::npos ? s : s.substr(a); };
             v = {{trim(gfx.get(88)) + " " + gfx.get(opt.settings.music ? 94 : 96), AMusic},
@@ -396,6 +398,15 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 return;
             }
             if (a == AHdTex) { opt.settings.hdTextures = !opt.settings.hdTextures; profile::saveSettings(opt.settings); return; }
+            if (a == ALanguage) {                     // OpenAssault: text language, the menu texts reload at once
+                auto v = lang::available();
+                auto it = std::find(v.begin(), v.end(), lang::code());
+                size_t k = it == v.end() ? 0 : size_t(it - v.begin());
+                k = (k + (dir > 0 ? 1 : v.size() - 1)) % v.size();
+                opt.settings.language = v[k]; lang::set(v[k]); profile::saveSettings(opt.settings);
+                gfx = TextDB(); gfx.load(fs, "DATA\\MENU\\TEXT\\GFX.CHR");
+                return;
+            }
             if (a == AFullscreen) { setFullscreen(win, opt.settings, !opt.settings.fullscreen); return; }
             if (a == AViewDist) { opt.settings.viewDistance = std::clamp(opt.settings.viewDistance + dir * 25, 50, 300); profile::saveSettings(opt.settings); return; }
             if (a == AViewRange) { opt.settings.viewRange = (opt.settings.viewRange + (dir > 0 ? 1 : 2)) % 3; profile::saveSettings(opt.settings); return; }
@@ -434,7 +445,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             else if (a >= AKey0 && a < AKey0 + CControlCount) capturing = a - AKey0;
             else if (a >= AStick0 && a < AStick0 + SCount) capturingStick = a - AStick0;
             else if (a == AMusic || a == AMusicVol || a == ASfxVol || a == AViewRange || a == ABriefing) adjust(a, 1);
-            else if (a == AFullscreen || a == AHdTex || a == ARumble) adjust(a, 1);
+            else if (a == AFullscreen || a == AHdTex || a == ARumble || a == ALanguage) adjust(a, 1);
             else if (a == AViewDist) adjust(a, opt.settings.viewDistance >= 300 ? -10 : 1);
             else if (a == ATop) { top = profile::loadTop(); page = TopTen; }
             else if (a == ACredits) page = Credits;
@@ -623,7 +634,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 text.draw(q, fPilot, diff, x0 + 44 - text.width(fPilot, diff) / 2, y0 + 216, white);
                 SaveGame g; int lvl = 1, mis = 1, pts = 0;
                 if (profile::latest(p, g)) { lvl = g.level; mis = g.mission; pts = g.score; }
-                std::string areaText = gfx.get(100 + lvl) + " of " + std::to_string(profile::areaLimit(p));
+                std::string areaText = gfx.get(100 + lvl) + " " + gfx.get(296) + " " + std::to_string(profile::areaLimit(p));   // GFX 296 "of"
                 text.draw(q, fPilot, areaText, x0 + 114, y0 + 199, white);
                 text.draw(q, fPilot, gfx.get(150 + std::min(mis, 16)), x0 + 114, y0 + 208, white);
                 text.draw(q, fPilot, gfx.get(181) + " " + std::to_string(pts), x0 + 114, y0 + 217, white);
@@ -661,8 +672,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             pic(back);
             pilotCorner();
             headLine(heading(), 62);
-            if (page == Main && opt.cheats) text.draw(q, fDark, "CHEAT CODES ACTIVATED", 40, 460, white);
-            if (page == Main && opt.assault) text.draw(q, fDark, "ASSAULT MODE ACTIVATED", 40, 446, white);
+            if (page == Main && opt.cheats) text.draw(q, fDark, lang::tr("CHEAT CODES ACTIVATED"), 40, 460, white);
+            if (page == Main && opt.assault) text.draw(q, fDark, lang::tr("ASSAULT MODE ACTIVATED"), 40, 446, white);
             for (size_t i = 0; i < list.size(); i++) {
                 const auto& f = !list[i].enabled ? fUsel : int(i) == sel ? fItem : fDark;
                 float iw = text.width(f, list[i].label);
@@ -1113,9 +1124,9 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             case 0: m = ingameText.get(21); break;                         // SMART BOMB
             case 1: m = ingameText.get(22); break;                         // THUNDERBOLT
             case 3: m = ingameText.get(23); break;                         // SCREENING DEVICE
-            case 4: case 5: case 6: m = fmt1(16, weapons[x - 4]); break;   // AMMUNITION FOR %s
+            case 4: case 5: case 6: m = fmt1(16, lang::tr(weapons[x - 4])); break;   // AMMUNITION FOR %s
             case 7: case 8: {                                              // %s %ld
-                std::string f = fmt1(17, weapons[x - 7]); auto p = f.find("%ld");
+                std::string f = fmt1(17, lang::tr(weapons[x - 7])); auto p = f.find("%ld");
                 if (p != std::string::npos) f.replace(p, 3, std::to_string(combat.arms.level[x - 7] + 1));
                 m = f; break; }
             case 9: m = ingameText.get(18); break;                         // FIRE FLASH
@@ -1453,7 +1464,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (e.type == SDL_KEYDOWN && briefing.active() && (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_SPACE || e.key.keysym.sym == SDLK_RETURN)) { briefing.skip(); continue; }
             if (e.type == SDL_MOUSEBUTTONDOWN && briefing.active()) { briefing.skip(); continue; }
             if (e.type == SDL_KEYDOWN && askQuit) {                       // TERMINATE MISSION? (Y/N)
-                if (e.key.keysym.sym == SDLK_y || e.key.keysym.sym == SDLK_z) { exitCode = RunMenu; running = false; }
+                if (e.key.keysym.sym == SDLK_y || e.key.keysym.sym == SDLK_z || e.key.keysym.sym == SDLK_i) { exitCode = RunMenu; running = false; }   // I: "igen" (Hungarian texts)
                 else if (e.key.keysym.sym == SDLK_n || e.key.keysym.sym == SDLK_ESCAPE) askQuit = false;
                 continue;
             }
@@ -2200,12 +2211,12 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (monitorView) {          // inside the monitor, under the picture
                 const float sc = float(h) / 480.f, ox = float(w) * 0.5f - 320.f * sc;
                 std::vector<Renderer::HudQuad> hq; text.sx = text.sy = sc;
-                text.draw(hq, text.small, "SPACE / ESC: SKIP BRIEFING", Hud::kMonX1 - text.width(text.small, "SPACE / ESC: SKIP BRIEFING") - 8.f, Hud::kMonY1 - 16.f, hint);
+                text.draw(hq, text.small, lang::tr("SPACE / ESC: SKIP BRIEFING"), Hud::kMonX1 - text.width(text.small, lang::tr("SPACE / ESC: SKIP BRIEFING")) - 8.f, Hud::kMonY1 - 16.f, hint);
                 for (auto& q : hq) { q.x0 += ox; q.x1 += ox; }
                 hud.insert(hud.end(), hq.begin(), hq.end());
                 text.begin(w, h);
             } else
-                text.draw(hud, text.small, "SPACE / ESC: SKIP BRIEFING", 640.f - text.width(text.small, "SPACE / ESC: SKIP BRIEFING") - 12.f, 452.f, hint);
+                text.draw(hud, text.small, lang::tr("SPACE / ESC: SKIP BRIEFING"), 640.f - text.width(text.small, lang::tr("SPACE / ESC: SKIP BRIEFING")) - 12.f, 452.f, hint);
             if (briefing.fade > 0) hud.push_back({0, 0, float(w), float(h), {0, 0, 0, uint8_t(255 * briefing.fade)}});
         } else if (flying) {
             // Original cockpit HUD (GLOBAL\COCKPIT): panels, shield bar, counters, radar, target marks.
@@ -2420,7 +2431,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 char bb[64]; std::snprintf(bb, sizeof bb, ingameText.get(82).c_str(), long(bonusLeft) / 60, long(bonusLeft) % 60);
                 text.draw(hud, text.big, bb, 320.f - text.width(text.big, bb) / 2, 235.f, yellow);
             }
-            if (deathTimer > 0 && !crashing) text.draw(hud, text.big, "SIOUX DESTROYED", 320.f - text.width(text.big, "SIOUX DESTROYED") / 2, 230.f, yellow);
+            if (deathTimer > 0 && !crashing) text.draw(hud, text.big, lang::tr("SIOUX DESTROYED"), 320.f - text.width(text.big, lang::tr("SIOUX DESTROYED")) / 2, 230.f, yellow);
         }
         if (endScreen) {
             // level-end screen (0x354b4): a box opens in the middle, then the operation summary
@@ -2527,6 +2538,9 @@ int main(int argc, char** argv) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     opt.settings = profile::loadSettings();
+    if (char* base = SDL_GetBasePath()) { lang::init(base); SDL_free(base); }
+    if (const char* l = std::getenv("XA_LANG")) opt.settings.language = l;     // testing: XA_LANG=EN / HU
+    lang::set(opt.settings.language);
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
     if (opt.fullscreen) opt.settings.fullscreen = true;
     if (opt.settings.fullscreen && opt.shot.empty()) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;

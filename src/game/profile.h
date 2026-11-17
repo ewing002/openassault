@@ -62,6 +62,7 @@ struct Settings {
     bool speech = true;                         // INIT.CFG SPEAK
     int viewRange = 2;                          // INIT.CFG DETAILSIGHT: 0 low .. 2 high
     int rumble = 2;                             // OpenAssault: controller rumble 0 off, 1 low, 2 high
+    std::string language = "HU";                // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original
     bool hdTextures = true;                     // OpenAssault: HD texture pack (HDTEX) / 2x textures
     bool fullscreen = false;                    // OpenAssault: Options > Graphic Detail, Alt+Enter
     int viewDistance = 100;                     // OpenAssault: viewing distance multiplier in percent (50..300)

@@ -185,6 +185,7 @@ Settings loadSettings() {
         else if (k == "HDTEXTURES") s.hdTextures = v != 0;
         else if (k == "RUMBLE") s.rumble = std::clamp(v, 0, 2);
         else if (k == "VIEWDISTANCE") s.viewDistance = std::clamp(v, 50, 300);
+        else if (k == "LANGUAGE") { std::string l = line.substr(eq + 1); while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); if (!l.empty()) s.language = l; }
         else if (k.rfind("STICK", 0) == 0) { int id = std::atoi(k.c_str() + 5); if (id >= 0 && id < SCount) s.stick[id] = std::clamp(v, -1, 7); }
         else if (k.rfind("PAD", 0) == 0) { int id = std::atoi(k.c_str() + 3); if (id >= 0 && id < CControlCount) s.pad[id] = v; }
         else if (k.rfind("KEY", 0) == 0) {
@@ -198,7 +199,7 @@ Settings loadSettings() {
 void saveSettings(const Settings& s) {
     std::ofstream f(folder() + "OPENASSAULT.CFG", std::ios::trunc);
     f << "PILOT=" << s.pilot << "\nMUSICVOLUME=" << s.musicVolume << "\nSFXVOLUME=" << s.sfxVolume << "\nMUSIC=" << int(s.music)
-      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nHDTEXTURES=" << int(s.hdTextures) << "\nRUMBLE=" << s.rumble << "\n";
+      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nHDTEXTURES=" << int(s.hdTextures) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
     for (int i = 0; i < CControlCount; i++) f << "KEY" << i << "=" << s.keys[i][0] << "," << s.keys[i][1] << "\n";
     for (int i = 0; i < CControlCount; i++) f << "PAD" << i << "=" << s.pad[i] << "\n";
     for (int i = 0; i < SCount; i++) f << "STICK" << i << "=" << s.stick[i] << "\n";

@@ -8,11 +8,12 @@ A 13 lépéses ütemterv és az extrák elkészültek – a részletes lista, a 
 munkamódszer a `CLAUDE.md`-ben, a formátumok és szabályok a `docs/FORMATS.md`-ben vannak.
 
 ## Indítás
-Tedd az `openassault.exe`-t a játék mappájába vagy egy almappájába (pl. `D:\ai\Extreme Assault\openassault\bin\`).
+Tedd az `openassault.exe`-t a játék mappájába vagy egy almappájába (pl. `D:\ai\visszaforditasok\Extreme Assault\openassault\bin\`).
 ```
 openassault.exe [--level 1..6] [--mission 1..98] [--fullscreen] [--size 1920x1080] [--game <játék mappa>] [--nomenu]
 ```
 Paraméter nélkül a főmenü indul (nyilak/egér + Enter); `--level`/`--mission` közvetlenül a küldetést indítja.
+A szövegek alapból magyarul jelennek meg (a `lang` mappa az exe mellett), angolra a Beállítások → Nyelv sorral lehet váltani.
 Helikopter: W/S előre/hátra, A/D oldalazás, egér vagy nyilak fordulás, Szóköz/E emelkedés, Ctrl/Q süllyedés, Shift gyorsítás.
 Az eligazítás a Szóköz/Esc/Enter gombbal vagy egérkattintással átugorható.
 Tüzelés: bal egérgomb / F = kiválasztott fegyver, 1/2/3, Tab vagy egérgörgő = fegyverváltás (a 3. fegyver a WEAPON3 extra után),

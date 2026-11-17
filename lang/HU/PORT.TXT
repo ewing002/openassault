@@ -1,0 +1,39 @@
+# OpenAssault - a port saját szövegei magyarul (UTF-8). Formátum: angol szöveg = fordítás
+@name = Magyar
+
+Mission = Küldetés
+Rumble = Rezgés
+Language = Nyelv
+Mouse = Egér
+View distance = Látótávolság-szorzó
+HD textures = HD textúrák
+Not installed = nincs telepítve
+Fullscreen = Teljes képernyő
+CHEAT CODES ACTIVATED = CSALÓKÓDOK BEKAPCSOLVA
+ASSAULT MODE ACTIVATED = ROHAMMÓD BEKAPCSOLVA
+SPACE / ESC: SKIP BRIEFING = SZÓKÖZ / ESC: ELIGAZÍTÁS ÁTUGRÁSA
+SIOUX DESTROYED = A SIOUX MEGSEMMISÜLT
+PILOT = PILÓTA
+
+# fegyverek (LŐSZER: ...)
+RAZOR GUN = RAZOR GUN
+LASER CANNON = LÉZERÁGYÚ
+FIRE FLASH = FIRE FLASH
+
+# kontroller
+Stick forward/back = Kar előre/hátra
+Stick turn = Kar fordulás
+Stick drift = Kar oldalazás
+Stick height = Kar magasság
+LEFT X = BAL X
+LEFT Y = BAL Y
+RIGHT X = JOBB X
+RIGHT Y = JOBB Y
+LEFT X INV = BAL X FORDÍTVA
+LEFT Y INV = BAL Y FORDÍTVA
+RIGHT X INV = JOBB X FORDÍTVA
+RIGHT Y INV = JOBB Y FORDÍTVA
+DPAD UP = DPAD FEL
+DPAD DOWN = DPAD LE
+DPAD LEFT = DPAD BALRA
+DPAD RIGHT = DPAD JOBBRA

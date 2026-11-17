@@ -102,6 +102,11 @@ A TYP `PATH` kulcsszava rendeli az objektumhoz; `PATHACTIVATIONAREA`, `ACTIVATIO
 ## Betűkészletek (MENU\FONT\*.DAT)
 TGA (24 vagy 16 bit), 256 azonos szélességű cella egymás mellett (cella = karakterkód). A magenta (255,0,255) átlátszó, a sárga cellák nem definiált karakterek.
 S_HIGH (12×15), B_HIGH (17×22), S_LOW, B_LOW, FONT1212, FONT5X5E. A fájl végén Photoshop-metaadat van.
+- A cellák a 850-es kódlapot követik (a menü GFX\FONT, FONTDARK, FONTUSEL, HEADFONT, PILOTFNT is). Kitöltött felső
+  cellák: 80–85, 87–8E, 90, 93–97, 99, 9A, A0–A8, AD, B5, D6, E0, E1, E9, F8, F9. Magyarul ebből megvan: á é í ó ö ú ü
+  Í Ö Ú Ü; hiányzik az É (a 0x90 È), az Á (a 0xB5 Ä/Å), az Ó (a 0xE0 egy második ó), valamint az Ő Ű ő ű.
+- Az ékezetes nagybetűk a sima betű, fölötte az ékezettel; az ékezet és árnyéka hozzáér a betűhöz. A kisbetűs ó
+  ékezete a sima o fölött tisztán áll. A PILOTFNT (6×7) ékezetei 1 sorosak.
 
 ## Szövegtáblák (*.CHR)
 `[n]{szöveg}` bejegyzések (a szöveg több soros is lehet; `;`-vel kezdődő sor megjegyzés). GLOBAL\TEXT\INGAME.CHR (játék közbeni üzenetek), MENU\TEXT\GFX.CHR (menük), LEVELxx\MISSIONS\MISSION.CHR (eligazítás), SPEAK.CHR (beszédfájlok – a GOG-kiadásból hiányoznak).

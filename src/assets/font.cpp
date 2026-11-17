@@ -1,4 +1,5 @@
 #include "font.h"
+#include "../core/lang.h"
 #include <algorithm>
 #include <sstream>
 
@@ -41,6 +42,11 @@ bool Font::load(const GameFS& fs, const std::string& path) {
             for (int y = 0; y < texH; y++)
                 for (int xx = 0; xx < cellW; xx++) rgba[(size_t(y) * texW + size_t(c * cellW + xx)) * 4 + 3] = 0;
     }
+    {
+        std::string up = path;
+        for (auto& ch : up) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        if (cellW > 0 && (up.find("FONT") != std::string::npos || up.find("FNT") != std::string::npos)) addHungarian();
+    }
     for (int c = 0; c < 256; c++) {
         x[c] = c * cellW;
         int last = -1;
@@ -53,6 +59,67 @@ bool Font::load(const GameFS& fs, const std::string& path) {
     return true;
 }
 
+// The fonts follow code page 850 and hold every Hungarian letter except É Á Ó Ő Ű ő ű (0x90 is È, 0xb5 Ä/Å,
+// 0xe0 a second ó). These are built into free cells (see lang.h): the plain letter (E A O U o u) with an acute
+// above it, doubled for Ő Ű ő ű. The acute is the part of ó above the top row of a plain o (there it is clean;
+// in the capitals the accents touch the letter and its shadow). Fonts without accents (PILOTFNT) get the plain
+// letter.
+void Font::addHungarian() {
+    const int h = texH;
+    auto px = [&](int c, int xx, int y) -> uint8_t* { return &rgba[(size_t(y) * texW + size_t(c * cellW + xx)) * 4]; };
+    auto rowEmpty = [&](int c, int y) { for (int xx = 0; xx < cellW; xx++) if (px(c, xx, y)[3]) return false; return true; };
+    auto firstRow = [&](int c) { int y = 0; while (y < h && rowEmpty(c, y)) y++; return y; };
+    auto cellEmpty = [&](int c) { return firstRow(c) >= h; };
+    struct Mark { std::vector<uint8_t> pix; int x0 = 0, w = 0, hh = 0; };
+    Mark acute;
+    {
+        const int donor = 0xa2, base = 0x6f;            // ó over o
+        const int top = firstRow(base);
+        int x0 = cellW, x1 = -1, y0 = h, y1 = -1;
+        for (int y = 0; y < top && y < h; y++)
+            for (int xx = 0; xx < cellW; xx++)
+                if (px(donor, xx, y)[3]) { x0 = std::min(x0, xx); x1 = std::max(x1, xx); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+        if (x1 >= 0) {
+            acute.x0 = x0; acute.w = x1 - x0 + 1; acute.hh = y1 - y0 + 1;
+            acute.pix.assign(size_t(acute.w) * acute.hh * 4, 0);
+            for (int y = 0; y < acute.hh; y++)
+                for (int xx = 0; xx < acute.w; xx++) std::copy_n(px(donor, x0 + xx, y0 + y), 4, &acute.pix[(size_t(y) * acute.w + xx) * 4]);
+        }
+    }
+    auto compose = [&](int dst, int base, bool twice) {
+        if (!cellEmpty(dst) || cellEmpty(base)) return;
+        int bx0 = cellW, bx1 = -1;
+        for (int y = 0; y < h; y++)
+            for (int xx = 0; xx < cellW; xx++) {
+                if (!px(base, xx, y)[3]) continue;
+                std::copy_n(px(base, xx, y), 4, px(dst, xx, y));
+                bx0 = std::min(bx0, xx); bx1 = std::max(bx1, xx);
+            }
+        if (acute.w == 0) return;
+        const int step = twice ? std::max(2, (acute.w + 1) / 2 + 1) : 0;   // second stroke beside the first
+        const int total = acute.w + step;
+        const int top = std::max(0, firstRow(base) - acute.hh);           // right above the letter
+        int left = std::clamp((bx0 + bx1 + 1 - total) / 2, 0, std::max(0, cellW - total));
+        for (int k = 0; k < (twice ? 2 : 1); k++)
+            for (int y = 0; y < acute.hh; y++)
+                for (int xx = 0; xx < acute.w; xx++) {
+                    const uint8_t* s = &acute.pix[(size_t(y) * acute.w + xx) * 4];
+                    int tx = left + k * step + xx, ty = top + y;
+                    if (!s[3] || tx < 0 || tx >= cellW || ty >= h) continue;
+                    uint8_t* d = px(dst, tx, ty);
+                    if (d[3] && s[0] + s[1] + s[2] < d[0] + d[1] + d[2]) continue;   // a shadow pixel never covers a stroke
+                    std::copy_n(s, 4, d);
+                }
+    };
+    compose(0x91, 'E', false);    // É
+    compose(0x92, 'A', false);    // Á
+    compose(0x98, 'O', false);    // Ó
+    compose(0x9b, 'O', true);     // Ő
+    compose(0x9c, 'U', true);     // Ű
+    compose(0x9d, 'o', true);     // ő
+    compose(0x9e, 'u', true);     // ű
+}
+
 int Font::textWidth(const std::string& s, int spacing) const {
     int t = 0;
     for (unsigned char c : s) t += w[c] + spacing;
@@ -60,32 +127,10 @@ int Font::textWidth(const std::string& s, int spacing) const {
 }
 
 bool TextDB::load(const GameFS& fs, const std::string& path) {
+    entries_.clear();
     std::vector<uint8_t> raw;
-    if (!fs.read(path, raw)) return false;
-    std::string t = decodeText(raw);
-    // drop commented lines
-    std::string clean; std::istringstream in(t); std::string line;
-    while (std::getline(in, line)) {
-        size_t p = line.find_first_not_of(" \t");
-        if (p != std::string::npos && line[p] == ';') continue;
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        clean += line + "\n";
-    }
-    size_t i = 0;
-    while ((i = clean.find('[', i)) != std::string::npos) {
-        size_t e = clean.find(']', i);
-        if (e == std::string::npos) break;
-        std::string num = clean.substr(i + 1, e - i - 1);
-        bool digits = !num.empty() && std::all_of(num.begin(), num.end(), ::isdigit);
-        size_t ob = e + 1;
-        if (!digits || ob >= clean.size() || clean[ob] != '{') { i = e; continue; }
-        size_t cb = clean.find('}', ob);
-        if (cb == std::string::npos) break;
-        std::string text = clean.substr(ob + 1, cb - ob - 1);
-        for (auto& c : text) if (c == '\n' || c == '\r' || c == '\t') c = ' ';
-        entries_.push_back({std::stoi(num), text});
-        i = cb;
-    }
+    if (fs.read(path, raw)) lang::parseTable(decodeText(raw), entries_);
+    lang::overlay(path, entries_);   // the chosen language replaces entries (lang/<code>/<path>)
     return !entries_.empty();
 }
 

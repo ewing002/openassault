@@ -12,10 +12,10 @@ A felhasználó magyar; a válaszok, a riportok és a `docs/FORMATS.md` jegyzete
 
 ## Munkamenet a felhasználóval
 - „mehet” / „menjen” = folytasd a következő lépéssel, utána fordíts, tesztelj, telepíts és röviden jelents magyarul.
-- A felhasználó a Windows-exe-t futtatja: `D:\ai\Extreme Assault\openassault\bin\openassault.exe`
-  (a játék gyökere `D:\ai\Extreme Assault`, az exe felfelé keresi a DATA mappát).
+- A felhasználó a Windows-exe-t futtatja: `D:\ai\visszaforditasok\Extreme Assault\openassault\bin\openassault.exe`
+  (a játék gyökere `D:\ai\visszaforditasok\Extreme Assault`, az exe felfelé keresi a DATA mappát).
 - Telepítéskor az új exe kerüljön ide is: `openassault\openassault.exe`, `openassault\bin\openassault.exe`, és
-  cseréld le a `D:\ai\Extreme Assault\OpenAssault.zip`-ben az `OpenAssault/openassault.exe`-t (a zip a terjeszthető
+  cseréld le a `D:\ai\visszaforditasok\Extreme Assault\OpenAssault.zip`-ben az `OpenAssault/openassault.exe`-t (a zip a terjeszthető
   csomag: exe + szükséges adatok + HDTEX).
 - Beállítások és mentések: `<exe mappa>\SAVEGAME\` (OPENASSAULT.CFG, P{p}L{ll}M{mm}.SAV, HISCORE.BIN).
 
@@ -60,9 +60,9 @@ cmake --build build                     # -> build\openassault.exe, build\xa_che
 Tesztelés – **mindig külön mentési mappával**, hogy ne írd felül a felhasználó beállításait és mentéseit:
 ```
 $env:XA_SAVEDIR = "$env:TEMP\oa-test"
-.\build\openassault.exe --game "D:\ai\Extreme Assault" --level 1 --brief 10 --shot "$env:TEMP\b.bmp"
-.\build\openassault.exe --game "D:\ai\Extreme Assault" --level 1 --autoaim --fly 0.3,0,0.3,0,6 --shot "$env:TEMP\t.bmp"
-$env:XA_AUTOGOAL = "2"; .\build\openassault.exe --game "D:\ai\Extreme Assault" --pilot 1 --level 3 --fly 0,0,0,0,900 --shot "$env:TEMP\x.bmp"
+.\build\openassault.exe --game "D:\ai\visszaforditasok\Extreme Assault" --level 1 --brief 10 --shot "$env:TEMP\b.bmp"
+.\build\openassault.exe --game "D:\ai\visszaforditasok\Extreme Assault" --level 1 --autoaim --fly 0.3,0,0.3,0,6 --shot "$env:TEMP\t.bmp"
+$env:XA_AUTOGOAL = "2"; .\build\openassault.exe --game "D:\ai\visszaforditasok\Extreme Assault" --pilot 1 --level 3 --fly 0,0,0,0,900 --shot "$env:TEMP\x.bmp"
 Remove-Item Env:XA_AUTOGOAL
 ```
 Az `--shot` futás rejtett ablakban fut, a képet elmenti és kilép; a kimenet (pl. `Saved ... (heli x,y,z ...)`, a küldetéslánc
@@ -70,7 +70,7 @@ sorai) a konzolra megy. A BMP-t nézd meg PNG-re alakítva: `python -c "from PIL
 
 Telepítés a felhasználónak (exe a két helyre + a terjeszthető `OpenAssault.zip` frissítése):
 ```
-python tools\deploy.py build\openassault.exe "D:\ai\Extreme Assault"
+python tools\deploy.py build\openassault.exe "D:\ai\visszaforditasok\Extreme Assault"
 ```
 Ha fut a játék, az exe zárolva van – előbb a felhasználónak ki kell lépnie belőle.
 
@@ -182,6 +182,20 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
     SHIELD_ENEMY kivételével), az extrák is. Játékban, extrára vagy épületre kijelölve még nem ellenőrizve.
   - A `--autoaim` tesztkapcsoló magától kijelöl.
 - Rezgés és kontroller csak virtuális kontrollerrel tesztelve.
+
+## Többnyelvűség (OpenAssault)
+- `lang/<KÓD>/` (a repóban; telepítéskor `<játék>\openassault\lang`, a zipben `OpenAssault/lang`): az eredeti
+  `[n]{szöveg}` táblák fordításai az eredeti útvonalon (`DATA\MENU\TEXT\GFX.CHR`, `DATA\GLOBAL\TEXT\INGAME.CHR`,
+  `DATA\LEVELnn\MISSIONS\MISSION.CHR`), UTF-8-ban. A meglévő azonosítók felülírják az eredetit, a hiányzók angolok maradnak.
+  A port saját szövegei: `lang/<KÓD>/PORT.TXT` („angol = fordítás”, `@name = ` a menüben látszó név).
+- `src/core/lang.*`: keresi a `lang` mappát (exe mappája, szülője, nagyszülője), `overlay` (TextDB::load hívja),
+  `tr` (port-szövegek), `toFont` (UTF-8 → betűkód). Alapból magyar (`OPENASSAULT.CFG LANGUAGE=HU`), a menüben
+  Beállítások → Nyelv váltja (a menü szövegei azonnal), `XA_LANG=EN` tesztre. Az EN az eredeti szöveg változatlanul.
+- Betűk: a CP850-es betűkészletekből hiányzó É Á Ó Ő Ű ő ű betöltéskor készül (`Font::addHungarian`: a sima betű +
+  az ó ékezete, duplán a hosszúaknál) a szabad 0x91 0x92 0x98 0x9b 0x9c 0x9d 0x9e cellákba.
+- `py tools\langcheck.py HU`: lefordítatlan azonosítók, ismeretlen betűk, 128 karakternél hosszabb futószövegek.
+- A beszéd (SPEAK_E) angol marad; a grafikába égetett feliratok (pl. a HUD „SCORE”) sem fordíthatók.
+- A Y/Z mellett az I is „igen” a kérdéseknél.
 
 ## HD textúracsomag
 `tools/hdtex/`: `dump.cpp` kiírja a pályák egyedi lapjait (1045 lap, 756 egyedi), `esr.py` a

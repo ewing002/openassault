@@ -20,6 +20,7 @@ endif()
 # Pure data/simulation code (no SDL/OpenGL): used by the tools too.
 add_library(xacore STATIC
   src/core/fs.cpp
+  src/core/lang.cpp
   src/assets/visn.cpp
   src/assets/textures.cpp
   src/assets/hdtex.cpp
