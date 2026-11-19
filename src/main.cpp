@@ -52,6 +52,7 @@ struct Options {
     float cam[5] = {0, 0, 0, 0, 0};   // x y z (GL units) yaw pitch (degrees)
     std::string hide;
     std::string extract;         // dump textures as TGA into this folder and quit
+    std::string exportLang;      // write a translation template lang/<code>/ (original English texts) and quit
     int width = 1280, height = 720;
     std::string model;           // show a single model (orbit view)
     float time = -1;             // fixed animation time for --shot
@@ -99,6 +100,7 @@ static bool parseArgs(int argc, char** argv, Options& o) {
         else if (a == "--shot") o.shot = next();
         else if (a == "--hide") o.hide = next();
         else if (a == "--extract") o.extract = next();
+        else if (a == "--export-lang") o.exportLang = next();
         else if (a == "--model") o.model = next();
         else if (a == "--time") o.time = float(std::atof(next().c_str()));
         else if (a == "--fire") o.fire = std::atoi(next().c_str());
@@ -2517,6 +2519,23 @@ int main(int argc, char** argv) {
     if (const char* dd = std::getenv("XA_DUMPDAT")) {          // testing: XA_DUMPDAT=DATA\MENU\GFX\X.DAT -> /tmp/dump.tga
         Font f; if (f.load(fs, dd)) { writeTga("/tmp/dump.tga", f.texW, f.texH, f.rgba); std::printf("%dx%d\n", f.texW, f.texH); }
         return 0;
+    }
+    if (!opt.exportLang.empty()) {
+        std::string exeDir = ".";
+        if (char* base = SDL_GetBasePath()) { exeDir = base; SDL_free(base); lang::init(exeDir); }
+        std::string msg;
+        bool ok = lang::exportTemplate(opt.exportLang, exeDir, [&](const std::string& rel, std::string& text) {
+            std::string p = rel;
+            for (auto& c : p) if (c == '/') c = '\\';
+            std::vector<uint8_t> raw;
+            if (!fs.read(p, raw)) return false;
+            text = decodeText(raw);
+            return true;
+        }, msg);
+        std::printf("%s\n", msg.c_str());
+        if (!std::getenv("XA_NOBOX"))                               // testing: XA_NOBOX=1 skips the message box
+            SDL_ShowSimpleMessageBox(ok ? SDL_MESSAGEBOX_INFORMATION : SDL_MESSAGEBOX_ERROR, "OpenAssault", msg.c_str(), nullptr);
+        return ok ? 0 : 1;
     }
     if (!opt.extract.empty()) {
         TextureLib tex;

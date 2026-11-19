@@ -166,6 +166,92 @@ std::string toFont(const std::string& s) {
     return out;
 }
 
+const std::vector<std::string>& portStrings() {
+    static const std::vector<std::string> v = {
+        // menus
+        "Mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Not installed", "Fullscreen",
+        "CHEAT CODES ACTIVATED", "ASSAULT MODE ACTIVATED",
+        // game
+        "SPACE / ESC: SKIP BRIEFING", "SIOUX DESTROYED",
+        // weapon names (AMMUNITION FOR %s)
+        "RAZOR GUN", "LASER CANNON", "FIRE FLASH",
+        // controller setup
+        "Stick forward/back", "Stick turn", "Stick drift", "Stick height",
+        "LEFT X", "LEFT Y", "RIGHT X", "RIGHT Y", "LEFT X INV", "LEFT Y INV", "RIGHT X INV", "RIGHT Y INV",
+        "DPAD UP", "DPAD DOWN", "DPAD LEFT", "DPAD RIGHT"};
+    return v;
+}
+
+namespace {
+// the original text tables the game shows (SPEAK.CHR only maps texts to voices)
+const char* const kTables[] = {"DATA/MENU/TEXT/GFX.CHR", "DATA/GLOBAL/TEXT/INGAME.CHR",
+    "DATA/LEVEL01/MISSIONS/MISSION.CHR", "DATA/LEVEL02/MISSIONS/MISSION.CHR", "DATA/LEVEL03/MISSIONS/MISSION.CHR",
+    "DATA/LEVEL04/MISSIONS/MISSION.CHR", "DATA/LEVEL05/MISSIONS/MISSION.CHR", "DATA/LEVEL06/MISSIONS/MISSION.CHR"};
+
+std::string cp850ToUtf8(const std::string& s) {
+    static const unsigned short hi[128] = {
+    0xc7, 0xfc, 0xe9, 0xe2, 0xe4, 0xe0, 0xe5, 0xe7, 0xea, 0xeb, 0xe8, 0xef, 0xee, 0xec, 0xc4, 0xc5,
+    0xc9, 0xe6, 0xc6, 0xf4, 0xf6, 0xf2, 0xfb, 0xf9, 0xff, 0xd6, 0xdc, 0xf8, 0xa3, 0xd8, 0xd7, 0x192,
+    0xe1, 0xed, 0xf3, 0xfa, 0xf1, 0xd1, 0xaa, 0xba, 0xbf, 0xae, 0xac, 0xbd, 0xbc, 0xa1, 0xab, 0xbb,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0xc1, 0xc2, 0xc0, 0xa9, 0x2563, 0x2551, 0x2557, 0x255d, 0xa2, 0xa5, 0x2510,
+    0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0xe3, 0xc3, 0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0xa4,
+    0xf0, 0xd0, 0xca, 0xcb, 0xc8, 0x131, 0xcd, 0xce, 0xcf, 0x2518, 0x250c, 0x2588, 0x2584, 0xa6, 0xcc, 0x2580,
+    0xd3, 0xdf, 0xd4, 0xd2, 0xf5, 0xd5, 0xb5, 0xfe, 0xde, 0xda, 0xdb, 0xd9, 0xfd, 0xdd, 0xaf, 0xb4,
+    0xad, 0xb1, 0x2017, 0xbe, 0xb6, 0xa7, 0xf7, 0xb8, 0xb0, 0xa8, 0xb7, 0xb9, 0xb3, 0xb2, 0x25a0, 0xa0,
+    };
+    std::string out;
+    for (unsigned char c : s) {
+        unsigned cp = c < 0x80 ? c : hi[c - 0x80];
+        if (cp < 0x80) out += char(cp);
+        else if (cp < 0x800) { out += char(0xC0 | (cp >> 6)); out += char(0x80 | (cp & 0x3F)); }
+        else { out += char(0xE0 | (cp >> 12)); out += char(0x80 | ((cp >> 6) & 0x3F)); out += char(0x80 | (cp & 0x3F)); }
+    }
+    return out;
+}
+} // namespace
+
+bool exportTemplate(const std::string& codeIn, const std::string& exeDir,
+                    const std::function<bool(const std::string&, std::string&)>& readOriginal, std::string& message) {
+    std::string c = upperAscii(trim(codeIn));
+    if (c.empty() || c == "EN" || c.find_first_of("/:.\x5c") != std::string::npos) {
+        message = "Give a new language code, e.g. --export-lang DE (EN is the original text).";
+        return false;
+    }
+    fs::path root = g_root.empty() ? fs::path(exeDir) / "lang" : g_root;
+    std::error_code ec;
+    if (!langDir(c).empty() || fs::exists(root / c, ec)) {
+        message = "lang/" + c + " already exists; it is not overwritten.";
+        return false;
+    }
+    fs::path dir = root / c;
+    int written = 0;
+    for (const char* t : kTables) {
+        std::string text;
+        if (!readOriginal(t, text)) continue;
+        fs::path out = dir;
+        std::string part;
+        for (const char* p = t; *p; p++) { if (*p == '/') { out /= part; part.clear(); } else part += *p; }
+        fs::create_directories(out, ec);
+        std::ofstream f(out / part, std::ios::binary);
+        f << cp850ToUtf8(text);
+        if (f) written++;
+    }
+    fs::create_directories(dir, ec);
+    std::ofstream port(dir / "PORT.TXT", std::ios::binary);
+    const char nl = '\n';
+    port << "# OpenAssault - the port's own texts (UTF-8). Format: English text = translation" << nl
+         << "# Translate only the right side. Lines starting with # are comments." << nl
+         << "# @name is the language name shown in Options > Language." << nl
+         << "# The DATA folder holds the original game texts: translate the text inside each [n]{...}, keep the" << nl
+         << "# numbers and braces. Entries you delete stay English. Lines starting with ; are comments." << nl
+         << "@name = " << c << nl << nl;
+    for (const auto& s : portStrings()) port << s << " = " << s << nl;
+    if (!port) { message = "Could not write " + (dir / "PORT.TXT").string(); return false; }
+    message = "Translation template written to " + dir.string() + " (" + std::to_string(written) +
+              " text tables + PORT.TXT). Translate the texts, then choose the language in Options > Language.";
+    return written > 0;
+}
+
 void parseTable(const std::string& t, std::vector<std::pair<int, std::string>>& out) {
     std::string clean; std::istringstream in(t); std::string line;
     while (std::getline(in, line)) {

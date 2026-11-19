@@ -42,5 +42,25 @@ for tr_path in sorted(glob.glob(os.path.join(langdir, '**', '*.CHR'), recursive=
         for i in sorted(ids):
             if i in tr and len(tr[i]) >= 128:
                 print(f'  ticker text {i} is {len(tr[i])} characters (max 127)'); problems += 1
+
+# PORT.TXT keys against lang::portStrings() in src/core/lang.cpp
+src = open(os.path.join(here, 'src', 'core', 'lang.cpp'), encoding='utf-8').read()
+block = re.search(r'portStrings\(\) \{(.*?)\};', src, re.S).group(1)
+known = re.findall(r'"([^"]*)"', block)
+keys = {}
+port = os.path.join(langdir, 'PORT.TXT')
+if os.path.exists(port):
+    for line in open(port, encoding='utf-8-sig'):
+        line = line.strip()
+        if line and not line.startswith('#') and ' = ' in line:
+            k, v = line.split(' = ', 1)
+            keys[k.strip()] = v.strip()
+missing = [k for k in known if k not in keys]
+unknown = [k for k in keys if k not in known and k != '@name']
+bad = sorted(set(c for v in keys.values() for c in v if c not in OK))
+print(f'PORT.TXT: {len(keys)} lines, {len(known)} port strings')
+if missing: print('  untranslated:', missing)
+if unknown: print('  unknown keys:', unknown); problems += 1
+if bad: print('  characters without a glyph:', ''.join(bad)); problems += 1
 print('problems:', problems)
 sys.exit(1 if problems else 0)

@@ -17,8 +17,8 @@ for d in (os.path.join(root, "openassault"), os.path.join(root, "openassault", "
     shutil.copyfile(exe, os.path.join(d, "openassault.exe"))
 dst = os.path.join(root, "openassault", "lang")
 if os.path.isdir(langsrc):
-    shutil.rmtree(dst, ignore_errors=True)
-    shutil.copytree(langsrc, dst)
+    # overwrite only the shipped files: lang/ may also hold the player's own translations (--export-lang)
+    shutil.copytree(langsrc, dst, dirs_exist_ok=True)
 src = os.path.join(root, "OpenAssault.zip")
 if os.path.exists(src):
     tmp = src + ".new"

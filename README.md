@@ -14,6 +14,8 @@ openassault.exe [--level 1..6] [--mission 1..98] [--fullscreen] [--size 1920x108
 ```
 Paraméter nélkül a főmenü indul (nyilak/egér + Enter); `--level`/`--mission` közvetlenül a küldetést indítja.
 A szövegek alapból magyarul jelennek meg (a `lang` mappa az exe mellett), angolra a Beállítások → Nyelv sorral lehet váltani.
+Új fordításhoz az `openassault.exe --export-lang DE` kiírja a `lang\DE\` mappába az eredeti angol szövegeket
+(a játék adataiból); a lépések a `lang\README.TXT`-ben vannak.
 Helikopter: W/S előre/hátra, A/D oldalazás, egér vagy nyilak fordulás, Szóköz/E emelkedés, Ctrl/Q süllyedés, Shift gyorsítás.
 Az eligazítás a Szóköz/Esc/Enter gombbal vagy egérkattintással átugorható.
 Tüzelés: bal egérgomb / F = kiválasztott fegyver, 1/2/3, Tab vagy egérgörgő = fegyverváltás (a 3. fegyver a WEAPON3 extra után),

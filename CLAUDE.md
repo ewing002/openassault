@@ -193,7 +193,12 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   Beállítások → Nyelv váltja (a menü szövegei azonnal), `XA_LANG=EN` tesztre. Az EN az eredeti szöveg változatlanul.
 - Betűk: a CP850-es betűkészletekből hiányzó É Á Ó Ő Ű ő ű betöltéskor készül (`Font::addHungarian`: a sima betű +
   az ó ékezete, duplán a hosszúaknál) a szabad 0x91 0x92 0x98 0x9b 0x9c 0x9d 0x9e cellákba.
-- `py tools\langcheck.py HU`: lefordítatlan azonosítók, ismeretlen betűk, 128 karakternél hosszabb futószövegek.
+- `py tools\langcheck.py HU`: lefordítatlan azonosítók, ismeretlen betűk, 128 karakternél hosszabb futószövegek,
+  valamint a PORT.TXT kulcsai a `lang::portStrings()` listájához mérve. **Új `lang::tr()` szöveget ebbe a listába is fel kell venni.**
+- Új nyelv sablonja: `openassault.exe --export-lang DE` → `lang\DE\` az eredeti angol táblákkal (a felhasználó
+  játékadataiból, CP850 → UTF-8, változatlan elrendezéssel) és egy „angol = angol” PORT.TXT-vel; meglévő mappát
+  nem ír felül. Az eredeti szöveget a repó és a zip nem tartalmazza. Fordítói leírás: `lang/README.TXT` (angolul).
+  `XA_NOBOX=1` teszthez kihagyja az üzenetablakot.
 - A beszéd (SPEAK_E) angol marad; a grafikába égetett feliratok (pl. a HUD „SCORE”) sem fordíthatók.
 - A Y/Z mellett az I is „igen” a kérdéseknél.
 
