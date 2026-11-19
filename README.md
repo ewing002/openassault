@@ -16,6 +16,9 @@ Paraméter nélkül a főmenü indul (nyilak/egér + Enter); `--level`/`--missio
 A szövegek alapból magyarul jelennek meg (a `lang` mappa az exe mellett), angolra a Beállítások → Nyelv sorral lehet váltani.
 Új fordításhoz az `openassault.exe --export-lang DE` kiírja a `lang\DE\` mappába az eredeti angol szövegeket
 (a játék adataiból); a lépések a `lang\README.TXT`-ben vannak.
+Saját HD textúrák: az `openassault.exe --extract <mappa>` kiírja a pályák textúráit PNG-be (`<hash>.png`, lista:
+`INDEX.TXT`). A szerkesztett vagy felskálázott képet ugyanazon a néven a játék `HDTEX\` mappájába kell tenni; csak
+bekapcsolt HD textúránál töltődik be. Bármilyen méretű PNG/JPG/TGA/BMP jó, az alfa csatorna az átlátszóság.
 Helikopter: W/S előre/hátra, A/D oldalazás, egér vagy nyilak fordulás, Szóköz/E emelkedés, Ctrl/Q süllyedés, Shift gyorsítás.
 Az eligazítás a Szóköz/Esc/Enter gombbal vagy egérkattintással átugorható.
 Tüzelés: bal egérgomb / F = kiválasztott fegyver, 1/2/3, Tab vagy egérgörgő = fegyverváltás (a 3. fegyver a WEAPON3 extra után),

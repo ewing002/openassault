@@ -26,5 +26,6 @@ private:
 // RGB565 -> RGBA8 (alpha 0 for colour key 0x0000)
 void rgb565ToRgba(const std::vector<uint16_t>& src, std::vector<uint8_t>& dst, bool colorKey);
 bool writeTga(const std::string& path, int w, int h, const std::vector<uint8_t>& rgba);
+bool writePng(const std::string& path, int w, int h, const std::vector<uint8_t>& rgba);
 
 } // namespace xa

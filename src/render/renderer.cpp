@@ -200,9 +200,10 @@ void Renderer::drawHud(const std::vector<HudQuad>& quads, int w, int h) {
     gl::Enable(gl::DEPTH_TEST);
 }
 
-void Renderer::uploadTextures(const TextureLib& tex, const GameFS* hd) {
+void Renderer::uploadTextures(const TextureLib& tex, const GameFS* fs, bool hdOn) {
     const auto& pages = tex.pages();
     texLayers_ = int(pages.size());
+    const GameFS* hd = fs && hdOn ? fs : nullptr;
     const int size = hd ? 512 : 256;
     gl::GenTextures(1, &texArray_);
     gl::BindTexture(gl::TEXTURE_2D_ARRAY, texArray_);

@@ -629,6 +629,16 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
 - Options > Graphic Detail > HD textures On/Off (OPENASSAULT.CFG HDTEXTURES), a következő pályától érvényes.
   Mindig: anizotróp szűrés (max 16x).
 
+### Saját HD textúrák (OpenAssault kiegészítés)
+- `openassault.exe --extract <mappa>`: a hat pálya minden 256x256-os lapja `<hash>.png` néven (ugyanaz a hash, mint a
+  HDTEX-nél, a közös lapok egyszer: 756 fájl), a színkulcs átlátszó. Az `INDEX.TXT` soronként: hash, pályák, az
+  eredeti lapnevek (TEXTURE.DIR). A PNG-író saját (tárolt deflate blokkok, zlib nélkül).
+- A szerkesztett / felskálázott kép a `HDTEX\` mappába kerül ugyanazon a néven, és csak bekapcsolt HD textúránál
+  töltődik be; kikapcsolva mindig az eredeti lapok látszanak. Keresési sorrend: .png .tga .bmp .jpg .jpeg (a saját
+  PNG megelőzi a csomag JPEG-jét). Bármilyen méret jó (kicsinyítés területátlaggal, nagyítás bilineárisan 512-re). Ha a
+  fájlban van alfa, az adja az átlátszóságot, különben az eredeti színkulcs marad.
+- A HD kapcsoló a menüben már a `HDTEX` mappa létezésétől elérhető (a HDTEX.TXT nem kell).
+
 ### Célpontjelölések (0x3c1b0, 0x3b67b, 0x3bcb8)
 - Minden egységre kör + 4 befelé mutató vonás (0x44190, vonás = r/3); r = a vetített befoglaló sugár / 3, 6..128
   (640x480). Ellenség: szürke 0x5acb (3dfx-en világos), ADV_FRIEND: kék 0x000b + TARGETF.DAT + kék energiacsík

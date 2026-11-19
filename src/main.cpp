@@ -26,6 +26,7 @@
 #include <array>
 #include <algorithm>
 #include <map>
+#include <filesystem>
 #include <functional>
 #include <cctype>
 #include "assets/def.h"
@@ -732,7 +733,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     Renderer r;
     std::string err;
     if (!r.init(err)) return (fatal("Shader error: %s", err.c_str()), RunQuit);
-    r.uploadTextures(tex, opt.settings.hdTextures && hdPackPresent(fs) ? &fs : nullptr);
+    r.uploadTextures(tex, &fs, opt.settings.hdTextures && hdPackPresent(fs));
     r.uploadModels(models);
     r.uploadSprites(sprites);
     Font fontSmall, fontBig;
@@ -2538,15 +2539,42 @@ int main(int argc, char** argv) {
         return ok ? 0 : 1;
     }
     if (!opt.extract.empty()) {
-        TextureLib tex;
-        if (!tex.load(fs, lv)) return fatal("%s", tex.error.c_str());
+        // every 256x256 page of the six levels as <hash>.png (the HDTEX name; pages shared by levels once),
+        // transparent where the colour key is, plus INDEX.TXT: hash, levels, original page names
+        std::error_code ec;
+        std::filesystem::create_directories(opt.extract, ec);
+        std::map<std::string, std::pair<std::string, std::string>> index;   // hash -> levels, names
         std::vector<uint8_t> rgba;
-        for (const auto& p : tex.pages()) {
-            if (p.rgb565.empty()) continue;
-            rgb565ToRgba(p.rgb565, rgba, false);
-            writeTga(opt.extract + "/" + p.name + ".tga", p.width, p.height, rgba);
+        int written = 0;
+        for (int l = 1; l <= 6; l++) {
+            char dir[32]; std::snprintf(dir, sizeof dir, "DATA\\LEVEL%02d", l);
+            TextureLib tex;
+            if (!tex.load(fs, dir)) continue;
+            for (const auto& p : tex.pages()) {
+                if (p.rgb565.empty() || p.width != 256 || p.height != 256) continue;
+                std::string h = pageFileName(p);
+                auto& e = index[h];
+                if (e.first.empty()) {
+                    rgb565ToRgba(p.rgb565, rgba, true);
+                    written += writePng(opt.extract + "/" + h + ".png", p.width, p.height, rgba);
+                }
+                std::string ls = std::to_string(l);
+                if (e.first.find(ls) == std::string::npos) e.first += (e.first.empty() ? "" : ",") + ls;
+                if ((" " + e.second + " ").find(" " + p.name + " ") == std::string::npos) e.second += (e.second.empty() ? "" : " ") + p.name;
+            }
         }
-        std::printf("Textures written to %s\n", opt.extract.c_str());
+        if (FILE* f = std::fopen((opt.extract + "/INDEX.TXT").c_str(), "w")) {
+            std::fprintf(f, "# OpenAssault textures: <hash>.png  levels  original page names\n"
+                            "# Edit a picture (any size, alpha = transparency) and put it into HDTEX\\ in the game folder\n"
+                            "# under the same name (.png .jpg .tga .bmp; a .png wins over the pack's .jpg). It is used in\n"
+                            "# every level that has the page, only while Options > HD textures is on.\n");
+            for (const auto& [h, e] : index) std::fprintf(f, "%s  %s  %s\n", h.c_str(), e.first.c_str(), e.second.c_str());
+            std::fclose(f);
+        }
+        char msg[512];
+        std::snprintf(msg, sizeof msg, "%d textures written to %s (see INDEX.TXT).\nEdited or upscaled copies go into HDTEX\\ (used with HD textures on).", written, opt.extract.c_str());
+        std::printf("%s\n", msg);
+        if (!std::getenv("XA_NOBOX")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "OpenAssault", msg, nullptr);
         return 0;
     }
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return fatal("SDL init failed: %s", SDL_GetError());

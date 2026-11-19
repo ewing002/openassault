@@ -207,3 +207,9 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 realesr-general-x4v3 hálót futtatja tisztán numpy-val (a `.pth` súlyfájl a Real-ESRGAN GitHub kiadásából), `batch.py`
 4x-re nagyít, majd Lanczos-szal 512-re, JPEG 92. Kb. 6 s/lap CPU-n, `batch.py <k> <n>` szeletekre bontható.
 A csomag `HDTEX\` a játék gyökerében, `HDTEX.TXT` jelzi a jelenlétét.
+
+Saját HD textúrák: `--extract <mappa>` → `<hash>.png` + `INDEX.TXT` (mind a hat pálya); a szerkesztett kép a
+`HDTEX\<hash>.png|tga|bmp|jpg` helyre kerül, és **csak bekapcsolt HD-nél** töltődik be (a felhasználó kérése: a gyári
+textúrát HD nélkül nem szabad lecserélni). Bármilyen méret, alfa = átlátszóság. Részletek: FORMATS.md.
+`XA_NOBOX=1` kihagyja az üzenetablakot. Teszteléskor csak .png/.tga/.bmp fájlt tegyél a HDTEX-be (a csomag .jpg-it
+ne írd felül), és utána töröld őket.

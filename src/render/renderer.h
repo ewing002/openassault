@@ -37,7 +37,7 @@ public:
     ~Renderer();                                                          // frees the GL objects (level change)
     void uploadSprites(const SpriteLib& sprites);
     // hd: HD texture pack / 2x upscale (512x512 layers, Options > Graphic Detail > HD textures)
-    void uploadTextures(const TextureLib& tex, const GameFS* hd = nullptr);
+    void uploadTextures(const TextureLib& tex, const GameFS* fs = nullptr, bool hdOn = false);   // HDTEX of fs when hdOn
     void uploadModels(const ModelLib& lib);
     void setWorld(const World& world, const ModelLib& lib, const TypeDB& types);
     int addInstance(int model, int objClass, Vec3 pos, float yawRad);
