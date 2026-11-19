@@ -6,3 +6,7 @@ re/ghidra/proj.*
 tools/hdtex/in/
 tools/hdtex/out/
 tools/hdtex/*.pth
+
+# made from the original XA_3DFX.EXE by re/mkre.py; never commit original game content
+re/xa3dfx.img
+re/*.asm

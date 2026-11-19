@@ -101,6 +101,9 @@ Git: a `.gitattributes` LF sorvégeket ír elő (a `*.bat` CRLF).
 | `re/` | visszafejtési anyagok (lásd lent) |
 
 ## Visszafejtés (re/)
+- Az eredeti programból készült fájlok (`xa3dfx.img`, `obj2.asm`, `obj3.asm`, `visn.asm`) **nincsenek a gitben**
+  (a `.gitignore` kizárja őket; a GitHub-repó privát, de eredeti adat akkor sem kerülhet bele). Előállításuk a saját
+  `XA_3DFX.EXE`-ből: `py re\mkre.py [XA_3DFX.EXE]` (capstone kell), bájtra azonos eredményt ad.
 - `re/xa3dfx.img`: az `XA_3DFX.EXE` LE-objektumai lineáris címre kiterítve (`re/flat.py` készíti), így
   fájl-offset = virtuális cím. Sztring keresése: `d.find(b'...')`, a hivatkozás `mov reg, <cím>`.
 - `re/obj2.asm`: a kódobjektum teljes diszasszemblálása (`cím: utasítás`), `grep -n "0x1ebda0" re/obj2.asm`.
