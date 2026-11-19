@@ -5,12 +5,10 @@ Every folder here is one language (HU = Hungarian). English is the original game
 
 Making a new translation
 ------------------------
-1. Run from a command prompt, in the folder of openassault.exe:
-
-       openassault.exe --export-lang DE
-
-   (DE = the code of your language). This writes lang\DE\ with the original English texts read from your
-   Extreme Assault game data, and never overwrites an existing folder.
+1. Start OpenAssaultLauncher.exe, type the code of your language (e.g. DE) under Translation and press
+   "Create translation". (Without the launcher: openassault.exe --export-lang DE in a command prompt.)
+   This writes lang\DE\ with the original English texts read from your Extreme Assault game data, opens the
+   folder, and never overwrites an existing one.
 2. Translate the texts (UTF-8, any text editor):
    - DATA\MENU\TEXT\GFX.CHR            menus
    - DATA\GLOBAL\TEXT\INGAME.CHR       in-game messages
@@ -19,7 +17,8 @@ Making a new translation
      Lines starting with ; are comments. Mission ticker texts must stay below 128 characters.
    - PORT.TXT   the texts OpenAssault added: "English text = translation", translate the right side only.
                 @name is the language name shown in the menu.
-3. Choose the language in Options > Language.
+3. Choose the language in the launcher or in the game's Options > Language.
+   PORT.TXT also holds the launcher's texts; it shows them after the language is chosen there.
 
 The fonts are the game's own (code page 850 plus the Hungarian letters), so letters outside them show as '?'.
 Speech and the labels drawn into the graphics (e.g. the HUD "SCORE") stay English.

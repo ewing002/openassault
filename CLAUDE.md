@@ -205,6 +205,19 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - A beszéd (SPEAK_E) angol marad; a grafikába égetett feliratok (pl. a HUD „SCORE”) sem fordíthatók.
 - A Y/Z mellett az I is „igen” a kérdéseknél.
 
+## Indító (OpenAssaultLauncher.exe, csak Windows)
+- `tools/launcher/launcher.cpp`: tiszta Win32 (comctl32 v6 manifesttel, DPI-tudatos), az openassault.exe mellett fut.
+  Funkciók: Játék indítása, Nyelv (a `lang` mappák + `@name`), HD textúrák és Teljes képernyő. Ezeket az
+  `<exe>\SAVEGAME\OPENASSAULT.CFG` LANGUAGE / HDTEXTURES / FULLSCREEN kulcsába írja, a többi sort meghagyja.
+  Fordítás készítése (`--export-lang`), Textúrák kinyerése (`--extract <lang szülője>\textures`), mappák és útmutató
+  megnyitása. Az openassault.exe-t rejtve, `XA_NOBOX=1`-gyel futtatja, és a kilépési kódból ír saját üzenetet.
+- A szövegei angolok, és a játékéval együtt fordíthatók: `lang/<KÓD>/PORT.TXT`. A listájuk a `lang::portStrings()`
+  végén van; új szövegnél ide is fel kell venni.
+- A `deploy.py` a build mappából a launchert is kirakja az exe mellé és a zipbe.
+- UI-teszt: indítás, `PrintWindow` képernyőkép, `BM_CLICK` a gombokra. A vezérlő-azonosítók: 100 Play, 101 Lang,
+  102 HD, 103 Full, 104 Code, 105 MakeLang, 106 LangFolder, 107 Guide, 108 Extract, 109 HdFolder. Vigyázz: a
+  mappanyitó gombok Explorert nyitnak a felhasználó képernyőjén.
+
 ## HD textúracsomag
 `tools/hdtex/`: `dump.cpp` kiírja a pályák egyedi lapjait (1045 lap, 756 egyedi), `esr.py` a
 realesr-general-x4v3 hálót futtatja tisztán numpy-val (a `.pth` súlyfájl a Real-ESRGAN GitHub kiadásából), `batch.py`
