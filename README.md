@@ -28,6 +28,8 @@ jobb egérgomb / R = irányított rakéta (a kijelölt célpontra), B = okosbomb
 F2 vagy V: pilótafülke-nézet / külső nézet (a játék pilótafülkéből indul, `--chase` kapcsolóval kívülről). F1: szabad kamera (WASD, Q/E, jobb egérgomb nézelődés). F12 képernyőkép, Esc kilépés.
 
 ## Fordítás
+Windows, egy kattintással: `build.bat` (ellenőrzi az eszközöket, a hiányzókat felajánlja a telepítésüket, és a
+kész programokat `dist\OpenAssault\` alá teszi).
 Windows (Visual Studio 2022 vagy MinGW): `cmake -B build && cmake --build build --config Release`
 (az SDL2-t a CMake automatikusan letölti, ha nincs telepítve).
 Linux: `sudo apt install libsdl2-dev cmake g++`, majd ugyanígy.
