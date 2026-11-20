@@ -3,6 +3,15 @@
 A Blue Byte **Extreme Assault** (1997) natív újraírása modern Windows és Linux rendszerekre, OpenGL 3.3-mal.
 Nem használ DOSBoxot és nem emulál. A program az eredeti játékadatokat olvassa (DATA\LEVELxx), és saját motorral rajzolja ki.
 
+## Futtatáshoz szükséges
+A program nem tartalmaz játékadatot; kell hozzá az Extreme Assault saját példánya. A játék mappájában ezek kellenek:
+- `DATA` – kötelező (pályák, modellek, textúrák, szövegek).
+- `DATA.SFX` – kötelező (hangok és beszéd).
+- `MUSIC` – elhagyható. Ha nincs, a játék zene nélkül fut. Ha van, a GOG-kiadás CD-hangjait várja benne OGG fájlokként,
+  `track_NN.ogg` néven (két számjegyű sorszámmal: `track_02.ogg` … `track_20.ogg`, a kis-nagybetű mindegy).
+  Melyik pálya melyik sávot játssza, azt a játék `INIT.CFG` fájljának `CDAUDIOTRACKS` sora adja meg.
+- `HDTEX` – elhagyható, a HD textúrák csomagja.
+
 ## Állapot
 A 13 lépéses ütemterv és az extrák elkészültek – a részletes lista, a fordítás, a tesztelés és a visszafejtési
 munkamódszer a `CLAUDE.md`-ben, a formátumok és szabályok a `docs/FORMATS.md`-ben vannak.

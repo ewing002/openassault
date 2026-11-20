@@ -18,8 +18,12 @@ for f in files:
 INSTALL = """OpenAssault - a Blue Byte Extreme Assault (1997) port
 =====================================================
 
-Requirements: your own copy of Extreme Assault (the DATA, DATA.SFX and MUSIC folders). The programs do not
-contain any game data.
+Requirements: your own copy of Extreme Assault. The programs do not contain any game data. The game folder needs:
+  DATA        required
+  DATA.SFX    required
+  MUSIC       optional: without it the game has no music. If present it must hold the CD audio of the GOG
+              release as OGG files named track_NN.ogg (track_02.ogg ... track_20.ogg)
+  HDTEX       optional: HD textures
 
 1. Copy the OpenAssault folder next to your Extreme Assault folder, or into it.
    The game folder is the one that contains DATA\\ (the program searches upwards for it).
