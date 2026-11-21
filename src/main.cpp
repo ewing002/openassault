@@ -442,7 +442,12 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         auto nextStart = [&]() { page = page == Logo && mplayer.tex >= 0 ? MPlayer : Title; };
         auto activate = [&](int i) {
             if (page == Logo || page == MPlayer) { nextStart(); return; }
-            if (page == Title) { goMain(0); return; }
+            if (page == Title) {
+                // a fresh start asks for the pilot first (the Pilot page is the original's first menu after the title)
+                static bool pilotAsked = false;
+                if (!pilotAsked) { pilotAsked = true; page = Pilot; pilotHover = pilot; return; }
+                goMain(0); return;
+            }
             if (page == Credits) { goMain(6); return; }
             if (page == TopTen) { if (entering < 0) goMain(4); return; }
             if (page == Pilot) {

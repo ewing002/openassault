@@ -60,7 +60,10 @@ void Heli::update(const HeliInput& in, float dt, const CollisionWorld* world) {
 
     const float S = toAxis(in.strafe), F = toAxis(in.forward), H = toAxis(in.lift);
     // full key rotation: 12 * 160 / 8 angle units per tick
-    const float R = std::clamp(in.yawRate / (12.f * 160.f / 8.f * kAngle * 60.f) * 12.f, -12.f, 12.f);
+    // mouse look goes through the same turn input as the stick (in.yawRate, rad/s, limited to the stick's full range),
+    // so it accelerates, stops and tops out like the controller
+    const float turnRate = std::clamp(in.yawRate + in.mouseYaw / dt, -1.6f, 1.6f);
+    const float R = std::clamp(turnRate / (12.f * 160.f / 8.f * kAngle * 60.f) * 12.f, -12.f, 12.f);
     // slide (0x3344f): target 50/step with a 1/16 filter, smoothed 25/tick; released: 1/16 decay, 30/tick
     if (S != 0) { slideV += (S * 50.f - slideV) / 16.f; slideSm = approach(slideSm, slideV, 25.f); }
     else { slideV -= slideV / 16.f; if (std::fabs(slideV) < 16.f) slideV = 0; slideSm = approach(slideSm, slideV, 30.f); }
@@ -72,7 +75,7 @@ void Heli::update(const HeliInput& in, float dt, const CollisionWorld* world) {
     // rotation (0x3386b): 160/step with a 1/32 filter, smoothed 60/tick; released: 1/16 decay, 50/tick
     if (R != 0) { rotV += (R * 160.f - rotV) / 32.f; rotSm = approach(rotSm, rotV, 60.f); }
     else { rotV -= rotV / 16.f; if (std::fabs(rotV) < 32.f) rotV = 0; rotSm = approach(rotSm, rotV, 50.f); }
-    yaw += rotSm * scale[1] / 8.f * kAngle + in.mouseYaw;
+    yaw += rotSm * scale[1] / 8.f * kAngle;
     {   // 0x62f98 (per tick): turn input -> target R*6144, approached by 0x800 steps, then a 1/16 filter; the cockpit
         // camera's extra gamma is that / 512 (+-144 of 4096 at full turn, ahead of the turn). Height input: the
         // value rises by 0x200 to H*1024 or falls to H*2048, 1/16 filter, / 512 -> extra alpha (look up / down).
