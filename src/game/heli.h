@@ -30,6 +30,11 @@ public:
 
     // original state (game units / tick, angle units of 65536 per turn)
     float slideV = 0, slideSm = 0, fwdV = 0, fwdSm = 0, rotV = 0, rotSm = 0, liftV = 0;
+    // cockpit camera lead (0x62f98): turn and height input swing the cockpit camera ahead of the helicopter;
+    // the cockpit model keeps the helicopter's angles, so it slides across the view while turning
+    float camTurnC = 0, camTurnD = 0, camLiftA = 0, camLiftB = 0;
+    float cockpitYaw() const { return std::trunc(camTurnD / 512.f) * 6.2831853f / 4096.f; }     // radians, + = left
+    float cockpitPitch() const { return std::trunc(camLiftB / 512.f) * 6.2831853f / 4096.f; }   // radians, + = up
     float unitScale = 0.001f;
     float scale[4] = {1, 1, 1, 1};   // [SCALESPEED] forward, rotate, slide, height (applied to the smoothed rates)
     void update(const HeliInput& in, float dt, const CollisionWorld* world);

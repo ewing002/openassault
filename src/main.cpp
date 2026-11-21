@@ -219,6 +219,13 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     load("DATA\\MENU\\GFX\\HIGSCOR.DAT", hiscore);
     load("DATA\\MENU\\GFX\\PILOTFNT.DAT", pilotFont);
     for (int p = 1; p < 4; p++) { char n[48]; std::snprintf(n, sizeof n, "DATA\\MENU\\GFX\\PILOT%d.DAT", p + 1); load(n, portrait[p]); }
+    // start screens (0x9fe02): bluebyte.DAT, then MPATH.DAT (if present), then TITEL.DAT
+    Img blueByte, mplayer;
+    load("DATA\\MENU\\GFX\\bluebyte.DAT", blueByte);
+    load("DATA\\MENU\\GFX\\MPATH.DAT", mplayer);
+    // rotating logo beside the page headings (0x9b8d3: MENU\BACKGRND\EAL%04ld.DAT, 32 frames)
+    Img logo[32];
+    for (int k = 0; k < 32; k++) { char n[48]; std::snprintf(n, sizeof n, "DATA\\MENU\\BACKGRND\\EAL%04d.DAT", k); load(n, logo[k]); }
     TextDB gfx; gfx.load(fs, "DATA\\MENU\\TEXT\\GFX.CHR");
     TextPainter text;
     TextPainter::Face fHead{&head.f, head.tex}, fItem{&font.f, font.tex}, fDark{&dark.f, dark.tex}, fUsel{&usel.f, usel.tex}, fPilot{&pilotFont.f, pilotFont.tex};
@@ -228,7 +235,10 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     if (pilotFont.tex < 0) fPilot = fDark;
     if (audio.ok() && opt.settings.music) audio.playMusic(musicTrack(fs, "TITEL"), true);
 
-    enum Page { Title, Main, Areas, Missions, Credits, Pilot, Confirm, Options, Sound, TopTen, Detail, Keys } page = titleShown ? Main : Title;
+    enum Page { Title, Main, Areas, Missions, Credits, Pilot, Confirm, Options, Sound, TopTen, Detail, Keys, Logo, MPlayer } page =
+        titleShown ? Main : blueByte.tex >= 0 ? Logo : Title;
+    float pageTime = 0;                              // seconds on the current start screen
+    Page timedPage = page;
     int sel = 0, area = opt.level;
     int& pilot = opt.settings.pilot;
     std::vector<std::pair<int, int>> saves;          // (level, mission) of the current pilot
@@ -370,7 +380,15 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     float s = 1, ox = 0;
     int mx = -1, my = -1;
     auto goMain = [&](int item) { page = Main; sel = item; };
+    Uint32 prevTicks = SDL_GetTicks();
+    float menuTime = 0;                              // drives the rotating logo
     while (!quit && !start) {
+        {
+            Uint32 now = SDL_GetTicks();
+            float dt = float(now - prevTicks) / 1000.f; prevTicks = now;
+            menuTime += dt;
+            if (page != timedPage) { timedPage = page; pageTime = 0; } else pageTime += dt;
+        }
         int w, h; SDL_GL_GetDrawableSize(win, &w, &h);
         s = float(h) / 480.f; ox = (float(w) - 640.f * s) * 0.5f;
         if (ox < 0) { s = float(w) / 640.f; ox = 0; }
@@ -420,7 +438,10 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             applyVolumes();
             profile::saveSettings(opt.settings);
         };
+        // start screens: Blue Byte 170 ticks, MPATH 100 ticks (timer 0x261044), a key or click leaves them earlier
+        auto nextStart = [&]() { page = page == Logo && mplayer.tex >= 0 ? MPlayer : Title; };
         auto activate = [&](int i) {
+            if (page == Logo || page == MPlayer) { nextStart(); return; }
             if (page == Title) { goMain(0); return; }
             if (page == Credits) { goMain(6); return; }
             if (page == TopTen) { if (entering < 0) goMain(4); return; }
@@ -553,7 +574,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                     top[size_t(entering)].name = entryName;
                     continue;
                 }
-                if (page == Title || page == Credits || page == TopTen) { activate(0); continue; }
+                if (page == Title || page == Credits || page == TopTen || page == Logo || page == MPlayer) { activate(0); continue; }
                 if (page == Pilot) {
                     // arrows move between the four portraits; Enter picks; Delete clears the pilot's games
                     if (k == SDLK_LEFT || k == SDLK_RIGHT) pilotHover ^= 1;
@@ -589,7 +610,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (i >= 0 && list[size_t(i)].enabled) sel = i;
             } else if (e.type == SDL_MOUSEBUTTONDOWN && (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT)) {
                 if (entering >= 0) continue;
-                if (page == Title || page == Credits || page == TopTen) { activate(0); continue; }
+                if (page == Title || page == Credits || page == TopTen || page == Logo || page == MPlayer) { activate(0); continue; }
                 float vx, vy; toVirtual(e.button.x, e.button.y, vx, vy);
                 if (page == Pilot) { activate(pilotAt(vx, vy)); continue; }
                 int i = hit(vx, vy);
@@ -600,6 +621,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             }
         }
         if (quit || start) break;
+        if ((page == Logo && pageTime >= 170.f / 60.f) || (page == MPlayer && pageTime >= 100.f / 60.f)) nextStart();
         list = items();
         if (sel >= int(list.size()) || (sel >= 0 && !list[size_t(sel)].enabled)) {
             sel = 0;
@@ -625,8 +647,14 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             text.draw(q, fHead, hd, cx - hw / 2, y, white);
             if (line.tex >= 0) blit(line, cx - 210.f, y + 30.f, cx + 211.f, y + 33.f);
         };
-        if (page == Title) pic(title);
-        else if (page == Credits) pic(credits.tex >= 0 ? credits : title);
+        auto centred = [&](const TextPainter::Face& f, const std::string& t, float y) { text.draw(q, f, t, 320.f - text.width(f, t) / 2, y, white); };
+        if (page == Logo) pic(blueByte);
+        else if (page == MPlayer) { pic(mplayer); centred(fItem, gfx.get(182), 431); }     // 0xa0032: GFX 182 "Press any key..."
+        else if (page == Title) {
+            pic(title);
+            centred(fItem, gfx.get(182), 460);                                                // 0xa0160
+            text.draw(q, fPilot, "VERSION R 1.2.3 3DFX", 4, 470, white);                    // 0xa0194 (PILOTFNT)
+        } else if (page == Credits) pic(credits.tex >= 0 ? credits : title);
         else if (page == Pilot) {
             pic(player);
             for (int p = 0; p < 4; p++) {
@@ -675,6 +703,17 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             pic(back);
             pilotCorner();
             headLine(heading(), 62);
+            {   // 0xa17ef: two copies of the rotating logo beside the heading; the counter grows by 8 per menu frame up
+                // to 0x200 and the frame is counter/16 (here 60 frames a second). They stand 100 pixels from the
+                // centre (130 with the French texts); a translated heading wider than that pushes them out to 130.
+                const Img& lg = logo[int(menuTime * 30.f) % 32];
+                if (lg.tex >= 0) {
+                    float d = text.width(fHead, heading()) / 2 > 68.f ? 130.f : 100.f;
+                    float lw = float(lg.f.texW), lh = float(lg.f.texH), ly = 62.f + 12.f - lh / 2;
+                    blit(lg, cx - d - lw / 2, ly, cx - d + lw / 2, ly + lh);
+                    blit(lg, cx + d - lw / 2, ly, cx + d + lw / 2, ly + lh);
+                }
+            }
             if (page == Main && opt.cheats) text.draw(q, fDark, lang::tr("CHEAT CODES ACTIVATED"), 40, 460, white);
             if (page == Main && opt.assault) text.draw(q, fDark, lang::tr("ASSAULT MODE ACTIVATED"), 40, 446, white);
             for (size_t i = 0; i < list.size(); i++) {
@@ -1422,6 +1461,23 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     float simTime = 0, accumulator = 0;
     const float step = 1.f / 60.f;
     float mouseYawLeft = 0;
+    // 0x6458e: idle hover. Without forward / sideways / turn input the helicopter drifts every tick by
+    // x += sin(((T + phase) * 27) & 0xfff) / rand(1500..3000) and z += sin((T * 33) & 0xfff) / rand(1000..8000)
+    // game units (integer division, TRIG.IMG sine, 16383 = 1). Input picks a new phase rand(0x400..0x1000);
+    // after 50 ticks on the ground it stops. Also runs during the briefing.
+    float cutTick = -1; Vec3 cutCam;                 // HELIMOTION cutscene camera (ticks since its start, position)
+    int bobTick = 0, bobPhase = 0x400, bobLanded = -1;
+    float bobAcc = 0;
+    auto bobRand = [](int lo, int hi) { return lo + std::rand() % (hi - lo + 1); };
+    auto bobSin = [](int a) { return int(std::lround(16383.0 * std::sin(double(a & 0xfff) * 6.283185307179586 / 4096.0))); };
+    auto hoverBob = [&](bool input) {
+        bobTick++;
+        if (heli.landed) { if (bobLanded < 0) bobLanded = bobTick; } else bobLanded = -1;
+        if (bobLanded >= 0 && bobTick - bobLanded >= 50) return;
+        if (input) { bobPhase = bobRand(0x400, 0x1000); return; }
+        heli.pos.x += float(bobSin((bobTick + bobPhase) * 27) / bobRand(1500, 3000)) * r.unitScale;
+        heli.pos.z += float(bobSin(bobTick * 33) / bobRand(1000, 8000)) * r.unitScale;
+    };
     // remappable controls (Options > Controls Setup)
     auto held = [&](Control c) {
         const Uint8* ks = SDL_GetKeyboardState(nullptr);
@@ -1567,6 +1623,29 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 Vec3 hit; int owner;
                 if (coll.raycast(heli.pos + Vec3{0, 0, 3}, want, hit, owner)) want = hit + normalize(heli.pos - hit) * 2.f;
                 chaseEye = chaseEye + (want - chaseEye) * (1.f - std::exp(-dt * 12.f));
+                // 0x67fbd cutscene camera: at the start a fixed point, the farthest of target + k*(10000, 15000, 0)
+                // (k = 0..9) whose next step is still free (0x57570: ground, buildings, units); for 250 ticks it
+                // stays there and watches the helicopter, then it closes in on the chase camera by
+                // ((t - 250) / 4 + 4) / 128 per tick, from 400 ticks on it is the chase camera
+                if (cutTick < 0) {
+                    cutTick = 0;
+                    cutCam = chaseEye;
+                    const Vec3 d = Vec3{10000.f, 15000.f, 0.f} * r.unitScale;
+                    for (int k = 0; k < 10; k++) {
+                        Vec3 c = heli.pos + d * float(k), hit; int owner;
+                        if (coll.raycast(c, c + d, hit, owner)) break;
+                        cutCam = c;
+                    }
+                }
+                for (float t = cutTick + dt * 60.f; cutTick < t; cutTick += 1.f) {
+                    if (cutTick >= 400.f) cutCam = chaseEye;
+                    else if (cutTick >= 250.f) cutCam = cutCam + (chaseEye - cutCam) * std::min(1.f, (std::floor((cutTick - 250.f) / 4.f) + 4.f) / 128.f);
+                }
+            } else if (!playerTank) {
+                // standing briefing: the objects keep running, so the rotor turns (ROTATE_PART) and the
+                // helicopter hovers (0x6458e)
+                heli.rotorTicks += dt * 25.f * heli.rotorSpeed * 1.6f;
+                for (bobAcc += dt; bobAcc >= step; bobAcc -= step) hoverBob(false);
             }
             accumulator = 0;
             combat.update(dt);
@@ -1659,6 +1738,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                     aimPitch = -elev * 6.2831853f / 4096.f;
                 }
                 if (deathTimer <= 0) heli.update(in, step, &coll);
+                if (deathTimer <= 0 && !playerTank)
+                    hoverBob(in.forward != 0 || in.strafe != 0 || in.yawRate != 0 || in.mouseYaw != 0);
                 {   // 0x37ec5: the helicopter touching a HELI_BASE becomes the tank at the nearest TANK_BASE,
                     // the tank touching a TANK_BASE the helicopter at the nearest HELI_BASE (once per contact;
                     // only if the level has the other vehicle)
@@ -2078,12 +2159,20 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         // cutscenes (HELIMOTION / SETCAMERA without the monitor, e.g. L1 MISS_51, L3 after the briefing) always show the helicopter from outside
         const bool inside = (cockpit && !playerTank && flying && !briefing.active() && deathTimer <= 0 && playerInst) || (zoomView && !zoomOutside);
         float monX0 = 0, monY0 = 0, monX1 = float(w), monY1 = float(h);        // monitor picture in window pixels
+        // HELIMOTION cutscenes are letterboxed: black bars of 72 of 480 lines above and below (measured on a recording
+        // of the original, 640x336 picture)
+        if (!briefing.active() || !briefing.heliMoving) cutTick = -1;
+        const bool letterbox = cutTick >= 0 && briefing.heliMoving && !monitorView && !zoomView;
         if (monitorView) {
             float sc = float(h) / 480.f, ox = float(w) * 0.5f - 320.f * sc;
             monX0 = ox + Hud::kMonX0 * sc; monX1 = ox + Hud::kMonX1 * sc; monY0 = Hud::kMonY0 * sc; monY1 = Hud::kMonY1 * sc;
             r.vpX = int(monX0); r.vpW = int(monX1 - monX0); r.vpY = h - int(monY1); r.vpH = int(monY1 - monY0);
+        } else if (letterbox) {
+            int bar = h * 72 / 480;
+            monY0 = float(bar); monY1 = float(h - bar);
+            r.vpX = 0; r.vpW = w; r.vpY = bar; r.vpH = h - 2 * bar;
         } else r.vpW = 0;
-        const float aspect = monitorView ? (monX1 - monX0) / std::max(1.f, monY1 - monY0) : float(w) / float(std::max(h, 1));
+        const float aspect = monitorView || letterbox ? (monX1 - monX0) / std::max(1.f, monY1 - monY0) : float(w) / float(std::max(h, 1));
         float fovDeg = inside ? 70.f : 60.f;
         if (zoomView && viaOutside && zoomRaw < kOutPart) fovDeg = 60.f + 10.f * zoomRaw / kOutPart;
         Mat4 proj = Mat4::perspective(fovDeg * d2r, aspect, zoomView ? 0.005f : inside ? 0.05f : 0.5f, 20000.f);
@@ -2134,9 +2223,14 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         } else if (inside) {
             Mat4 hr = heli.rotation();
             camPos = (Mat4::translate(heli.pos) * hr).transformPoint({0, 1.2f, 0.85f});
+            // 0x66c31: the camera matrix adds the lead angles to the helicopter's (the cockpit model does not)
+            hr = hr * Mat4::rotZ(heli.cockpitYaw()) * Mat4::rotX(heli.cockpitPitch());
             Vec3 dir = hr.transformPoint({0, std::cos(aimPitch * 0.5f), std::sin(aimPitch * 0.5f)});
             Vec3 up = hr.transformPoint({0, 0, 1});
             view = Mat4::lookAt(camPos, camPos + dir, up);
+        } else if (letterbox) {                               // 0x67fbd: cutscene camera, always aimed at the helicopter
+            camPos = cutCam;
+            view = Mat4::lookAt(cutCam, heli.pos, {0, 0, 1});
         } else if (flying || briefing.active()) {
             camPos = chaseEye;
             view = Mat4::lookAt(chaseEye, heli.pos + Vec3{0, 0, 4.f} + heli.forwardDir() * 10.f, {0, 0, 1});

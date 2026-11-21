@@ -164,6 +164,44 @@ A GOG-kiadásban a CD-hang `MUSIC\track_NN.ogg`. Az INIT.CFG `CDAUDIOTRACKS=13@1
 * GFX\*.DAT: TGA-k. TITEL (címkép), MENU (háttér, tartalompanel kb. x 130–620), CREDITS, FONT/FONTDARK/FONTUSEL (256×12 px cella),
   HEADFONT (256×17 px), LINIE/LINEDARK (421×3 vonal), PLAYER, MPATH, HIGSCOR, PILOT2–4. TEXT\GFX.CHR: a menüszövegek.
 
+### Indítóképek és forgó logó
+- Indulás (0x9fe02): `MENU\GFX\bluebyte.DAT` 170 tickig (időzítő 0x261044, ugyanaz, mint a játéké) vagy gombnyomásig
+  (billentyű / egér, 0xb3000), utána a `MPATH.DAT` (Mplayer-reklám, ha a fájl megvan) 100 tickig, alul a GFX.CHR 182
+  „Press any key...” FONT.DAT-tal, középre, y = 431. Végül a `TITEL.DAT` gombnyomásig, a 182-es szöveg y = 460-on, és
+  a PILOTFNT-tel `VERSION R 1.2.3 3DFX` a (4, 470) helyen. Áttűnés nincs.
+- A menü tartalomfelülete (0xafc78) a (120, 20) pontnál kezdődik, 501×441. A lapok fejléce (HEADFONT) y = 70-en, ennek két
+  oldalán a `MENU\BACKGRND\EAL0000..0031.DAT` (64×48, magenta kulcs) forgó logó (0xa17ef): számláló menükockánként +8,
+  0x200-nál nullázódik, a képkocka = számláló/16; a két példány középpontja x = 250 ∓ d, y = 82 (a felülethez képest),
+  d = 100, francia nyelven (0x253aec = 2: GERMAN/ENGLISH/FRENCH) 130. A port 60 menükockát vesz másodpercenként
+  (kb. 1,07 s egy fordulat), és a 68 pixelnél szélesebb fordított fejléc mellett is 130-at használ.
+
+### Lebegés (0x6458e)
+- Ha a játékos nem kormányoz előre, oldalra és fordulni sem ([0x193388], [0x193254], [0x193390] = 0), a helikopter
+  minden képkockán tickszámmal szorozva elmozdul: x += sin(((T + fázis)·27) & 0xfff) / rand(1500..3000),
+  z += sin((T·33) & 0xfff) / rand(1000..8000) (egész osztás; T = 0x21c218 tickszámláló; a szinusztábla a
+  `DATA\IMG\TRIG.IMG`, 4096 elem, 16383 = 1). Kormányzáskor új fázis: rand(0x400..0x1000). Ha 50 ticknél régebben a
+  földön áll (0x253c24, ideje 0x21be7c), nincs lebegés. Ez kb. ±18 cm oldalra és ±7 cm fel-le.
+- Az eligazítás alatt is fut, és a rotor is forog (az objektumok frissítése megy tovább). A port a rotorszöget az
+  eligazításban is lépteti, és a lebegést a repülés és az álló eligazítás tickjeiben is számolja.
+
+### Pilótafülke-kamera fordulásnál (0x62f98, 0x66c31)
+- Tickenként (helikopter): a fordulási bemenetből (R, ±12) cél = R·6144; C ezt 0x800-as lépésekkel követi, D += (C − D)·32/512.
+  A kamera extra gamma-szöge [0x253b50] = D/512 (teljes fordulásnál ±144 a 4096-ból, ≈ ±12,7°), a fordulás irányában
+  előresiet. A magasság-bemenetből (H, [0x1933a8]) A felfelé H·1024-ig, lefelé H·2048-ig lép 0x200-zal, B ugyanígy
+  simul, az extra alfa [0x253b4c] = B/512 (fel +24, le −48). A tanknál (0x647e5) csak a fordulási rész van.
+- A kameramátrix (0x66c31) a helikopter szögeiből és az (alfa + nézetirány, 0, gamma) extra szögekből készül; a fülke
+  modellje a helikopter szögeivel rajzolódik, ezért fordulásnál a keret oldalra csúszik a képen. A nézetirány
+  [0x1933ca..ce] a körülnézés (balra/jobbra/hátra), 0x73b1c-vel simítva.
+
+### Átvezetők (HELIMOTION) kamerája (0x67fbd)
+- Kezdéskor [0x21bf1c] = tick, a cél [0x21bef4..fc] mindig a HELIMOTION aktuális (interpolált) pontja. A kamera
+  helye a cél + k·(10000, 15000, 0), k = 0..9: a legtávolabbi pont, amelytől a következő lépés szakasza még szabad
+  (0x57570: GROUND, BUILDING_FRIENDLY és egység-listák).
+- 250 tickig ez az álló kamera nézi a helikoptert; 250 és 400 tick között a 6-os követőnézet felé közelít tickenként
+  ((t − 250)/4 + 4)/128 aránnyal; utána a 6-os nézet (40000 távolság, −0xa0 bólintás).
+- A kép szélesvásznú: egy felvétel alapján 480 sorból fent és lent 72 sor fekete (640×336-os kép). A sávot rajzoló
+  hívást az exe-ben nem találtam meg.
+
 ## Küldetésterület (MISSIONS\*.BRD)
 `[CAMERAFILE]` formátum; a `DSTPOS x y z` pontok XY-ban a küldetésterület sokszöge (a SRCPOS és a z csak a szerkesztő kamerája).
 Az eredeti (0x3dd3f) a területen kívül töltött ticket számolja: 180 tick után „RETURN TO MISSION AREA!” (INGAME.CHR 0)

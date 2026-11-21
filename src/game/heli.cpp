@@ -73,6 +73,15 @@ void Heli::update(const HeliInput& in, float dt, const CollisionWorld* world) {
     if (R != 0) { rotV += (R * 160.f - rotV) / 32.f; rotSm = approach(rotSm, rotV, 60.f); }
     else { rotV -= rotV / 16.f; if (std::fabs(rotV) < 32.f) rotV = 0; rotSm = approach(rotSm, rotV, 50.f); }
     yaw += rotSm * scale[1] / 8.f * kAngle + in.mouseYaw;
+    {   // 0x62f98 (per tick): turn input -> target R*6144, approached by 0x800 steps, then a 1/16 filter; the cockpit
+        // camera's extra gamma is that / 512 (+-144 of 4096 at full turn, ahead of the turn). Height input: the
+        // value rises by 0x200 to H*1024 or falls to H*2048, 1/16 filter, / 512 -> extra alpha (look up / down).
+        const float tc = R * 6144.f;
+        if (tc > camTurnC) camTurnC = std::min(camTurnC + 2048.f, tc); else if (tc < camTurnC) camTurnC = std::max(camTurnC - 2048.f, tc);
+        camTurnD += std::trunc((camTurnC - camTurnD) * 32.f / 512.f);
+        if (H * 1024.f > camLiftA) camLiftA += 512.f; else if (H * 2048.f < camLiftA) camLiftA -= 512.f;
+        camLiftB += std::trunc((camLiftA - camLiftB) * 32.f / 512.f);
+    }
     // height (0x3396c): +-1.25 per tick and step, released: back to 0 by 20/tick, at most 800
     if (H == 0) liftV = approach(liftV, 0.f, 20.f);
     liftV = std::clamp(liftV + H * 20.f / 16.f, -800.f, 800.f);
