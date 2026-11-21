@@ -170,6 +170,7 @@ const std::vector<std::string>& portStrings() {
     static const std::vector<std::string> v = {
         // menus
         "Mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Not installed", "Fullscreen",
+        "Window size", "Fullscreen size", "Desktop",
         "CHEAT CODES ACTIVATED", "ASSAULT MODE ACTIVATED",
         // game
         "SPACE / ESC: SKIP BRIEFING", "SIOUX DESTROYED",

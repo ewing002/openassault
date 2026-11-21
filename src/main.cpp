@@ -55,6 +55,7 @@ struct Options {
     std::string extract;         // dump textures as TGA into this folder and quit
     std::string exportLang;      // write a translation template lang/<code>/ (original English texts) and quit
     int width = 1280, height = 720;
+    bool sizeGiven = false;      // --size on the command line wins over the saved window size
     std::string model;           // show a single model (orbit view)
     float time = -1;             // fixed animation time for --shot
     float flySeconds = 0;        // --fly fwd,strafe,lift,yaw,seconds: scripted flight (testing)
@@ -119,7 +120,7 @@ static bool parseArgs(int argc, char** argv, Options& o) {
             std::istringstream is(s); is >> o.flyInput[0] >> o.flyInput[1] >> o.flyInput[2] >> o.flyInput[3] >> o.flySeconds;
         }
         else if (a == "--fullscreen") o.fullscreen = true;
-        else if (a == "--size") { std::string s = next(); std::sscanf(s.c_str(), "%dx%d", &o.width, &o.height); }
+        else if (a == "--size") { std::string s = next(); std::sscanf(s.c_str(), "%dx%d", &o.width, &o.height); o.sizeGiven = true; }
         else if (a == "--cam") {
             std::string s = next(); for (auto& c : s) if (c == ',') c = ' ';
             std::istringstream is(s); for (float& f : o.cam) is >> f; o.haveCam = true;
@@ -174,10 +175,47 @@ static std::string musicTrack(const GameFS& fs, std::string xmi) {
 // AREA / LOAD MISSION with the pilot's savegames, OPTIONS MENU, SOUND SETUP, TOP TEN (HIGSCOR.DAT,
 // 0xa1e58). Layout positions are an approximation of the original.
 // Options > Graphic Detail: FULLSCREEN, Alt+Enter anywhere (desktop resolution, saved in OPENASSAULT.CFG)
+// Resolutions (OpenAssault addition): the window has its own size (WINDOWSIZE, centred on the desktop) and the
+// fullscreen mode its own (FULLSCREENSIZE; 0 = the desktop's resolution, a borderless window)
+static std::vector<std::pair<int, int>> windowModes() {
+    SDL_DisplayMode dm{};
+    int dw = 99999, dh = 99999;
+    if (SDL_GetDesktopDisplayMode(0, &dm) == 0) { dw = dm.w; dh = dm.h; }
+    std::vector<std::pair<int, int>> v;
+    for (auto p : {std::pair<int, int>{640, 480}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 960}, {1366, 768}, {1600, 900},
+                   {1920, 1080}, {2560, 1440}, {3840, 2160}})
+        if (p.first <= dw && p.second <= dh) v.push_back(p);
+    if (v.empty()) v.push_back({1280, 720});
+    return v;
+}
+static std::vector<std::pair<int, int>> fullscreenModes() {     // the display's own modes, without the desktop entry
+    std::vector<std::pair<int, int>> v;
+    for (int i = 0, n = SDL_GetNumDisplayModes(0); i < n; i++) {
+        SDL_DisplayMode m{};
+        if (SDL_GetDisplayMode(0, i, &m) != 0 || m.w < 640 || m.h < 480) continue;
+        std::pair<int, int> p{m.w, m.h};
+        if (std::find(v.begin(), v.end(), p) == v.end()) v.push_back(p);
+    }
+    std::sort(v.begin(), v.end());
+    return v;
+}
+static void applyVideo(SDL_Window* win, const Settings& s) {
+    if (s.fullscreen) {
+        if (s.fullW > 0) {
+            SDL_DisplayMode want{}, got{};
+            want.w = s.fullW; want.h = s.fullH;
+            if (SDL_GetClosestDisplayMode(std::max(0, SDL_GetWindowDisplayIndex(win)), &want, &got) &&
+                SDL_SetWindowDisplayMode(win, &got) == 0 && SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN) == 0) return;
+        }
+        SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+    } else {
+        SDL_SetWindowFullscreen(win, 0);
+        SDL_SetWindowSize(win, s.windowW, s.windowH);
+        SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+}
 static void setFullscreen(SDL_Window* win, Settings& s, bool on) {
-    if (SDL_SetWindowFullscreen(win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) return;
-    s.fullscreen = on; profile::saveSettings(s);
-    if (!on) SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    s.fullscreen = on; applyVideo(win, s); profile::saveSettings(s);
 }
 static bool fullscreenKey(const SDL_Event& e) {
     return e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) && (e.key.keysym.mod & KMOD_ALT);
@@ -257,7 +295,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         }
     };
     struct Item { std::string label; int action; bool enabled = true; };
-    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AHdTex, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, AStick0 = 280, AKey0 = 300,
+    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AWinSize, AFullSize, AHdTex, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, AStick0 = 280, AKey0 = 300,
            AArea0 = 100, AMission0 = 200 };
     std::function<void()> confirmYes; Page confirmBack = Main; int confirmText = 53;
     // top ten (0xa1e58): a finished game enters its score; the name is typed in place
@@ -332,7 +370,10 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             v = {{trim(gfx.get(124)) + " " + gfx.get(127 + opt.settings.viewRange), AViewRange},
                  {lang::tr("View distance") + ": " + distanceBar(opt.settings.viewDistance), AViewDist},
                  {lang::tr("HD textures") + ": " + (!hdPack ? lang::tr("Not installed") : gfx.get(opt.settings.hdTextures ? 71 : 72)), AHdTex, hdPack},
-                 {lang::tr("Fullscreen") + ": " + gfx.get(opt.settings.fullscreen ? 71 : 72), AFullscreen}, {gfx.get(16), ABack}};
+                 {lang::tr("Fullscreen") + ": " + gfx.get(opt.settings.fullscreen ? 71 : 72), AFullscreen},
+                 {lang::tr("Window size") + ": " + std::to_string(opt.settings.windowW) + "x" + std::to_string(opt.settings.windowH), AWinSize},
+                 {lang::tr("Fullscreen size") + ": " + (opt.settings.fullW > 0 ? std::to_string(opt.settings.fullW) + "x" + std::to_string(opt.settings.fullH) : lang::tr("Desktop")), AFullSize},
+                 {gfx.get(16), ABack}};
         } else if (page == Sound) {
             auto trim = [](std::string s) { size_t a = s.find_first_not_of(' '); return a == std::string::npos ? s : s.substr(a); };
             v = {{trim(gfx.get(88)) + " " + gfx.get(opt.settings.music ? 94 : 96), AMusic},
@@ -429,6 +470,26 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 return;
             }
             if (a == AFullscreen) { setFullscreen(win, opt.settings, !opt.settings.fullscreen); return; }
+            if (a == AWinSize) {
+                auto v = windowModes();
+                size_t k = 0;
+                for (size_t q = 0; q < v.size(); q++)       // the current size, or the largest listed one below it
+                    if (v[q].first <= opt.settings.windowW && v[q].second <= opt.settings.windowH) k = q;
+                k = (k + (dir > 0 ? 1 : v.size() - 1)) % v.size();
+                opt.settings.windowW = v[k].first; opt.settings.windowH = v[k].second;
+                if (!opt.settings.fullscreen) applyVideo(win, opt.settings);
+                profile::saveSettings(opt.settings); return;
+            }
+            if (a == AFullSize) {                       // Desktop, then the display's modes
+                auto v = fullscreenModes();
+                int cur = 0;                            // 0 = desktop, 1.. = v[cur - 1]
+                for (size_t q = 0; q < v.size(); q++) if (v[q].first == opt.settings.fullW && v[q].second == opt.settings.fullH) cur = int(q) + 1;
+                int n = int(v.size()) + 1;
+                cur = (cur + (dir > 0 ? 1 : n - 1)) % n;
+                opt.settings.fullW = cur ? v[size_t(cur - 1)].first : 0; opt.settings.fullH = cur ? v[size_t(cur - 1)].second : 0;
+                if (opt.settings.fullscreen) applyVideo(win, opt.settings);
+                profile::saveSettings(opt.settings); return;
+            }
             if (a == AViewDist) { opt.settings.viewDistance = std::clamp(opt.settings.viewDistance + dir * 25, 50, 300); profile::saveSettings(opt.settings); return; }
             if (a == AViewRange) { opt.settings.viewRange = (opt.settings.viewRange + (dir > 0 ? 1 : 2)) % 3; profile::saveSettings(opt.settings); return; }
             if (a == AMusic) { opt.settings.music = !opt.settings.music; if (opt.settings.music) audio.playMusic(musicTrack(fs, "TITEL"), true); else audio.stopMusic(); }
@@ -474,7 +535,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             else if (a >= AKey0 && a < AKey0 + CControlCount) capturing = a - AKey0;
             else if (a >= AStick0 && a < AStick0 + SCount) capturingStick = a - AStick0;
             else if (a == AMusic || a == AMusicVol || a == ASfxVol || a == AViewRange || a == ABriefing) adjust(a, 1);
-            else if (a == AFullscreen || a == AHdTex || a == ARumble || a == ALanguage) adjust(a, 1);
+            else if (a == AFullscreen || a == AHdTex || a == ARumble || a == ALanguage || a == AWinSize || a == AFullSize) adjust(a, 1);
             else if (a == AViewDist) adjust(a, opt.settings.viewDistance >= 300 ? -10 : 1);
             else if (a == ATop) { top = profile::loadTop(); page = TopTen; }
             else if (a == ACredits) page = Credits;
@@ -713,8 +774,9 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 // centre (130 with the French texts); a translated heading wider than that pushes them out to 130.
                 const Img& lg = logo[int(menuTime * 30.f) % 32];
                 if (lg.tex >= 0) {
-                    float d = text.width(fHead, heading()) / 2 > 68.f ? 130.f : 100.f;
                     float lw = float(lg.f.texW), lh = float(lg.f.texH), ly = 62.f + 12.f - lh / 2;
+                    const float half = text.width(fHead, heading()) / 2;
+                    float d = std::max(half > 68.f ? 130.f : 100.f, half + 8.f + lw / 2);     // never over the heading
                     blit(lg, cx - d - lw / 2, ly, cx - d + lw / 2, ly + lh);
                     blit(lg, cx + d - lw / 2, ly, cx + d + lw / 2, ly + lh);
                 }
@@ -2720,11 +2782,13 @@ int main(int argc, char** argv) {
     if (const char* l = std::getenv("XA_LANG")) opt.settings.language = l;     // testing: XA_LANG=EN / HU
     lang::set(opt.settings.language);
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+    if (!opt.sizeGiven) { opt.width = opt.settings.windowW; opt.height = opt.settings.windowH; }
     if (opt.fullscreen) opt.settings.fullscreen = true;
     if (opt.settings.fullscreen && opt.shot.empty()) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     if (!opt.shot.empty()) flags |= SDL_WINDOW_HIDDEN;
     SDL_Window* win = SDL_CreateWindow("OpenAssault", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, opt.width, opt.height, flags);
     if (!win) return fatal("Could not create window: %s", SDL_GetError());
+    if (opt.settings.fullscreen && opt.settings.fullW > 0 && opt.shot.empty()) applyVideo(win, opt.settings);   // own fullscreen resolution
     SDL_GLContext ctx = SDL_GL_CreateContext(win);
     if (!ctx) return fatal("OpenGL 3.3 context failed: %s\nUpdate the graphics driver.", SDL_GetError());
     SDL_GL_SetSwapInterval(1);

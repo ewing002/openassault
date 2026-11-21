@@ -12,6 +12,7 @@
 #include <shellapi.h>
 #include <commctrl.h>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -21,7 +22,7 @@
 namespace {
 
 enum Id { IdPlay = 100, IdLang, IdHd, IdFull, IdCode, IdMakeLang, IdLangFolder, IdGuide, IdExtract, IdHdFolder,
-          IdTitle, IdGroupSettings, IdGroupLang, IdGroupTex, IdLangLabel, IdCodeLabel, IdTexHint, IdLangHint };
+          IdTitle, IdGroupSettings, IdGroupLang, IdGroupTex, IdLangLabel, IdCodeLabel, IdTexHint, IdLangHint, IdWinLabel, IdWinSize, IdFullLabel, IdFullSize };
 
 std::wstring g_exeDir;        // folder of the launcher and openassault.exe (ends with '\')
 std::wstring g_langRoot;      // the lang folder the game uses (may not exist yet)
@@ -200,19 +201,29 @@ void layout() {
     auto at = [&](int id, int x, int y, int w, int h) { MoveWindow(g_ctl[id], S(x), S(y), S(w), S(h), TRUE); };
     at(IdTitle, 16, 10, 408, 34);
     at(IdPlay, 16, 50, 408, 44);
-    at(IdGroupSettings, 16, 104, 408, 106);
-    at(IdLangLabel, 30, 128, 120, 20); at(IdLang, 150, 124, 260, 300);
+    at(IdGroupSettings, 16, 104, 408, 160);
+    at(IdLangLabel, 30, 128, 150, 20); at(IdLang, 185, 124, 225, 300);
     at(IdHd, 30, 156, 380, 22); at(IdFull, 30, 180, 380, 22);
-    at(IdGroupLang, 16, 218, 408, 142);
-    at(IdLangHint, 30, 238, 380, 34);
-    at(IdCodeLabel, 30, 280, 120, 20); at(IdCode, 150, 276, 60, 24); at(IdMakeLang, 218, 275, 192, 28);
-    at(IdLangFolder, 30, 314, 186, 28); at(IdGuide, 224, 314, 186, 28);
-    at(IdGroupTex, 16, 368, 408, 124);
-    at(IdTexHint, 30, 388, 380, 48);
-    at(IdExtract, 30, 448, 186, 30); at(IdHdFolder, 224, 448, 186, 30);
-    RECT r{0, 0, S(440), S(506)};
+    at(IdWinLabel, 30, 208, 150, 20); at(IdWinSize, 185, 204, 225, 300);
+    at(IdFullLabel, 30, 236, 150, 20); at(IdFullSize, 185, 232, 225, 300);
+    at(IdGroupLang, 16, 272, 408, 142);
+    at(IdLangHint, 30, 292, 380, 34);
+    at(IdCodeLabel, 30, 334, 120, 20); at(IdCode, 150, 330, 60, 24); at(IdMakeLang, 218, 329, 192, 28);
+    at(IdLangFolder, 30, 368, 186, 28); at(IdGuide, 224, 368, 186, 28);
+    at(IdGroupTex, 16, 422, 408, 124);
+    at(IdTexHint, 30, 442, 380, 48);
+    at(IdExtract, 30, 502, 186, 30); at(IdHdFolder, 224, 502, 186, 30);
+    RECT r{0, 0, S(440), S(560)};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
-    SetWindowPos(g_wnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    const int ww = r.right - r.left, wh = r.bottom - r.top;
+    SetWindowPos(g_wnd, nullptr, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER);
+    static bool centred = false;                       // once, at start: the middle of the desktop's work area
+    if (!centred) {
+        centred = true;
+        RECT wa{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+        SetWindowPos(g_wnd, nullptr, wa.left + (wa.right - wa.left - ww) / 2, wa.top + (wa.bottom - wa.top - wh) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    }
 }
 std::wstring currentLang() {
     int i = int(SendMessageW(g_ctl[IdLang], CB_GETCURSEL, 0, 0));
@@ -229,6 +240,50 @@ void fillLanguages(const std::wstring& select) {
     }
     SendMessageW(c, CB_SETCURSEL, WPARAM(sel), 0);
 }
+std::vector<std::pair<int, int>> g_winModes, g_fullModes;
+void findModes() {
+    DEVMODEW dm{}; dm.dmSize = sizeof dm;
+    std::set<std::pair<int, int>> s;
+    for (DWORD i = 0; EnumDisplaySettingsW(nullptr, i, &dm); i++)
+        if (dm.dmPelsWidth >= 640 && dm.dmPelsHeight >= 480 && dm.dmBitsPerPel >= 32) s.insert({int(dm.dmPelsWidth), int(dm.dmPelsHeight)});
+    g_fullModes.assign(s.begin(), s.end());
+    const int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    g_winModes.clear();
+    for (std::pair<int, int> p : {std::pair<int, int>{640, 480}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 960}, {1366, 768},
+                                  {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}})
+        if (p.first <= sw && p.second <= sh) g_winModes.push_back(p);
+    if (g_winModes.empty()) g_winModes.push_back({1280, 720});
+}
+std::pair<int, int> cfgSize(const std::string& key) {
+    int w = 0, h = 0;
+    std::sscanf(cfgGet(key, "0x0").c_str(), "%dx%d", &w, &h);
+    return {w, h};
+}
+std::wstring sizeText(std::pair<int, int> p) { return std::to_wstring(p.first) + L" x " + std::to_wstring(p.second); }
+// window sizes: the listed ones (a saved size outside the list stays as an extra entry); fullscreen: Desktop + the display's modes
+void fillModes() {
+    HWND c = g_ctl[IdWinSize];
+    SendMessageW(c, CB_RESETCONTENT, 0, 0);
+    std::pair<int, int> cur = cfgSize("WINDOWSIZE");
+    if (cur.first < 320) cur = {1280, 720};
+    if (std::find(g_winModes.begin(), g_winModes.end(), cur) == g_winModes.end()) g_winModes.push_back(cur);
+    int sel = 0;
+    for (size_t i = 0; i < g_winModes.size(); i++) {
+        SendMessageW(c, CB_ADDSTRING, 0, LPARAM(sizeText(g_winModes[i]).c_str()));
+        if (g_winModes[i] == cur) sel = int(i);
+    }
+    SendMessageW(c, CB_SETCURSEL, WPARAM(sel), 0);
+    c = g_ctl[IdFullSize];
+    SendMessageW(c, CB_RESETCONTENT, 0, 0);
+    SendMessageW(c, CB_ADDSTRING, 0, LPARAM(tr("Desktop").c_str()));
+    std::pair<int, int> f = cfgSize("FULLSCREENSIZE");
+    sel = 0;
+    for (size_t i = 0; i < g_fullModes.size(); i++) {
+        SendMessageW(c, CB_ADDSTRING, 0, LPARAM(sizeText(g_fullModes[i]).c_str()));
+        if (g_fullModes[i] == f) sel = int(i) + 1;
+    }
+    SendMessageW(c, CB_SETCURSEL, WPARAM(sel), 0);
+}
 void create() {
     NONCLIENTMETRICSW m{}; m.cbSize = sizeof m;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof m, &m, 0);
@@ -242,6 +297,10 @@ void create() {
     add(IdLang, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
     add(IdHd, L"BUTTON", "HD textures", BS_AUTOCHECKBOX | WS_TABSTOP);
     add(IdFull, L"BUTTON", "Fullscreen", BS_AUTOCHECKBOX | WS_TABSTOP);
+    add(IdWinLabel, L"STATIC", "Window size", 0);
+    add(IdWinSize, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
+    add(IdFullLabel, L"STATIC", "Fullscreen size", 0);
+    add(IdFullSize, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
     add(IdGroupLang, L"BUTTON", "Translation", BS_GROUPBOX);
     add(IdLangHint, L"STATIC", "Makes a copy of the original English texts for a new language; translate the files in it.", 0);
     add(IdCodeLabel, L"STATIC", "Language code", 0);
@@ -258,7 +317,9 @@ void create() {
     SendMessageW(g_ctl[IdHd], BM_SETCHECK, cfgGet("HDTEXTURES", "1") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_ctl[IdFull], BM_SETCHECK, cfgGet("FULLSCREEN", "0") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);
     if (!isDir(g_gameRoot + L"HDTEX")) EnableWindow(g_ctl[IdHd], FALSE);
+    findModes();
     loadTexts(currentLang());
+    fillModes();
     relabel();
     layout();
 }
@@ -277,9 +338,22 @@ void command(int id, int code) {
         return;
     }
     case IdLang:
-        if (code == CBN_SELCHANGE) { cfgSet("LANGUAGE", narrow(currentLang())); loadTexts(currentLang()); relabel(); layout(); }
+        if (code == CBN_SELCHANGE) { cfgSet("LANGUAGE", narrow(currentLang())); loadTexts(currentLang()); relabel(); fillModes(); layout(); }
         return;
     case IdHd: cfgSet("HDTEXTURES", SendMessageW(g_ctl[IdHd], BM_GETCHECK, 0, 0) == BST_CHECKED ? "1" : "0"); return;
+    case IdWinSize:
+        if (code == CBN_SELCHANGE) {
+            int i = int(SendMessageW(g_ctl[IdWinSize], CB_GETCURSEL, 0, 0));
+            if (i >= 0 && size_t(i) < g_winModes.size()) cfgSet("WINDOWSIZE", std::to_string(g_winModes[size_t(i)].first) + "x" + std::to_string(g_winModes[size_t(i)].second));
+        }
+        return;
+    case IdFullSize:
+        if (code == CBN_SELCHANGE) {
+            int i = int(SendMessageW(g_ctl[IdFullSize], CB_GETCURSEL, 0, 0));       // 0 = desktop
+            if (i == 0) cfgSet("FULLSCREENSIZE", "0x0");
+            else if (i > 0 && size_t(i) <= g_fullModes.size()) cfgSet("FULLSCREENSIZE", std::to_string(g_fullModes[size_t(i) - 1].first) + "x" + std::to_string(g_fullModes[size_t(i) - 1].second));
+        }
+        return;
     case IdFull: cfgSet("FULLSCREEN", SendMessageW(g_ctl[IdFull], BM_GETCHECK, 0, 0) == BST_CHECKED ? "1" : "0"); return;
     case IdMakeLang: {
         wchar_t buf[16] = {};

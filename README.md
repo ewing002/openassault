@@ -22,7 +22,9 @@ Tedd az `openassault.exe`-t a játék mappájába vagy egy almappájába (pl. `D
 openassault.exe [--level 1..6] [--mission 1..98] [--fullscreen] [--size 1920x1080] [--game <játék mappa>] [--nomenu]
 ```
 A legegyszerűbb az `OpenAssaultLauncher.exe` (Windows): gombokkal indítja a játékot, és ugyanitt beállítható a
-nyelv, a HD textúra és a teljes képernyő. Új fordítási sablont és textúraexportot is készít, parancssor nélkül.
+nyelv, a HD textúra, a teljes képernyő, az ablakméret és a teljes képernyős felbontás (Asztal = az asztal felbontása).
+A játékban ugyanez a Beállítások → Grafikai részletesség oldalon van (`OPENASSAULT.CFG`: `WINDOWSIZE=1280x720`, `FULLSCREENSIZE=0x0`);
+a `--size` kapcsoló az ablakméretet egyszer felülírja. Új fordítási sablont és textúraexportot is készít, parancssor nélkül.
 Paraméter nélkül a főmenü indul (nyilak/egér + Enter); `--level`/`--mission` közvetlenül a küldetést indítja.
 A szövegek alapból magyarul jelennek meg (a `lang` mappa az exe mellett), angolra a Beállítások → Nyelv sorral lehet váltani.
 Új fordításhoz az `openassault.exe --export-lang DE` kiírja a `lang\DE\` mappába az eredeti angol szövegeket

@@ -65,6 +65,8 @@ struct Settings {
     std::string language = "HU";                // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original
     bool hdTextures = true;                     // OpenAssault: HD texture pack (HDTEX) / 2x textures
     bool fullscreen = false;                    // OpenAssault: Options > Graphic Detail, Alt+Enter
+    int windowW = 1280, windowH = 720;          // OpenAssault: window size (WINDOWSIZE=WxH)
+    int fullW = 0, fullH = 0;                   // OpenAssault: fullscreen resolution, 0 = the desktop's (FULLSCREENSIZE=WxH)
     int viewDistance = 100;                     // OpenAssault: viewing distance multiplier in percent (50..300)
     int keys[CControlCount][2];
     int pad[CControlCount];
