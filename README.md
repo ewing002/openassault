@@ -34,6 +34,8 @@ Helikopter: W/S előre/hátra, A/D oldalazás, egér vagy nyilak fordulás, Szó
 Az eligazítás a Szóköz/Esc/Enter gombbal vagy egérkattintással átugorható.
 Tüzelés: bal egérgomb / F = kiválasztott fegyver, 1/2/3, Tab vagy egérgörgő = fegyverváltás (a 3. fegyver a WEAPON3 extra után),
 jobb egérgomb / R = irányított rakéta (a kijelölt célpontra), B = okosbomba, T = thunderbolt. A fegyverek előre lőnek (szabad célzás nincs, mint az eredetiben); a kijelölt célpontra ±13°-on belül automatikusan céloznak.
+Külső nézetben körbenézés: Alt (vagy a kontroller A gombja) nyomva + egér (vagy jobb bot), elengedéskor visszaáll. Fix oldalak:
+F3 körbeléptet (mögötte, jobbról, elölről, balról), Alt (vagy A) + nyíl (vagy D-pad) közvetlenül választ.
 F2 vagy V: pilótafülke-nézet / külső nézet (a játék pilótafülkéből indul, `--chase` kapcsolóval kívülről). F1: szabad kamera (WASD, Q/E, jobb egérgomb nézelődés). F12 képernyőkép, Esc kilépés.
 
 ## Fordítás

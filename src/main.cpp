@@ -1457,6 +1457,11 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     }
     // Chase camera state
     float camYaw = heli.yaw;
+    // external view look-around (OpenAssault addition): fixed side (F3 cycles, or Alt / pad A + arrows) and a free offset
+    // (Alt + mouse, or pad A + right stick) that returns to the fixed side when released
+    float fixedTarget = 0, fixedYaw = 0, orbYaw = 0, orbPitch = 0;
+    bool lookHeld = false;
+    if (const char* fv = std::getenv("XA_FIXEDVIEW")) fixedTarget = fixedYaw = float(std::atoi(fv)) * 1.5707963f;   // testing: 0 behind, 1 right, 2 front, 3 left
     Vec3 chaseEye = heli.pos + Vec3{0, -45, 14};
 
     if (flying && opt.shot.empty()) SDL_SetRelativeMouseMode(SDL_TRUE);
@@ -1511,7 +1516,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     while (running) {
         SDL_Event e;
         bool takeShot = false;
-        float mouseDX = 0;
+        float mouseDX = 0, mouseDY = 0;
+        lookHeld = false;
         while (SDL_PollEvent(&e)) {
             if (fullscreenKey(e)) { setFullscreen(win, opt.settings, !opt.settings.fullscreen); continue; }
             pad::event(e);
@@ -1558,7 +1564,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 if (!flying) { eye = chaseEye; yaw = camYaw * 57.29578f + 90.f; pitch = -15; }
             }
             if (e.type == SDL_MOUSEMOTION) {
-                if (flying) mouseDX += float(e.motion.xrel);   // the guns are fixed (no free aiming), see the auto-aim below
+                if (flying) { mouseDX += float(e.motion.xrel); mouseDY += float(e.motion.yrel); }   // the guns are fixed (no free aiming), see the auto-aim below
                 else if (e.motion.state & SDL_BUTTON_RMASK) {
                     yaw -= e.motion.xrel * 0.2f; pitch = std::clamp(pitch - e.motion.yrel * 0.2f, -89.f, 89.f);
                 }
@@ -1706,11 +1712,30 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 in.strafe = float(held(CDriftRight)) - float(held(CDriftLeft));
                 in.lift = float(held(CUp)) - float(held(CDown));
                 in.yawRate = (float(held(CTurnLeft)) - float(held(CTurnRight))) * 1.6f;   // = full rotation input (12)
-                mouseYawLeft += -mouseDX * 0.0024f;                              // mouse turns directly (spread over the ticks)
+                {   // external view: look around while Alt / pad A is held (flying keys and the mouse turn pause meanwhile)
+                    const bool outsideView = !(cockpit && !playerTank);
+                    lookHeld = outsideView && (k[SDL_SCANCODE_LALT] || pad::held(SDL_CONTROLLER_BUTTON_A));
+                    static bool f3Prev = false, snapPrev[4] = {false, false, false, false};
+                    const bool f3 = k[SDL_SCANCODE_F3];
+                    if (outsideView && f3 && !f3Prev) fixedTarget = std::fmod(fixedTarget + 1.5707963f, 6.2831853f);    // behind, right, front, left
+                    f3Prev = f3;
+                    const bool snap[4] = {k[SDL_SCANCODE_UP] || pad::held(SDL_CONTROLLER_BUTTON_DPAD_UP),
+                                          k[SDL_SCANCODE_RIGHT] || pad::held(SDL_CONTROLLER_BUTTON_DPAD_RIGHT),
+                                          k[SDL_SCANCODE_DOWN] || pad::held(SDL_CONTROLLER_BUTTON_DPAD_DOWN),
+                                          k[SDL_SCANCODE_LEFT] || pad::held(SDL_CONTROLLER_BUTTON_DPAD_LEFT)};
+                    for (int q = 0; q < 4; q++) { if (lookHeld && snap[q] && !snapPrev[q]) fixedTarget = float(q) * 1.5707963f; snapPrev[q] = snap[q]; }
+                    if (lookHeld) {
+                        orbYaw -= mouseDX * 0.004f; orbPitch = std::clamp(orbPitch + mouseDY * 0.004f, -0.2f, 1.2f);
+                        orbYaw += pad::axis(SDL_CONTROLLER_AXIS_RIGHTX) * dt * 2.5f;
+                        orbPitch = std::clamp(orbPitch - pad::axis(SDL_CONTROLLER_AXIS_RIGHTY) * dt * 1.5f, -0.2f, 1.2f);
+                        in.forward = in.strafe = in.lift = in.yawRate = 0;
+                    } else mouseYawLeft += -mouseDX * 0.0024f;                   // mouse turns directly (spread over the ticks)
+                }
                 in.boost = k[SDL_SCANCODE_LSHIFT] || pad::held(SDL_CONTROLLER_BUTTON_LEFTSTICK);
                 // controller sticks: left = forward / back and turn, right = drift and height (tank: gun elevation)
                 auto stick = [&](int fn) {      // Options > Controls: stick per function (default left Y / X, right Y / X)
                     int b = opt.settings.stick[fn];
+                    if (lookHeld && b >= 0 && (b / 2 == SDL_CONTROLLER_AXIS_RIGHTX || b / 2 == SDL_CONTROLLER_AXIS_RIGHTY)) return 0.f;   // the right stick looks around
                     return b < 0 ? 0.f : kStickNatural[fn] * ((b & 1) ? -1.f : 1.f) * pad::axis(SDL_GameControllerAxis(b / 2));
                 };
                 in.forward = std::clamp(in.forward + stick(SForward), -1.f, 1.f);
@@ -2121,8 +2146,15 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             while (dy > 3.14159265f) dy -= 6.2831853f;
             while (dy < -3.14159265f) dy += 6.2831853f;
             camYaw += dy * a;
-            Vec3 back{std::sin(camYaw), -std::cos(camYaw), 0};
-            Vec3 want = playerTank ? heli.pos + back * 24.f + Vec3{0, 0, 9.f} : heli.pos + back * 42.f + Vec3{0, 0, 13.f};
+            if (!lookHeld) { orbYaw -= orbYaw * (1.f - std::exp(-dt * 3.f)); orbPitch -= orbPitch * (1.f - std::exp(-dt * 3.f)); }
+            float df = fixedTarget - fixedYaw;
+            while (df > 3.14159265f) df -= 6.2831853f;
+            while (df < -3.14159265f) df += 6.2831853f;
+            fixedYaw += df * (1.f - std::exp(-dt * 5.f));
+            const float ca = camYaw + fixedYaw + orbYaw;
+            Vec3 back{std::sin(ca), -std::cos(ca), 0};
+            const float dist = playerTank ? 24.f : 42.f, hgt = playerTank ? 9.f : 13.f;
+            Vec3 want = heli.pos + back * (dist * std::cos(orbPitch)) + Vec3{0, 0, hgt + dist * std::sin(orbPitch)};
             // keep the camera on the helicopter's side of walls, ceilings and the ground (caves!)
             auto pullIn = [&](Vec3 p) {
                 Vec3 pivot = heli.pos + Vec3{0, 0, 3.f}, hit; int owner;
@@ -2238,7 +2270,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             view = Mat4::lookAt(cutCam, heli.pos, {0, 0, 1});
         } else if (flying || briefing.active()) {
             camPos = chaseEye;
-            view = Mat4::lookAt(chaseEye, heli.pos + Vec3{0, 0, 4.f} + heli.forwardDir() * 10.f, {0, 0, 1});
+            view = Mat4::lookAt(chaseEye, heli.pos + Vec3{0, 0, 4.f} + heli.forwardDir() * (10.f * std::max(0.f, std::cos(fixedYaw + orbYaw))), {0, 0, 1});
         } else {
             Vec3 fwd{std::cos(yaw * d2r) * std::cos(pitch * d2r), std::sin(yaw * d2r) * std::cos(pitch * d2r), std::sin(pitch * d2r)};
             camPos = eye;
