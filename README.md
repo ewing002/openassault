@@ -32,13 +32,34 @@ A szövegek alapból magyarul jelennek meg (a `lang` mappa az exe mellett), ango
 Saját HD textúrák: az `openassault.exe --extract <mappa>` kiírja a pályák textúráit PNG-be (`<hash>.png`, lista:
 `INDEX.TXT`). A szerkesztett vagy felskálázott képet ugyanazon a néven a játék `HDTEX\` mappájába kell tenni; csak
 bekapcsolt HD textúránál töltődik be. Bármilyen méretű PNG/JPG/TGA/BMP jó, az alfa csatorna az átlátszóság.
-Helikopter: W/S előre/hátra, A/D oldalazás, egér vagy nyilak fordulás, Szóköz/E emelkedés, Ctrl/Q süllyedés, Shift gyorsítás.
-Az eligazítás a Szóköz/Esc/Enter gombbal vagy egérkattintással átugorható.
-Tüzelés: bal egérgomb / F = kiválasztott fegyver, 1/2/3, Tab vagy egérgörgő = fegyverváltás (a 3. fegyver a WEAPON3 extra után),
-jobb egérgomb / R = irányított rakéta (a kijelölt célpontra), B = okosbomba, T = thunderbolt. A fegyverek előre lőnek (szabad célzás nincs, mint az eredetiben); a kijelölt célpontra ±13°-on belül automatikusan céloznak.
-Külső nézetben körbenézés: Alt (vagy a kontroller A gombja) nyomva + egér (vagy jobb bot), elengedéskor visszaáll. Fix oldalak:
-F3 körbeléptet (mögötte, jobbról, elölről, balról), Alt (vagy A) + nyíl (vagy D-pad) közvetlenül választ.
-F2 vagy V: pilótafülke-nézet / külső nézet (a játék pilótafülkéből indul, `--chase` kapcsolóval kívülről). F1: szabad kamera (WASD, Q/E, jobb egérgomb nézelődés). F12 képernyőkép, Esc kilépés.
+## Vezérlés
+Az alapértelmezett kiosztás. A billentyűk, az egérgombok és a kontroller gombjai a Beállítások → Vezérlés oldalon átállíthatók
+(a botok kiosztása és megfordítása is).
+
+| Funkció | Billentyűzet | Egér | Kontroller |
+|---|---|---|---|
+| Előre / hátra | W, Fel / S, Le | | bal bot fel/le, D-pad fel/le |
+| Fordulás | Balra, Jobbra | egér vízszintes mozgatása | jobb bot balra/jobbra, D-pad balra/jobbra |
+| Oldalazás | A / D | | bal bot balra/jobbra |
+| Emelkedés / süllyedés | Szóköz, E / Ctrl, Q | | jobb bot fel/le, RB / LB |
+| Gyorsítás | Shift | | bal bot lenyomása (L3) |
+| Tűz (a fegyverek előre lőnek) | F | bal gomb | RT |
+| Fegyverváltás | Tab, 1 / 2 / 3 | görgő | Y |
+| Irányított rakéta (a kijelölt célpontra) | R | jobb gomb | LT |
+| Okosbomba / thunderbolt | B / T | | B / X |
+| Célpont kijelölése (két gomb) | G / H | középső gomb | R3 / L3 (bot lenyomása) |
+| Pilótafülke / külső nézet | F2, V | | Back |
+
+- **Egér:** a vízszintes mozgás fordítja a helikoptert, és ugyanúgy gyorsul és lassul, mint a kontroller botja. Függőlegesen nem
+  céloz: szabad célzás az eredetiben sincs, a fegyverek a kijelölt célpontra ±13°-on belül maguktól céloznak.
+- **Külső nézet:** körbenézés: Alt (kontrolleren az A gomb) nyomva + egér (jobb bot), elengedéskor visszaáll. Fix oldalak: F3
+  körbeléptet (mögötte, jobbról, elölről, balról), Alt (vagy A) + nyíl (vagy D-pad) közvetlenül választ.
+- **Menük:** nyilak / egér + Enter, Esc vissza; kontrolleren a bal bot vagy a D-pad lép, A = Enter, B = vissza. A kérdésekre
+  I vagy Y (igen), N (nem); kontrolleren A / B.
+- **Játék közben:** Esc = a küldetés megszakítása (kérdés), kontrolleren Start. Az eligazítást a Szóköz, Esc, Enter vagy egérkattintás
+  (kontrolleren A) átugorja.
+- **Egyéb billentyűk:** F1 szabad kamera (WASD, Q/E, jobb egérgomb a nézelődéshez), F6 látótáv, F7 / F8 látótávolság-szorzó
+  csökkentése / növelése, F12 képernyőkép, Alt+Enter teljes képernyő / ablak.
 
 ## Fordítás
 Windows, egy kattintással: `build.bat` (ellenőrzi az eszközöket, a hiányzókat felajánlja a telepítésüket, és a
