@@ -2,6 +2,8 @@
 // needs a command prompt. It sits next to openassault.exe, changes only the settings file the game reads
 // (<exe dir>\SAVEGAME\OPENASSAULT.CFG: LANGUAGE, HDTEXTURES, FULLSCREEN) and runs openassault.exe with
 // --export-lang / --extract. Its own texts are English and translated like the game's: lang\<code>\PORT.TXT.
+// Rule for all launchers: without mouse/keyboard input the game starts by itself after a settable delay
+// (default 10 s, countdown on the Play button, saved in SAVEGAME\LAUNCHER.CFG as AUTOSTART=N).
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -18,11 +20,12 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <cstdlib>
 
 namespace {
 
 enum Id { IdPlay = 100, IdLang, IdHd, IdFull, IdCode, IdMakeLang, IdLangFolder, IdGuide, IdExtract, IdHdFolder,
-          IdTitle, IdGroupSettings, IdGroupLang, IdGroupTex, IdLangLabel, IdCodeLabel, IdTexHint, IdLangHint, IdWinLabel, IdWinSize, IdFullLabel, IdFullSize };
+          IdTitle, IdGroupSettings, IdGroupLang, IdGroupTex, IdLangLabel, IdCodeLabel, IdTexHint, IdLangHint, IdWinLabel, IdWinSize, IdFullLabel, IdFullSize, IdAutoLabel, IdAuto };
 
 std::wstring g_exeDir;        // folder of the launcher and openassault.exe (ends with '\')
 std::wstring g_langRoot;      // the lang folder the game uses (may not exist yet)
@@ -34,6 +37,15 @@ HWND g_wnd;
 HFONT g_font, g_bold, g_big;
 std::map<int, HWND> g_ctl;
 std::map<int, std::string> g_text;            // English text of each control
+std::wstring g_launcherCfg;   // SAVEGAME\LAUNCHER.CFG (the launcher's own settings)
+std::wstring g_gameArg;       // " --game \"<folder>\"" when the data is not above the exe (LAUNCHER.CFG GAMEDIR=)
+
+// auto start: 100 ms timer, 1 s grace (the click that started us does not count), then any real input cancels
+constexpr UINT_PTR kTimer = 1;
+constexpr int kGraceTicks = 10, kTicksPerSec = 10;
+constexpr int kAutoChoices[] = {0, 3, 5, 10, 15, 20, 30, 60};   // seconds, 0 = off
+int g_autoSecs = 10, g_countdown = 0, g_ticks = 0, g_tickInSec = 0;
+POINT g_basePos{};
 
 std::wstring wide(const std::string& s) {
     if (s.empty()) return {};
@@ -129,8 +141,8 @@ void findLanguages() {
 }
 
 // ---- settings file (only our keys change, the others stay) ----
-std::string cfgGet(const std::string& key, const std::string& def) {
-    std::istringstream in(readUtf8(g_cfg));
+std::string cfgGet(const std::string& key, const std::string& def, const std::wstring& file = g_cfg) {
+    std::istringstream in(readUtf8(file));
     std::string line;
     while (std::getline(in, line)) {
         size_t eq = line.find('=');
@@ -138,8 +150,8 @@ std::string cfgGet(const std::string& key, const std::string& def) {
     }
     return def;
 }
-void cfgSet(const std::string& key, const std::string& value) {
-    std::istringstream in(readUtf8(g_cfg));
+void cfgSet(const std::string& key, const std::string& value, const std::wstring& file = g_cfg) {
+    std::istringstream in(readUtf8(file));
     std::string line, out;
     bool done = false;
     while (std::getline(in, line)) {
@@ -150,7 +162,7 @@ void cfgSet(const std::string& key, const std::string& value) {
     }
     if (!done) out += key + "=" + value + "\n";
     CreateDirectoryW((g_exeDir + L"SAVEGAME").c_str(), nullptr);
-    std::ofstream f(g_cfg, std::ios::binary | std::ios::trunc);
+    std::ofstream f(file, std::ios::binary | std::ios::trunc);
     f << out;
 }
 
@@ -164,7 +176,7 @@ int runGame(const std::wstring& args, std::string& output) {
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
     STARTUPINFOW si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = wr; si.hStdError = wr;
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = L"\"" + gameExe() + L"\" " + args;
+    std::wstring cmd = L"\"" + gameExe() + L"\" " + args + g_gameArg;
     SetEnvironmentVariableW(L"XA_NOBOX", L"1");
     BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, g_exeDir.c_str(), &si, &pi);
     SetEnvironmentVariableW(L"XA_NOBOX", nullptr);
@@ -201,19 +213,20 @@ void layout() {
     auto at = [&](int id, int x, int y, int w, int h) { MoveWindow(g_ctl[id], S(x), S(y), S(w), S(h), TRUE); };
     at(IdTitle, 16, 10, 408, 34);
     at(IdPlay, 16, 50, 408, 44);
-    at(IdGroupSettings, 16, 104, 408, 160);
+    at(IdGroupSettings, 16, 104, 408, 188);
     at(IdLangLabel, 30, 128, 150, 20); at(IdLang, 185, 124, 225, 300);
     at(IdHd, 30, 156, 380, 22); at(IdFull, 30, 180, 380, 22);
     at(IdWinLabel, 30, 208, 150, 20); at(IdWinSize, 185, 204, 225, 300);
     at(IdFullLabel, 30, 236, 150, 20); at(IdFullSize, 185, 232, 225, 300);
-    at(IdGroupLang, 16, 272, 408, 142);
-    at(IdLangHint, 30, 292, 380, 34);
-    at(IdCodeLabel, 30, 334, 120, 20); at(IdCode, 150, 330, 60, 24); at(IdMakeLang, 218, 329, 192, 28);
-    at(IdLangFolder, 30, 368, 186, 28); at(IdGuide, 224, 368, 186, 28);
-    at(IdGroupTex, 16, 422, 408, 124);
-    at(IdTexHint, 30, 442, 380, 48);
-    at(IdExtract, 30, 502, 186, 30); at(IdHdFolder, 224, 502, 186, 30);
-    RECT r{0, 0, S(440), S(560)};
+    at(IdAutoLabel, 30, 264, 150, 20); at(IdAuto, 185, 260, 225, 300);
+    at(IdGroupLang, 16, 300, 408, 142);
+    at(IdLangHint, 30, 320, 380, 34);
+    at(IdCodeLabel, 30, 362, 120, 20); at(IdCode, 150, 358, 60, 24); at(IdMakeLang, 218, 357, 192, 28);
+    at(IdLangFolder, 30, 396, 186, 28); at(IdGuide, 224, 396, 186, 28);
+    at(IdGroupTex, 16, 450, 408, 124);
+    at(IdTexHint, 30, 470, 380, 48);
+    at(IdExtract, 30, 530, 186, 30); at(IdHdFolder, 224, 530, 186, 30);
+    RECT r{0, 0, S(440), S(588)};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     const int ww = r.right - r.left, wh = r.bottom - r.top;
     SetWindowPos(g_wnd, nullptr, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER);
@@ -284,6 +297,45 @@ void fillModes() {
     }
     SendMessageW(c, CB_SETCURSEL, WPARAM(sel), 0);
 }
+void fillAuto() {
+    HWND c = g_ctl[IdAuto];
+    SendMessageW(c, CB_RESETCONTENT, 0, 0);
+    int sel = 3;
+    for (int i = 0; i < int(std::size(kAutoChoices)); i++) {
+        std::wstring s = kAutoChoices[i] == 0 ? tr("Off") : std::to_wstring(kAutoChoices[i]) + L" s";
+        SendMessageW(c, CB_ADDSTRING, 0, LPARAM(s.c_str()));
+        if (kAutoChoices[i] == g_autoSecs) sel = i;
+    }
+    SendMessageW(c, CB_SETCURSEL, WPARAM(sel), 0);
+}
+void showCountdown() {
+    std::wstring t = tr("Play");
+    if (g_countdown > 0) t += L" (" + std::to_wstring(g_countdown) + L")";
+    SetWindowTextW(g_ctl[IdPlay], t.c_str());
+}
+void stopCountdown() {
+    if (g_countdown <= 0) return;
+    g_countdown = 0;
+    KillTimer(g_wnd, kTimer);
+    showCountdown();
+}
+// real user input: the cursor moved by more than 4 pixels, or a key / mouse button is held down
+bool userInput() {
+    POINT p;
+    if (GetCursorPos(&p) && (std::abs(p.x - g_basePos.x) > 4 || std::abs(p.y - g_basePos.y) > 4)) return true;
+    for (int vk = 1; vk < 255; vk++) if (GetAsyncKeyState(vk) & 0x8000) return true;
+    return false;
+}
+void command(int id, int code);
+void timerTick() {
+    if (g_countdown <= 0) return;
+    if (g_ticks < kGraceTicks) { g_ticks++; GetCursorPos(&g_basePos); return; }
+    if (!GetEnvironmentVariableW(L"OA_LAUNCHER_TEST", nullptr, 0) && userInput()) { stopCountdown(); return; }
+    if (++g_tickInSec < kTicksPerSec) return;
+    g_tickInSec = 0;
+    if (--g_countdown == 0) { KillTimer(g_wnd, kTimer); showCountdown(); command(IdPlay, BN_CLICKED); return; }
+    showCountdown();
+}
 void create() {
     NONCLIENTMETRICSW m{}; m.cbSize = sizeof m;
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof m, &m, 0);
@@ -301,6 +353,8 @@ void create() {
     add(IdWinSize, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
     add(IdFullLabel, L"STATIC", "Fullscreen size", 0);
     add(IdFullSize, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
+    add(IdAutoLabel, L"STATIC", "Auto start", 0);
+    add(IdAuto, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
     add(IdGroupLang, L"BUTTON", "Translation", BS_GROUPBOX);
     add(IdLangHint, L"STATIC", "Makes a copy of the original English texts for a new language; translate the files in it.", 0);
     add(IdCodeLabel, L"STATIC", "Language code", 0);
@@ -320,17 +374,25 @@ void create() {
     findModes();
     loadTexts(currentLang());
     fillModes();
+    {
+        int a = std::atoi(cfgGet("AUTOSTART", "10", g_launcherCfg).c_str());
+        g_autoSecs = a >= 0 && a <= 600 ? a : 10;
+    }
+    fillAuto();
     relabel();
+    g_countdown = g_autoSecs;
+    showCountdown();
     layout();
 }
 
 void command(int id, int code) {
+    if (id != IdPlay) stopCountdown();          // the user is configuring
     switch (id) {
     case IdPlay: {
         if (!isFile(gameExe())) { message(tr("openassault.exe is not next to the launcher."), true); return; }
         STARTUPINFOW si{}; si.cb = sizeof si;
         PROCESS_INFORMATION pi{};
-        std::wstring cmd = L"\"" + gameExe() + L"\"";
+        std::wstring cmd = L"\"" + gameExe() + L"\"" + g_gameArg;
         if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, g_exeDir.c_str(), &si, &pi)) {
             CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
             DestroyWindow(g_wnd);
@@ -338,7 +400,7 @@ void command(int id, int code) {
         return;
     }
     case IdLang:
-        if (code == CBN_SELCHANGE) { cfgSet("LANGUAGE", narrow(currentLang())); loadTexts(currentLang()); relabel(); fillModes(); layout(); }
+        if (code == CBN_SELCHANGE) { cfgSet("LANGUAGE", narrow(currentLang())); loadTexts(currentLang()); relabel(); fillModes(); fillAuto(); showCountdown(); layout(); }
         return;
     case IdHd: cfgSet("HDTEXTURES", SendMessageW(g_ctl[IdHd], BM_GETCHECK, 0, 0) == BST_CHECKED ? "1" : "0"); return;
     case IdWinSize:
@@ -352,6 +414,12 @@ void command(int id, int code) {
             int i = int(SendMessageW(g_ctl[IdFullSize], CB_GETCURSEL, 0, 0));       // 0 = desktop
             if (i == 0) cfgSet("FULLSCREENSIZE", "0x0");
             else if (i > 0 && size_t(i) <= g_fullModes.size()) cfgSet("FULLSCREENSIZE", std::to_string(g_fullModes[size_t(i) - 1].first) + "x" + std::to_string(g_fullModes[size_t(i) - 1].second));
+        }
+        return;
+    case IdAuto:
+        if (code == CBN_SELCHANGE) {
+            int i = int(SendMessageW(g_ctl[IdAuto], CB_GETCURSEL, 0, 0));
+            if (i >= 0 && i < int(std::size(kAutoChoices))) { g_autoSecs = kAutoChoices[i]; cfgSet("AUTOSTART", std::to_string(g_autoSecs), g_launcherCfg); }
         }
         return;
     case IdFull: cfgSet("FULLSCREEN", SendMessageW(g_ctl[IdFull], BM_GETCHECK, 0, 0) == BST_CHECKED ? "1" : "0"); return;
@@ -406,6 +474,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: g_wnd = w; create(); return 0;
     case WM_COMMAND: command(LOWORD(wp), HIWORD(wp)); return 0;
+    case WM_TIMER: if (wp == kTimer) timerTick(); return 0;
     case WM_CTLCOLORSTATIC: {
         HDC dc = HDC(wp); SetBkMode(dc, TRANSPARENT);
         return LRESULT(GetSysColorBrush(COLOR_WINDOW));
@@ -420,15 +489,26 @@ void findFolders() {
     DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(std::size(buf)));
     g_exeDir = parent(std::wstring(buf, n));
     g_cfg = g_exeDir + L"SAVEGAME\\OPENASSAULT.CFG";
+    g_launcherCfg = g_exeDir + L"SAVEGAME\\LAUNCHER.CFG";
     // the same search as the game: lang next to the exe, in its parent, then its grandparent
     g_langRoot.clear();
     for (const std::wstring& d : {g_exeDir, parent(g_exeDir), parent(parent(g_exeDir))})
         if (g_langRoot.empty() && !d.empty() && isDir(d + L"lang")) g_langRoot = d + L"lang\\";
     if (g_langRoot.empty()) g_langRoot = g_exeDir + L"lang\\";
     // the game data: the first folder upwards with DATA
-    g_gameRoot = g_exeDir;
+    g_gameRoot.clear();
     for (std::wstring d = g_exeDir; !d.empty(); d = parent(d))
         if (isDir(d + L"DATA")) { g_gameRoot = d; break; }
+    if (g_gameRoot.empty()) {
+        // a copy outside the game folder (e.g. a common games folder): LAUNCHER.CFG GAMEDIR= names the data
+        std::wstring dir = wide(cfgGet("GAMEDIR", "", g_launcherCfg));
+        if (!dir.empty() && dir.back() != L'\\' && dir.back() != L'/') dir += L'\\';
+        if (!dir.empty() && isDir(dir + L"DATA")) {
+            g_gameRoot = dir;
+            std::wstring d = dir.substr(0, dir.size() - 1);
+            g_gameArg = L" --game \"" + d + L"\"";
+        } else g_gameRoot = g_exeDir;
+    }
 }
 
 } // namespace
@@ -446,6 +526,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     HWND w = CreateWindowExW(0, wc.lpszClassName, L"OpenAssault", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                              CW_USEDEFAULT, CW_USEDEFAULT, 460, 540, nullptr, nullptr, inst, nullptr);
     ShowWindow(w, show);
+    UpdateWindow(w);
+    {   // come to the front even when started from another program
+        keybd_event(VK_MENU, 0, 0, 0);
+        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+        SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetWindowPos(w, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetForegroundWindow(w);
+    }
+    GetCursorPos(&g_basePos);
+    if (g_countdown > 0) SetTimer(w, kTimer, 100, nullptr);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0)
         if (!IsDialogMessageW(w, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }

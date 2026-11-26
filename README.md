@@ -23,6 +23,8 @@ openassault.exe [--level 1..6] [--mission 1..98] [--fullscreen] [--size 1920x108
 ```
 A legegyszerűbb az `OpenAssaultLauncher.exe` (Windows): gombokkal indítja a játékot, és ugyanitt beállítható a
 nyelv, a HD textúra, a teljes képernyő, az ablakméret és a teljes képernyős felbontás (Asztal = az asztal felbontása).
+Ha nem nyúlsz hozzá, a beállított idő után (alapból 10 mp, a Játék gombon visszaszámol) magától elindítja a játékot;
+az Automatikus indítás sorban ez kikapcsolható.
 A játékban ugyanez a Beállítások → Grafikai részletesség oldalon van (`OPENASSAULT.CFG`: `WINDOWSIZE=1280x720`, `FULLSCREENSIZE=0x0`);
 a `--size` kapcsoló az ablakméretet egyszer felülírja. Új fordítási sablont és textúraexportot is készít, parancssor nélkül.
 Paraméter nélkül a főmenü indul (nyilak/egér + Enter); `--level`/`--mission` közvetlenül a küldetést indítja.

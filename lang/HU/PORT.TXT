@@ -43,6 +43,8 @@ DPAD RIGHT = DPAD JOBBRA
 # indító (OpenAssaultLauncher.exe)
 Play = Játék indítása
 Settings = Beállítások
+Auto start = Automatikus indítás
+Off = Ki
 Translation = Fordítás
 Textures = Textúrák
 Language code = Nyelv kódja

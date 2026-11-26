@@ -211,6 +211,14 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   `<exe>\SAVEGAME\OPENASSAULT.CFG` LANGUAGE / HDTEXTURES / FULLSCREEN kulcsába írja, a többi sort meghagyja.
   Fordítás készítése (`--export-lang`), Textúrák kinyerése (`--extract <lang szülője>\textures`), mappák és útmutató
   megnyitása. Az openassault.exe-t rejtve, `XA_NOBOX=1`-gyel futtatja, és a kilépési kódból ír saját üzenetet.
+- Automatikus indítás (a felhasználó minden launcherre érvényes szabálya): ha nincs egér- vagy billentyűbevitel, a
+  beállított idő után magától indítja a játékot (Ki/3/5/10/15/20/30/60 mp, alapból 10; `SAVEGAME\LAUNCHER.CFG`
+  `AUTOSTART=N`). A visszaszámlálás a Játék gombon látszik. 100 ms-os időzítő, 1 mp türelmi idő, utána a 4 px-nél
+  nagyobb egérmozgás, a lenyomott gomb vagy bármely beállítás megérintése leállítja. Az ablak középen nyílik és előtérbe
+  kerül. `OA_LAUNCHER_TEST=1` kikapcsolja a bevitel figyelését (UI-teszthez; a 123-as azonosító az időválasztó).
+- `GAMEDIR=` a `LAUNCHER.CFG`-ben: ha az exe fölött nincs DATA (pl. `D:\ai\compiled\Extreme Assault`), a launcher
+  innen veszi a játék mappáját, és `--game`-mel indítja a játékot. A `deploy.py` a `compiled` mappát is frissíti
+  (exe, launcher, xa_check, lang), és beírja a `GAMEDIR`-t.
 - A szövegei angolok, és a játékéval együtt fordíthatók: `lang/<KÓD>/PORT.TXT`. A listájuk a `lang::portStrings()`
   végén van; új szövegnél ide is fel kell venni.
 - A `deploy.py` a build mappából a launchert is kirakja az exe mellé és a zipbe.
