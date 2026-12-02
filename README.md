@@ -51,6 +51,7 @@ Az alapértelmezett kiosztás. A billentyűk, az egérgombok és a kontroller go
 | Okosbomba / thunderbolt | B / T | | B / X |
 | Célpont kijelölése (két gomb) | G / H | középső gomb | R3 / L3 (bot lenyomása) |
 | Pilótafülke / külső nézet | F2, V | | Back |
+| HUD be / ki | F4 | | |
 
 - **Egér:** a vízszintes mozgás fordítja a helikoptert, és ugyanúgy gyorsul és lassul, mint a kontroller botja. Függőlegesen nem
   céloz: szabad célzás az eredetiben sincs, a fegyverek a kijelölt célpontra ±13°-on belül maguktól céloznak.

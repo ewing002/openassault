@@ -185,6 +185,7 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
     SHIELD_ENEMY kivételével), az extrák is. Játékban, extrára vagy épületre kijelölve még nem ellenőrizve.
   - A `--autoaim` tesztkapcsoló magától kijelöl.
 - Rezgés és kontroller csak virtuális kontrollerrel tesztelve.
+- HUD be/ki (F4, `CHud`) és a pálya határa a radaron: a kép ellenőrizve (`XA_HUDOFF=1`), a billentyűvel való váltás játékban nincs kipróbálva.
 
 ## Többnyelvűség (OpenAssault)
 - `lang/<KÓD>/` (a repóban; telepítéskor `<játék>\openassault\lang`, a zipben `OpenAssault/lang`): az eredeti

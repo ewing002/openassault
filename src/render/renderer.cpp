@@ -448,7 +448,12 @@ void Renderer::draw(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, 
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
     gl::DepthMask(0);
+    // Blob shadows and other ground-hugging polygons lie in the plane of the terrain: without a depth bias they z-fight
+    // with it (flicker that changes with the camera). Pull the transparent pass slightly towards the camera.
+    gl::Enable(gl::POLYGON_OFFSET_FILL);
+    gl::PolygonOffset(-2.f, -16.f);
     for (const Item& it : items_) submit(it, true);
+    gl::Disable(gl::POLYGON_OFFSET_FILL);
     if (sprites && !sprites->empty() && spriteTex_) {
         Vec3 right{view.m[0], view.m[4], view.m[8]}, up{view.m[1], view.m[5], view.m[9]};
         std::vector<float> vb;

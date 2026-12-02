@@ -547,6 +547,12 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
 - **Fejléc-kulcsszavak:**
   - [DONOTSAVEGAME]: ehhez a küldetéshez nincs mentés.
   - [NOMISSIONBORDER]: nincs küldetésterület-határ.
+  - A határ a radaron (0x55120): a zárt sokszög fehér (0xffff) egypixeles pontokból, kb. 2 radarpixelenként, csak a radarkör
+    belsejében (szigorúan r² alatt); a radar többi jelzése előtt rajzolódik (a pontok tömbje 0x1b8de0, 8 bájtos x,y párok, darabszám 0x21be80).
+  - HUD-kapcsoló (INIT.CFG `HUD=KEY@3`, GFX.CHR 38 „HUD on/off”): a [0x1933f2] jelzőt billenti (0x31367, csak élő játékosnál; küldetéskezdéskor 1).
+    Kikapcsolva a HI.RLE helyett a HI_SHD.RLE rajzolódik (pajzs-keret, célívek, célkereszt), a pajzssáv marad, a panelek tartalma
+    (fegyverek, lőszer, rakéták, bombák, pontszám, idő) elmarad, a radarkeret helyett csak sötétszürke (0x2104) gyűrű jön (580,400), r=47, benne a pontok.
+    A port alapértelmezett billentyűje F4 (a vezérlés-beállításban átállítható).
   - [SHOWMISSIONTEXTALWAYS] (0x253ce6).
   - [SCROLLTEXT] n (0x5293f → 0x21be70): futó szöveg a képernyő alján.
     - Küldetés indulásakor (0x35be3) a MISSION.CHR n. szövege, ha 128 karakternél rövidebb, a 0x1a28a0 pufferbe

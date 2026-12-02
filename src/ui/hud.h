@@ -27,6 +27,8 @@ public:
         bool leadValid = false; float leadX = 0, leadY = 0;
         std::vector<Mark> marks;
         std::vector<Blip> radar;
+        bool hudOn = true;          // HUD key (original [0x1933f2], default on): off = HI_SHD overlay, shield bar and radar only
+        std::vector<std::pair<float, float>> radarBorder;   // mission area outline: dots inside the radar circle, -1..1, forward = up
     };
     bool load(const GameFS& fs, Renderer& r);
     void build(std::vector<Renderer::HudQuad>& out, const State& s, int w, int h) const;
@@ -45,7 +47,7 @@ private:
     void numberLeft(std::vector<Renderer::HudQuad>& out, const Image& font, float dw, float dh, int value, int digits, float x, float y, Anchor a, int w, int h) const;
     Image monitor_, monitorShadow_;
     bool loadRle(const GameFS& fs, Renderer& r, const char* path, Image& img);
-    Image panel_, digitsLo_, digits_, shield_, hair_, target_, targetF_, lead_, rocket_, ammo12_, ammo3_, sheet_[3];
+    Image panelShd_, panel_, digitsLo_, digits_, shield_, hair_, target_, targetF_, lead_, rocket_, ammo12_, ammo3_, sheet_[3];
     mutable unsigned frame_ = 0;
 };
 
