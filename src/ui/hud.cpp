@@ -67,6 +67,7 @@ void Hud::briefingFrame(std::vector<Renderer::HudQuad>& out, int w, int h) const
 
 bool Hud::load(const GameFS& fs, Renderer& r) {
     loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\HI.RLE", panel_);
+    loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\HI_SHD.RLE", panelShd_);
     loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\D6-MAIN.RLE", monitor_);
     loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\D6-SHW.RLE", monitorShadow_);
     const char* base = "DATA\\GLOBAL\\COCKPIT\\ITEM\\HIRES\\";
@@ -114,7 +115,12 @@ void Hud::numberLeft(std::vector<Renderer::HudQuad>& out, const Image& font, flo
 void Hud::build(std::vector<Renderer::HudQuad>& out, const State& st, int w, int h) const {
     if (!ok()) return;
     const float s = float(h) / 480.f;
-    // panels (source rect, anchor)
+    // panels (source rect, anchor). 0x3e05a / 0x3ed57: with the HUD key off the original draws the HI_SHD picture
+    // (shield bar frame, aiming arcs, crosshair) instead of HI.RLE and skips the panels' contents
+    if (!st.hudOn) {
+        blit(out, panelShd_, 224, 0, 449, 35, 224, 0, Center, w, h);
+        blit(out, panelShd_, 190, 100, 450, 310, 190, 100, Center, w, h);
+    } else {
     blit(out, panel_, 0, 0, 160, 80, 0, 0, Left, w, h);
     blit(out, panel_, 224, 0, 449, 35, 224, 0, Center, w, h);
     blit(out, panel_, 520, 0, 640, 80, 520, 0, Right, w, h);
@@ -130,12 +136,14 @@ void Hud::build(std::vector<Renderer::HudQuad>& out, const State& st, int w, int
         q.u0 = 300.f / float(panel_.w); q.u1 = 340.f / float(panel_.w); q.v0 = 454.f / float(panel_.h); q.v1 = 478.f / float(panel_.h);
         out.push_back(q);
     }
+    }
     frame_++;
     // shield bar (RE 0x3edb8): width = img_w * shield / 9900 at (275,10); blinks while immortal
     if (shield_.tex >= 0 && !(st.shieldBlink && (frame_ & 32))) {
         float fw = float(shield_.w) * std::clamp(st.shield, 0.f, 1.f);
         blit(out, shield_, 0, 0, fw, float(shield_.h), 275, 10, Center, w, h);
     }
+    if (st.hudOn) {
     // weapon panel (RE 0x3ee4e): ammo bars width = img_w * min(ammo,4000)/4000,
     // weapon icons from 1BIS3/2BIS3/3BIS3 by level, right column = selected weapon.
     if (ammo12_.tex >= 0) {
@@ -173,9 +181,24 @@ void Hud::build(std::vector<Renderer::HudQuad>& out, const State& st, int w, int
         numberLeft(out, digits_, 13, 16, st.timeLeft / 60, 2, 12, 418, Left, w, h);
         numberLeft(out, digits_, 13, 16, st.timeLeft % 60, 2, 43, 418, Left, w, h);
     }
+    }
     // radar (bottom right, centre 581,401, radius 45)
     {
         float cx = float(w) - (640.f - 581.f) * s, cy = 401.f * s, rad = 44.f * s;
+        if (!st.hudOn) {                                  // 0x3f9a5: only a dark grey ring (0x2104) where the radar frame was
+            const float ringR = 47.f * s, rcx = float(w) - (640.f - 580.f) * s, rcy = 400.f * s, d1 = std::max(1.f, s);
+            const int n = std::max(32, int(ringR * 6.2832f / d1));
+            for (int i = 0; i < n; i++) {
+                float a = float(i) * 6.2832f / float(n), px = rcx + std::cos(a) * ringR, py = rcy + std::sin(a) * ringR;
+                out.push_back({px - d1 * 0.5f, py - d1 * 0.5f, px + d1 * 0.5f, py + d1 * 0.5f, {33, 32, 33, 255}});
+            }
+        }
+        // 0x55120: the mission area border is drawn first, as white (0xffff) single-pixel dots
+        const float dot1 = std::max(1.f, s);
+        for (const auto& b : st.radarBorder) {
+            float px = cx + b.first * rad, py = cy - b.second * rad;
+            out.push_back({px - dot1 * 0.5f, py - dot1 * 0.5f, px + dot1 * 0.5f, py + dot1 * 0.5f, {255, 255, 255, 255}});
+        }
         for (const auto& b : st.radar) {
             float px = cx + b.x * rad, py = cy - b.y * rad;
             float r = (b.enemy || b.hostage ? 2.2f : 1.6f) * s;

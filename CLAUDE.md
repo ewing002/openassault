@@ -187,6 +187,7 @@ set, rumble Off/Low/High); HD textures (Real-ESRGAN, switchable); anisotropic fi
     extras included. Not yet checked in play when an extra or a building is selected.
   - The `--autoaim` test switch selects by itself.
 - Vibration and controller were tested only with a virtual controller.
+- HUD on/off (F4, `CHud`) and the mission area border on the radar: the picture is checked (`XA_HUDOFF=1`); toggling with the key in a game is untested.
 
 ## Multilingual support (OpenAssault)
 - `lang/<CODE>/` (in the repository; installed as `<game>\openassault\lang`, in the zip as `OpenAssault/lang`): translations
@@ -216,6 +217,11 @@ set, rumble Off/Low/High); HD textures (Real-ESRGAN, switchable); anisotropic fi
   guide. It runs openassault.exe hidden with `XA_NOBOX=1` and shows its own message from the exit code.
 - Its texts are English and are translated together with the game's: `lang/<CODE>/PORT.TXT`. Their list is at the end
   of `lang::portStrings()`; new texts must be added there too.
+- Auto start (rule for every launcher): without mouse or keyboard input the launcher starts the game after a set time
+  (Off/3/5/10/15/20/30/60 s, default 10; `SAVEGAME\LAUNCHER.CFG` `AUTOSTART=N`), counting down on the Play button. 100 ms timer,
+  1 s grace, then cursor movement over 4 px, a held key/button or touching any setting stops it. The window opens centred and in
+  front. `OA_LAUNCHER_TEST=1` turns the input check off (UI tests; id 123 is the auto start combo).
+- `GAMEDIR=` in `LAUNCHER.CFG`: when there is no DATA above the exe, the launcher takes the game folder from it and starts the game with `--game`.
 - `deploy.py` also puts the launcher next to the exe and into the zip.
 - UI test: start, `PrintWindow` screenshot, `BM_CLICK` on the buttons. Control ids: 100 Play, 101 Lang,
   102 HD, 103 Full, 104 Code, 105 MakeLang, 106 LangFolder, 107 Guide, 108 Extract, 109 HdFolder. Careful: the

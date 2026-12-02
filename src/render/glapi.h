@@ -20,7 +20,7 @@ typedef char GLchar; typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; t
  X(void, Clear, GLbitfield) \
  X(void, Enable, GLenum) X(void, Disable, GLenum) \
  X(void, DepthFunc, GLenum) X(void, CullFace, GLenum) X(void, BlendFunc, GLenum, GLenum) \
- X(void, DepthMask, GLboolean) \
+ X(void, DepthMask, GLboolean) X(void, PolygonOffset, GLfloat, GLfloat) \
  X(GLenum, GetError) \
  X(void, ReadPixels, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*) \
  X(void, PixelStorei, GLenum, GLint) \
@@ -52,7 +52,7 @@ XA_GL_FUNCS(XA_DECL)
 bool load(void* (*getProc)(const char*));
 
 enum : GLenum {
-    COLOR_BUFFER_BIT = 0x4000, DEPTH_BUFFER_BIT = 0x100, DEPTH_TEST = 0x0B71, SCISSOR_TEST = 0x0C11, CULL_FACE = 0x0B44, BLEND = 0x0BE2,
+    COLOR_BUFFER_BIT = 0x4000, DEPTH_BUFFER_BIT = 0x100, DEPTH_TEST = 0x0B71, SCISSOR_TEST = 0x0C11, CULL_FACE = 0x0B44, BLEND = 0x0BE2, POLYGON_OFFSET_FILL = 0x8037,
     ONE = 1, LEQUAL = 0x0203, LESS = 0x0201, BACK = 0x0405, SRC_ALPHA = 0x0302, ONE_MINUS_SRC_ALPHA = 0x0303,
     TEXTURE_2D_ARRAY = 0x8C1A, TEXTURE_2D = 0x0DE1, TEXTURE0 = 0x84C0, TEXTURE_MIN_FILTER = 0x2801, TEXTURE_MAG_FILTER = 0x2800,
     TEXTURE_WRAP_S = 0x2802, TEXTURE_WRAP_T = 0x2803, LINEAR = 0x2601, NEAREST = 0x2600, LINEAR_MIPMAP_LINEAR = 0x2703,

@@ -17,7 +17,8 @@ void defaultControls(int k[CControlCount][2]) {
         {SDL_SCANCODE_SPACE, SDL_SCANCODE_E}, {SDL_SCANCODE_LCTRL, SDL_SCANCODE_Q}, {SDL_SCANCODE_A, 0}, {SDL_SCANCODE_D, 0},
         {kMouse + SDL_BUTTON_LEFT, SDL_SCANCODE_F}, {SDL_SCANCODE_TAB, 0}, {kMouse + SDL_BUTTON_RIGHT, SDL_SCANCODE_R},
         {SDL_SCANCODE_B, 0}, {SDL_SCANCODE_T, 0}, {SDL_SCANCODE_F2, SDL_SCANCODE_V},
-        {SDL_SCANCODE_G, kMouse + SDL_BUTTON_MIDDLE}, {SDL_SCANCODE_H, 0}};   // Lock Target No. 1 / No. 2
+        {SDL_SCANCODE_G, kMouse + SDL_BUTTON_MIDDLE}, {SDL_SCANCODE_H, 0},   // Lock Target No. 1 / No. 2
+        {SDL_SCANCODE_F4, 0}};                          // HUD on/off (original key '3')
     for (int i = 0; i < CControlCount; i++) { k[i][0] = d[i][0]; k[i][1] = d[i][1]; }
 }
 
@@ -28,7 +29,7 @@ void defaultPad(int p[CControlCount]) {
         kPad + SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, kPad + SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0, 0,
         kPad + kRT, kPad + SDL_CONTROLLER_BUTTON_Y, kPad + kLT,
         kPad + SDL_CONTROLLER_BUTTON_B, kPad + SDL_CONTROLLER_BUTTON_X, kPad + SDL_CONTROLLER_BUTTON_BACK,
-        kPad + SDL_CONTROLLER_BUTTON_RIGHTSTICK, kPad + SDL_CONTROLLER_BUTTON_LEFTSTICK};
+        kPad + SDL_CONTROLLER_BUTTON_RIGHTSTICK, kPad + SDL_CONTROLLER_BUTTON_LEFTSTICK, 0};
     for (int i = 0; i < CControlCount; i++) p[i] = d[i];
 }
 

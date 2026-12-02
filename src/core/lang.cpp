@@ -181,7 +181,7 @@ const std::vector<std::string>& portStrings() {
         "LEFT X", "LEFT Y", "RIGHT X", "RIGHT Y", "LEFT X INV", "LEFT Y INV", "RIGHT X INV", "RIGHT Y INV",
         "DPAD UP", "DPAD DOWN", "DPAD LEFT", "DPAD RIGHT",
         // OpenAssaultLauncher.exe (tools/launcher; also uses Language, HD textures, Fullscreen)
-        "Play", "Settings", "Translation", "Textures", "Language code", "Create translation",
+        "Play", "Settings", "Auto start", "Off", "Translation", "Textures", "Language code", "Create translation",
         "Open translations folder", "Translation guide", "Export textures", "Open HDTEX folder",
         "Makes a copy of the original English texts for a new language; translate the files in it.",
         "Exports the game's textures as PNG pictures. Edit or upscale them and put them into the HDTEX folder under the same name: they are used when HD textures are on.",

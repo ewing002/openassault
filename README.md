@@ -29,6 +29,8 @@ HD textures, fullscreen, the window size and the fullscreen resolution (Desktop 
 new translation template and exports the textures, without a command line. In the game the same settings are on the
 Options > Graphic Detail page (`OPENASSAULT.CFG`: `WINDOWSIZE=1280x720`, `FULLSCREENSIZE=0x0`); the `--size` switch
 overrides the window size once.
+If you do not touch it, the launcher starts the game by itself after a set time (10 s by default, counted down on the Play
+button; the Auto start row turns it off or changes it).
 Without parameters the main menu starts (arrows/mouse + Enter); `--level` / `--mission` start a mission directly.
 Texts are shown in Hungarian by default (the `lang` folder next to the exe); English can be selected under
 Options > Language.
@@ -56,6 +58,7 @@ The default layout. The keys, mouse buttons and controller buttons can be change
 | Smart bomb / thunderbolt | B / T | | B / X |
 | Lock target (two buttons) | G / H | middle button | R3 / L3 (press the stick) |
 | Cockpit / external view | F2, V | | Back |
+| HUD on / off | F4 | | |
 
 - **Mouse:** moving it horizontally turns the helicopter, and it accelerates and stops like the controller's stick. It does not aim
   vertically: there is no free aiming in the original either, the weapons aim at the selected target on their own within ±13°.

@@ -961,6 +961,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     combat.setDropSources(std::vector<std::string>(enemySets.begin(), enemySets.end()));   // extra drops copy these (0x733df)
     std::set<std::string> activeSets;
     bool crashing = false; float crashSpin = 0, crashSmoke = 0;
+    bool hudOn = true;                                       // HUD key (0x31367: flips [0x1933f2], on at the start)
     bool cockpit = opt.cockpit;                             // inside view (HELICOCK.3DI, TYP ADV_COCKPIT)
     const int cockpitModel = models.find("HELICOCK.3DI");
     float deathTimer = 0, missionClock = 0, goalTimer = 0;
@@ -1523,6 +1524,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     // (Alt + mouse, or pad A + right stick) that returns to the fixed side when released
     float fixedTarget = 0, fixedYaw = 0, orbYaw = 0, orbPitch = 0;
     bool lookHeld = false;
+    if (std::getenv("XA_HUDOFF")) hudOn = false;                                                    // testing: start with the HUD off
     if (const char* fv = std::getenv("XA_FIXEDVIEW")) fixedTarget = fixedYaw = float(std::atoi(fv)) * 1.5707963f;   // testing: 0 behind, 1 right, 2 front, 3 left
     Vec3 chaseEye = heli.pos + Vec3{0, -45, 14};
 
@@ -1620,6 +1622,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (pressed(CCockpit, e) && playerInst && cockpitModel >= 0 && !playerTank) cockpit = !cockpit;
             if (pressed(CLock1, e) && playerInst) lockReq1 = true;
             if (pressed(CLock2, e) && playerInst) lockReq2 = true;
+            if (pressed(CHud, e) && playerInst && deathTimer <= 0) hudOn = !hudOn;
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F1 && playerInst) {
                 flying = !flying;
                 SDL_SetRelativeMouseMode(flying ? SDL_TRUE : SDL_FALSE);
@@ -2426,6 +2429,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 return sx > -50 && sy > -50 && sx < float(w) + 50 && sy < float(h) + 50;
             };
             Hud::State hs;
+            hs.hudOn = hudOn;
             const Vec3 camRight{view.m[0], view.m[4], view.m[8]};
             auto markRadius = [&](Vec3 p, int wi, float sx, float sy) {   // 0x3c3a8: projected radius / 3 (640x480 pixels)
                 const Renderer::Instance* in = r.instanceForWorldObject(wi);
@@ -2499,6 +2503,25 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 }
             }
             hs.radar.push_back({0, 0, false});
+            if (borderPoly.size() >= 3) {
+                // 0x55120: the closed border polygon, a dot every 2 radar pixels (47 px = radarRange), kept inside the circle
+                const float step = radarRange * 2.f / 47.f;
+                for (size_t i = 0, j = borderPoly.size() - 1; i < borderPoly.size(); j = i++) {
+                    const Vec3 &a = borderPoly[j], &b = borderPoly[i];
+                    Vec3 e = b - a;
+                    float len = std::sqrt(dot(e, e));
+                    if (len < 1e-3f) continue;
+                    // skip edges that cannot reach the circle (distance of the segment's bounding sphere)
+                    Vec3 mid = (a + b) * 0.5f - heli.pos; mid.z = 0;
+                    if (std::sqrt(dot(mid, mid)) - len * 0.5f > radarRange) continue;
+                    int n = std::max(1, int(len / step));
+                    for (int k = 0; k < n; k++) {
+                        Vec3 d = a + e * (float(k) / float(n)) - heli.pos;
+                        float rx = dot(d, right2) / radarRange, ry = dot(d, fwd2) / radarRange;
+                        if (rx * rx + ry * ry < 1.f) hs.radarBorder.push_back({rx, ry});
+                    }
+                }
+            }
             // Target selection (0x3b09e): the locked target stays until a key changes it.
             //  - destroyed (0x72a8a): cleared, and No. 2 runs; outside the sight box: No. 1 runs
             //  - No. 1 (0x3b16b): the candidate nearest to the screen centre, not the current one
