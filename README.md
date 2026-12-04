@@ -1,75 +1,62 @@
 # OpenAssault
 
-A Blue Byte **Extreme Assault** (1997) natív újraírása modern Windows és Linux rendszerekre, OpenGL 3.3-mal.
-Nem használ DOSBoxot és nem emulál. A program az eredeti játékadatokat olvassa (DATA\LEVELxx), és saját motorral rajzolja ki.
+A native rewrite of Blue Byte's **Extreme Assault** (1997) for modern Windows and Linux, using OpenGL 3.3.
+It does not use DOSBox and does not emulate anything. The program reads the original game data (DATA\LEVELxx) and draws it with its own engine.
 
-## Futtatáshoz szükséges
-A program nem tartalmaz játékadatot; kell hozzá az Extreme Assault saját példánya. A játék mappájában ezek kellenek:
-- `DATA` – kötelező (pályák, modellek, textúrák, szövegek).
-- `DATA.SFX` – kötelező (hangok és beszéd).
-- `MUSIC` – elhagyható. Ha nincs, a játék zene nélkül fut. Ha van, a GOG-kiadás CD-hangjait várja benne OGG fájlokként,
-  `track_NN.ogg` néven (két számjegyű sorszámmal: `track_02.ogg` … `track_20.ogg`, a kis-nagybetű mindegy).
-  Melyik pálya melyik sávot játssza, azt a játék `INIT.CFG` fájljának `CDAUDIOTRACKS` sora adja meg.
-- `HDTEX` – elhagyható, a HD textúrák csomagja.
+## Requirements
+The program does not include any game data; you need your own copy of Extreme Assault. These files are needed in the game folder:
+- `DATA` – required (levels, models, textures, texts).
+- `DATA.SFX` – required (sound effects and speech).
+- `MUSIC` – optional. Without it the game runs without music. If present, the game expects the CD tracks of the GOG release as OGG files
+  named `track_NN.ogg` (two-digit numbers: `track_02.ogg` … `track_20.ogg`, case does not matter).
+  Which track plays on which level is set by the `CDAUDIOTRACKS` line in the game's `INIT.CFG`.
+- `HDTEX` – optional, the HD texture pack.
 
-## Állapot
-A 13 lépéses ütemterv és az extrák elkészültek – a részletes lista, a fordítás, a tesztelés és a visszafejtési
-munkamódszer a `CLAUDE.md`-ben, a formátumok és szabályok a `docs/FORMATS.md`-ben vannak.
+## Status
+The 13-step plan and the extras are done. The detailed list, the translation, the testing and the reverse-engineering method are in `CLAUDE.md`; formats and rules are in `docs/FORMATS.md`.
 
-## Indítás
-Tedd az `openassault.exe`-t a játék mappájába vagy egy almappájába (pl. `D:\ai\visszaforditasok\Extreme Assault\openassault\bin\`).
+## Running
+Put `openassault.exe` in the game folder or in a subfolder (e.g. `D:\ai\visszaforditasok\Extreme Assault\openassault\bin\`).
 ```
-openassault.exe [--level 1..6] [--mission 1..98] [--fullscreen] [--size 1920x1080] [--game <játék mappa>] [--nomenu]
+openassault.exe [--level 1..6] [--mission 1..98] [--fullscreen] [--size 1920x1080] [--game <game folder>] [--nomenu]
 ```
-A legegyszerűbb az `OpenAssaultLauncher.exe` (Windows): gombokkal indítja a játékot, és ugyanitt beállítható a
-nyelv, a HD textúra, a teljes képernyő, az ablakméret és a teljes képernyős felbontás (Asztal = az asztal felbontása).
-Ha nem nyúlsz hozzá, a beállított idő után (alapból 10 mp, a Játék gombon visszaszámol) magától elindítja a játékot;
-az Automatikus indítás sorban ez kikapcsolható.
-A játékban ugyanez a Beállítások → Grafikai részletesség oldalon van (`OPENASSAULT.CFG`: `WINDOWSIZE=1280x720`, `FULLSCREENSIZE=0x0`);
-a `--size` kapcsoló az ablakméretet egyszer felülírja. Új fordítási sablont és textúraexportot is készít, parancssor nélkül.
-Paraméter nélkül a főmenü indul (nyilak/egér + Enter); `--level`/`--mission` közvetlenül a küldetést indítja.
-A szövegek alapból magyarul jelennek meg (a `lang` mappa az exe mellett), angolra a Beállítások → Nyelv sorral lehet váltani.
-Új fordításhoz az `openassault.exe --export-lang DE` kiírja a `lang\DE\` mappába az eredeti angol szövegeket
-(a játék adataiból); a lépések a `lang\README.TXT`-ben vannak.
-Saját HD textúrák: az `openassault.exe --extract <mappa>` kiírja a pályák textúráit PNG-be (`<hash>.png`, lista:
-`INDEX.TXT`). A szerkesztett vagy felskálázott képet ugyanazon a néven a játék `HDTEX\` mappájába kell tenni; csak
-bekapcsolt HD textúránál töltődik be. Bármilyen méretű PNG/JPG/TGA/BMP jó, az alfa csatorna az átlátszóság.
-## Vezérlés
-Az alapértelmezett kiosztás. A billentyűk, az egérgombok és a kontroller gombjai a Beállítások → Vezérlés oldalon átállíthatók
-(a botok kiosztása és megfordítása is).
+The easiest way on Windows is `OpenAssaultLauncher.exe`: it starts the game with buttons, and there you can set the language, HD textures, fullscreen, window size and fullscreen resolution (Desktop = the desktop resolution).
+If you do not touch it, it starts the game by itself after a set delay (10 s by default; the Play button shows the countdown). The Automatic start option can turn this off.
+In the game the same settings are under Options → Graphic detail (`OPENASSAULT.CFG`: `WINDOWSIZE=1280x720`, `FULLSCREENSIZE=0x0`); the `--size` switch overrides the window size once. The launcher also creates a new translation template and a texture export, without a command line.
+Without parameters the main menu starts (arrows/mouse + Enter); `--level`/`--mission` starts a mission directly.
+Texts are shown in Hungarian by default (the `lang` folder next to the exe); switch to English with the Options → Language line.
+To make a new translation, `openassault.exe --export-lang DE` writes the original English texts to `lang\DE\` (from the game data); the steps are in `lang\README.TXT`.
+Custom HD textures: `openassault.exe --extract <folder>` writes the level textures as PNG (`<hash>.png`, list in `INDEX.TXT`). Put your edited or upscaled picture into the game's `HDTEX\` folder under the same name; it is only loaded when HD textures are on. Any PNG/JPG/TGA/BMP size works; the alpha channel is the transparency.
 
-| Funkció | Billentyűzet | Egér | Kontroller |
+## Controls
+These are the default bindings. Keys, mouse buttons and controller buttons can be changed under Options → Controls (including stick layout and inversion).
+
+| Action | Keyboard | Mouse | Controller |
 |---|---|---|---|
-| Előre / hátra | W, Fel / S, Le | | bal bot fel/le, D-pad fel/le |
-| Fordulás | Balra, Jobbra | egér vízszintes mozgatása | jobb bot balra/jobbra, D-pad balra/jobbra |
-| Oldalazás | A / D | | bal bot balra/jobbra |
-| Emelkedés / süllyedés | Szóköz, E / Ctrl, Q | | jobb bot fel/le, RB / LB |
-| Gyorsítás | Shift | | bal bot lenyomása (L3) |
-| Tűz (a fegyverek előre lőnek) | F | bal gomb | RT |
-| Fegyverváltás | Tab, 1 / 2 / 3 | görgő | Y |
-| Irányított rakéta (a kijelölt célpontra) | R | jobb gomb | LT |
-| Okosbomba / thunderbolt | B / T | | B / X |
-| Célpont kijelölése (két gomb) | G / H | középső gomb | R3 / L3 (bot lenyomása) |
-| Pilótafülke / külső nézet | F2, V | | Back |
-| HUD be / ki | F4 | | |
+| Forward / back | W, Up / S, Down | | left stick up/down, D-pad up/down |
+| Turn | Left, Right | horizontal mouse movement | right stick left/right, D-pad left/right |
+| Strafe | A / D | | left stick left/right |
+| Climb / descend | Space, E / Ctrl, Q | | right stick up/down, RB / LB |
+| Boost | Shift | | left stick press (L3) |
+| Fire (weapons fire forward) | F | left button | RT |
+| Switch weapon | Tab, 1 / 2 / 3 | mouse wheel | Y |
+| Guided missile (to the selected target) | R | right button | LT |
+| Smart bomb / thunderbolt | B / T | | B / X |
+| Select target (two buttons) | G / H | middle button | R3 / L3 (stick press) |
+| Cockpit / external view | F2, V | | Back |
+| HUD on / off | F4 | | |
 
-- **Egér:** a vízszintes mozgás fordítja a helikoptert, és ugyanúgy gyorsul és lassul, mint a kontroller botja. Függőlegesen nem
-  céloz: szabad célzás az eredetiben sincs, a fegyverek a kijelölt célpontra ±13°-on belül maguktól céloznak.
-- **Külső nézet:** körbenézés: Alt (kontrolleren az A gomb) nyomva + egér (jobb bot), elengedéskor visszaáll. Fix oldalak: F3
-  körbeléptet (mögötte, jobbról, elölről, balról), Alt (vagy A) + nyíl (vagy D-pad) közvetlenül választ.
-- **Menük:** nyilak / egér + Enter, Esc vissza; kontrolleren a bal bot vagy a D-pad lép, A = Enter, B = vissza. A kérdésekre
-  I vagy Y (igen), N (nem); kontrolleren A / B.
-- **Játék közben:** Esc = a küldetés megszakítása (kérdés), kontrolleren Start. Az eligazítást a Szóköz, Esc, Enter vagy egérkattintás
-  (kontrolleren A) átugorja.
-- **Egyéb billentyűk:** F1 szabad kamera (WASD, Q/E, jobb egérgomb a nézelődéshez), F6 látótáv, F7 / F8 látótávolság-szorzó
-  csökkentése / növelése, F12 képernyőkép, Alt+Enter teljes képernyő / ablak.
+- **Mouse:** horizontal movement turns the helicopter, accelerating and slowing down like the controller stick. It does not aim vertically: free aiming is not in the original either; weapons aim at the selected target by themselves within ±13°.
+- **External view:** look around: hold Alt (A on the controller) + mouse (right stick); it returns to normal when released. Fixed sides: F3 cycles through them (behind, right, front, left); Alt (or A) + arrow (or D-pad) selects one directly.
+- **Menus:** arrows / mouse + Enter, Esc to go back; on the controller the left stick or D-pad moves, A = Enter, B = back. For questions, I or Y (yes), N (no); on the controller A / B.
+- **In game:** Esc = abort the mission (asks first); on the controller Start. Space, Esc, Enter or a mouse click (A on the controller) skips the briefing.
+- **Other keys:** F1 free camera (WASD, Q/E, right mouse button to look around), F6 view range, F7 / F8 decrease / increase the view distance multiplier, F12 screenshot, Alt+Enter fullscreen / window.
 
-## Fordítás
-Windows, egy kattintással: `build.bat` (ellenőrzi az eszközöket, a hiányzókat felajánlja a telepítésüket, és a
-kész programokat `dist\OpenAssault\` alá teszi).
-Windows (Visual Studio 2022 vagy MinGW): `cmake -B build && cmake --build build --config Release`
-(az SDL2-t a CMake automatikusan letölti, ha nincs telepítve).
-Linux: `sudo apt install libsdl2-dev cmake g++`, majd ugyanígy.
-Windows-exe Linuxon: `cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_PREFIX_PATH=<SDL2-mingw>/x86_64-w64-mingw32`.
+## Building
+Windows, one click: `build.bat` (checks the tools, offers to install the missing ones, and puts the finished programs under `dist\OpenAssault\`).
+Windows (Visual Studio 2022 or MinGW): `cmake -B build && cmake --build build --config Release`
+(SDL2 is downloaded automatically by CMake if it is not installed).
+Linux: `sudo apt install libsdl2-dev cmake g++`, then the same commands.
+Windows exe on Linux: `cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_PREFIX_PATH=<SDL2-mingw>/x86_64-w64-mingw32`.
 
-A fájlformátumok leírása: `docs/FORMATS.md`.
+File format descriptions: `docs/FORMATS.md`.
