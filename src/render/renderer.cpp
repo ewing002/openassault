@@ -1,8 +1,14 @@
 #include "renderer.h"
 #include "../assets/hdtex.h"
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <cstring>
 #include <cstddef>
+#include <cstdint>
+#include <array>
+#include <cmath>
+#include <vector>
 #include <algorithm>
 
 namespace xa {
@@ -15,28 +21,50 @@ layout(location=3) in vec4 aColor;
 layout(location=4) in vec3 aNormal;
 layout(location=5) in float aPart;
 layout(location=6) in float aMode;
-uniform mat4 uVP; uniform mat4 uModel; uniform mat4 uParts[64];
-out vec2 vUV; flat out float vLayer; out vec4 vColor; out vec3 vN; out vec3 vWorld; flat out float vMode;
+layout(location=7) in float aStack;
+uniform mat4 uVP; uniform mat4 uModel; uniform mat4 uParts[64]; uniform vec3 uEye;
+out vec2 vUV; flat out float vLayer; out vec4 vColor; out vec3 vN; out vec3 vWorld; flat out float vMode; flat out float vCull;
 void main(){
   mat4 m = uModel * uParts[int(aPart + 0.5)];
   vec4 wp = m * vec4(aPos,1.0);
+  int mode = int(aMode + 0.5);
+  vec3 d = wp.xyz - uEye;
+  float len = length(d);
+  float pull = 0.0;
+  if (mode == 4 || mode == 5) {
+    // Shadows on the ground (blob shadows, painted building shadows) lie in or slightly below the terrain, which is
+    // triangulated differently: slide them along the view ray towards the eye. The projection stays the same, only
+    // the depth changes, by an amount that does not depend on the slope or the depth precision (no crawling).
+    pull = 0.15 + 0.004 * len;
+  }
+  // Polygons of one model lying on top of each other in one plane (stripes on a vehicle, overlapping floor pieces):
+  // the original paints them in list order, so the later one is always in front.
+  float stackN = aStack >= 99.5 ? aStack - 100.0 : aStack;
+  vCull = aStack >= 99.5 ? 1.0 : 0.0;
+  pull += stackN * (0.02 + 0.001 * len);
+  if (pull > 0.0 && len > 0.0) wp.xyz -= d * (min(pull, 0.6 * len) / len);
   vWorld = wp.xyz; vN = mat3(m) * aNormal;
   vUV = aUV; vLayer = aLayer; vColor = aColor; vMode = aMode;
   gl_Position = uVP * wp;
 })";
-// Modes: 0 opaque, 1 colour-keyed, 2 additive, 3 translucent, 4 shadow.
+// Modes: 0 opaque, 1 colour-keyed, 2 additive, 3 translucent, 4 shadow, 5 opaque ground shadow of a building.
 // Transparent modes output premultiplied alpha (blend ONE, ONE_MINUS_SRC_ALPHA).
 const char* kFS = R"(#version 330 core
-in vec2 vUV; flat in float vLayer; in vec4 vColor; in vec3 vN; in vec3 vWorld; flat in float vMode;
+in vec2 vUV; flat in float vLayer; in vec4 vColor; in vec3 vN; in vec3 vWorld; flat in float vMode; flat in float vCull;
 uniform sampler2DArray uTex; uniform vec3 uEye; uniform vec3 uSun; uniform vec2 uFog; uniform vec3 uFogColor; uniform float uLit;
+uniform float uScroll;
 out vec4 frag;
 void main(){
   int mode = int(vMode + 0.5);
+  // the geometric normal of the model's winding points away from the visible side
+  if (vCull > 0.5 && dot(vN, uEye - vWorld) > 0.0) discard;
   vec4 c = vColor;
   if (vLayer >= 0.0) {
     vec4 t = texture(uTex, vec3(vUV, vLayer));
     if (mode == 1 && t.a < 0.5) discard;
     c = vec4(t.rgb * vColor.rgb, 1.0);
+    // OpenAssault: energy barrier animation (Options > Detail): bright bands rising over the textured faces
+    if (uScroll >= 0.0) { float w = 0.5 + 0.5 * sin(vWorld.z * 1.6 - uScroll * 5.0); c.rgb *= 0.5 + 1.0 * w * w; }
   }
   float d = length(vWorld - uEye);
   float f = clamp((d - uFog.x) / max(uFog.y - uFog.x, 1.0), 0.0, 1.0);
@@ -75,7 +103,85 @@ GLuint compile(GLenum type, const char* src, std::string& err) {
     return s;
 }
 
-struct Vtx { float pos[3]; float uv[2]; float layer; uint8_t color[4]; float n[3]; float part; float mode; };
+struct Vtx { float pos[3]; float uv[2]; float layer; uint8_t color[4]; float n[3]; float part; float mode; float stack; };
+
+// two convex polygons projected to one plane: true if a separating axis exists (touching edges count as separated)
+bool polysSeparated(const std::vector<std::array<double, 2>>& A, const std::vector<std::array<double, 2>>& B) {
+    for (int pass = 0; pass < 2; pass++) {
+        const auto& P = pass ? B : A;
+        for (size_t k = 0; k < P.size(); k++) {
+            const auto& a = P[k]; const auto& b = P[(k + 1) % P.size()];
+            double ax = -(b[1] - a[1]), ay = b[0] - a[0];
+            double l = std::sqrt(ax * ax + ay * ay);
+            if (l < 1e-9) continue;
+            ax /= l; ay /= l;
+            double a0 = 1e300, a1 = -1e300, b0 = 1e300, b1 = -1e300;
+            for (auto& q : A) { double t = q[0] * ax + q[1] * ay; a0 = std::min(a0, t); a1 = std::max(a1, t); }
+            for (auto& q : B) { double t = q[0] * ax + q[1] * ay; b0 = std::min(b0, t); b1 = std::max(b1, t); }
+            if (a1 <= b0 + 1.0 || b1 <= a0 + 1.0) return true;   // gap or only touching (1 model unit)
+        }
+    }
+    return false;
+}
+
+// Painter's order within a model: for every polygon, 1 + the highest stack of an earlier polygon that lies in the same
+// plane, faces the same way and overlaps it (2D separating-axis test in that plane; touching edges do not count), 0 if
+// there is none. A polygon overlapped by one facing the other way is one side of a double-sided face (e.g. a dozer
+// blade: striped texture in front, flat colour behind): +100, drawn only from its front (the original's BSP does not
+// draw back faces; the port draws everything else double-sided).
+std::vector<float> coplanarStacks(const Model& m) {
+    const size_t n = m.polys.size();
+    std::vector<float> stack(n, 0.f);
+    std::vector<bool> twin(n, false);
+    struct Info { double nx, ny, nz, d; int axis; std::vector<std::array<double, 2>> pts; std::vector<std::array<double, 3>> v3; bool ok; };
+    std::vector<Info> inf(n);
+    for (size_t i = 0; i < n; i++) {
+        const Polygon& p = m.polys[i];
+        Info& f = inf[i]; f.ok = false;
+        if (p.idx.size() < 3) continue;
+        auto V = [&](size_t k) { const int32_t* v = &m.verts[size_t(p.idx[k]) * 3]; return std::array<double, 3>{double(v[0]), double(v[1]), double(v[2])}; };
+        // Newell normal (robust for slightly bent n-gons)
+        double nx = 0, ny = 0, nz = 0;
+        for (size_t k = 0; k < p.idx.size(); k++) {
+            auto a = V(k), b = V((k + 1) % p.idx.size());
+            nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]);
+        }
+        double l = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (l < 1e-9) continue;
+        nx /= l; ny /= l; nz /= l;
+        auto a0 = V(0);
+        f.nx = nx; f.ny = ny; f.nz = nz; f.d = nx * a0[0] + ny * a0[1] + nz * a0[2];
+        f.axis = std::fabs(nx) > std::fabs(ny) ? (std::fabs(nx) > std::fabs(nz) ? 0 : 2) : (std::fabs(ny) > std::fabs(nz) ? 1 : 2);
+        for (size_t k = 0; k < p.idx.size(); k++) {
+            auto v = V(k);
+            f.v3.push_back(v);
+            f.pts.push_back(f.axis == 0 ? std::array<double, 2>{v[1], v[2]} : f.axis == 1 ? std::array<double, 2>{v[0], v[2]} : std::array<double, 2>{v[0], v[1]});
+        }
+        f.ok = true;
+    }
+    auto separated = polysSeparated;
+    for (size_t i = 0; i < n; i++) {
+        if (!inf[i].ok) continue;
+        for (size_t j = 0; j < i; j++) {
+            if (!inf[j].ok || inf[j].axis != inf[i].axis) continue;
+            const double dot = inf[i].nx * inf[j].nx + inf[i].ny * inf[j].ny + inf[i].nz * inf[j].nz;
+            if (std::fabs(dot) < 0.999) continue;
+            // same plane = every vertex of both polygons within a few model units of the other's plane (a plain d
+            // comparison breaks for slightly tilted faces, e.g. the church tower's window panes)
+            double dev = 0;
+            for (int s = 0; s < 2; s++) {
+                const Info& A = s ? inf[j] : inf[i]; const Info& B = s ? inf[i] : inf[j];
+                for (const auto& q : A.v3) dev = std::max(dev, std::fabs(B.nx * q[0] + B.ny * q[1] + B.nz * q[2] - B.d));
+            }
+            if (dev > 8.0) continue;
+            if (separated(inf[i].pts, inf[j].pts)) continue;
+            if (dot < 0) { twin[i] = twin[j] = true; continue; }   // the two sides of one double-sided face
+            if (stack[j] + 1.f > stack[i]) stack[i] = std::min(8.f, stack[j] + 1.f);
+        }
+    }
+    for (size_t i = 0; i < n; i++) if (twin[i]) stack[i] += 100.f;
+    return stack;
+}
 
 void color565(uint16_t c, uint8_t* out) {
     out[0] = uint8_t(((c >> 11) & 31) * 255 / 31);
@@ -105,6 +211,7 @@ bool Renderer::init(std::string& err) {
     uModel_ = gl::GetUniformLocation(prog_, "uModel");
     uEye_ = gl::GetUniformLocation(prog_, "uEye"); uSun_ = gl::GetUniformLocation(prog_, "uSun");
     uLit_ = gl::GetUniformLocation(prog_, "uLit");
+    uScroll_ = gl::GetUniformLocation(prog_, "uScroll");
     uFog_ = gl::GetUniformLocation(prog_, "uFog"); uFogColor_ = gl::GetUniformLocation(prog_, "uFogColor"); uTex_ = gl::GetUniformLocation(prog_, "uTex");
     gl::GenVertexArrays(1, &vao_);
     gl::GenBuffers(1, &vbo_);
@@ -233,19 +340,37 @@ void Renderer::uploadTextures(const TextureLib& tex, const GameFS* fs, bool hdOn
 
 void Renderer::uploadModels(const ModelLib& lib) {
     std::vector<Vtx> vb;
-    ranges_.clear();
-    std::vector<Vtx> trans;
+    ranges_.clear(); polyVtx_.clear(); polyStack_.clear();
+    std::vector<Vtx> trans, ground;
     for (const Model& m : lib.models()) {
         Range r; r.first = int(vb.size());
-        trans.clear();
-        for (const Polygon& p : m.polys) {
+        std::vector<std::array<int, 3>> pv(m.polys.size(), {-1, 0, 0});   // array (0 vb, 1 ground, 2 trans), start, count
+        trans.clear(); ground.clear();
+        int32_t minZ = INT32_MAX, maxZ = INT32_MIN;
+        for (size_t k = 2; k < m.verts.size(); k += 3) { minZ = std::min(minZ, m.verts[k]); maxZ = std::max(maxZ, m.verts[k]); }
+        const std::vector<float> stacks = coplanarStacks(m);
+        if (const char* sd = std::getenv("XA_STACKDBG"); sd && m.name.find(sd) != std::string::npos)
+            for (size_t pi = 0; pi < m.polys.size(); pi++) {
+                const Polygon& q = m.polys[pi];
+                std::printf("stack %s poly %zu kind %d tex %d stack %.0f verts", m.name.c_str(), pi, int(q.kind), int(q.texture), stacks[pi]);
+                for (auto vi : q.idx) std::printf(" (%d %d %d)", m.verts[size_t(vi) * 3], m.verts[size_t(vi) * 3 + 1], m.verts[size_t(vi) * 3 + 2]);
+                std::printf("\n");
+            }
+        for (size_t pi = 0; pi < m.polys.size(); pi++) {
+            const Polygon& p = m.polys[pi];
             if (isInvisible(p)) continue;
             const Blend blend = polygonBlend(p);
+            // a building's painted ground shadow: untextured, flat, at the lowest z of a model that rises above it
+            bool onGround = blend == Blend::Opaque && p.kind != Polygon::Textured && maxZ > minZ;
+            for (size_t k = 0; onGround && k < p.idx.size(); k++)
+                if (m.verts[size_t(p.idx[k]) * 3 + 2] != minZ) onGround = false;
             auto P = [&](size_t k) {
                 const int32_t* v = &m.verts[size_t(p.idx[k]) * 3];
                 return Vec3{float(v[0]) * unitScale, float(v[1]) * unitScale, float(v[2]) * unitScale};
             };
             Vec3 n = normalize(cross(P(1) - P(0), P(2) - P(0)));
+            {   std::vector<Vtx>& dst = onGround ? ground : blend == Blend::Opaque || blend == Blend::ColorKey ? vb : trans;
+                pv[pi] = {&dst == &vb ? 0 : &dst == &ground ? 1 : 2, int(dst.size()), int(3 * (p.idx.size() - 2))}; }
             for (size_t k = 1; k + 1 < p.idx.size(); k++) {
                 const size_t tri[3] = {0, k, k + 1};
                 for (size_t t : tri) {
@@ -255,7 +380,8 @@ void Renderer::uploadModels(const ModelLib& lib) {
                     v.n[0] = n.x; v.n[1] = n.y; v.n[2] = n.z;
                     size_t vi = p.idx[t];
                     v.part = vi < m.vertexPart.size() ? float(std::min<int>(m.vertexPart[vi], kMaxParts - 1)) : 0.f;
-                    v.mode = float(int(blend));
+                    v.mode = onGround ? 5.f : float(int(blend));
+                    v.stack = stacks[pi];
                     if (p.kind == Polygon::Textured && int(p.texture) < texLayers_) {
                         v.uv[0] = p.u[t] / 32768.0f; v.uv[1] = p.v[t] / 32768.0f; v.layer = float(p.texture);
                         v.color[0] = v.color[1] = v.color[2] = v.color[3] = 255;
@@ -266,14 +392,20 @@ void Renderer::uploadModels(const ModelLib& lib) {
                     } else {
                         v.layer = -1; color565(p.color, v.color);
                     }
-                    (blend == Blend::Opaque || blend == Blend::ColorKey ? vb : trans).push_back(v);
+                    (onGround ? ground : blend == Blend::Opaque || blend == Blend::ColorKey ? vb : trans).push_back(v);
                 }
             }
         }
         r.opaque = int(vb.size()) - r.first;
+        vb.insert(vb.end(), ground.begin(), ground.end());
+        r.ground = int(ground.size());
         vb.insert(vb.end(), trans.begin(), trans.end());
         r.transparent = int(trans.size());
         ranges_.push_back(r);
+        auto& fv = polyVtx_.emplace_back(m.polys.size(), std::array<int, 2>{-1, 0});
+        for (size_t pi = 0; pi < pv.size(); pi++) if (pv[pi][0] >= 0)
+            fv[pi] = {pv[pi][1] + (pv[pi][0] == 0 ? 0 : pv[pi][0] == 1 ? r.first + r.opaque : r.first + r.opaque + r.ground), pv[pi][2]};
+        polyStack_.push_back(stacks);
     }
     gl::BindVertexArray(vao_);
     gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
@@ -286,6 +418,7 @@ void Renderer::uploadModels(const ModelLib& lib) {
     gl::EnableVertexAttribArray(4); gl::VertexAttribPointer(4, 3, gl::FLOAT, 0, st, (void*)offsetof(Vtx, n));
     gl::EnableVertexAttribArray(5); gl::VertexAttribPointer(5, 1, gl::FLOAT, 0, st, (void*)offsetof(Vtx, part));
     gl::EnableVertexAttribArray(6); gl::VertexAttribPointer(6, 1, gl::FLOAT, 0, st, (void*)offsetof(Vtx, mode));
+    gl::EnableVertexAttribArray(7); gl::VertexAttribPointer(7, 1, gl::FLOAT, 0, st, (void*)offsetof(Vtx, stack));
     lib_ = &lib;
 }
 
@@ -306,6 +439,95 @@ void Renderer::setWorld(const World& world, const ModelLib& lib, const TypeDB& t
         in.worldIndex = int(i);
         instances_.push_back(in);
     }
+    markCrossModelTwins();
+}
+
+// A double-sided face can also be split between two placed models: L2 M5 hangar wall, textured front in one building
+// segment (L2GEFROT.007), flat dark back in the next one (L2GEFROT.003), 1 mm apart. Drawn double-sided they z-fight
+// (flickering dark triangles). Like the in-model pairs of coplanarStacks: coplanar, facing opposite ways and overlapping
+// -> both get +100 and are drawn only from their front. Instances are taken at their load position.
+void Renderer::markCrossModelTwins() {
+    if (!lib_) return;
+    const auto& models = lib_->models();
+    struct WP { int inst, model, poly, axis; double nx, ny, nz, d, lo[3], hi[3]; std::vector<std::array<double, 3>> v3; };
+    std::vector<WP> all;
+    for (size_t ii = 0; ii < instances_.size(); ii++) {
+        const Instance& in = instances_[ii];
+        if (in.model < 0 || size_t(in.model) >= models.size() || size_t(in.model) >= polyVtx_.size()) continue;
+        const Model& m = models[size_t(in.model)]; const float* R = in.rot.m;
+        const double px = double(in.pos.x) / unitScale, py = double(in.pos.y) / unitScale, pz = double(in.pos.z) / unitScale;
+        for (size_t pi = 0; pi < m.polys.size(); pi++) {
+            const Polygon& p = m.polys[pi];
+            if (p.idx.size() < 3 || polyVtx_[size_t(in.model)][pi][0] < 0 || polyStack_[size_t(in.model)][pi] >= 99.5f) continue;
+            WP w; w.inst = int(ii); w.model = in.model; w.poly = int(pi);
+            for (int a = 0; a < 3; a++) { w.lo[a] = 1e300; w.hi[a] = -1e300; }
+            for (auto vi : p.idx) {
+                const int32_t* v = &m.verts[size_t(vi) * 3];
+                std::array<double, 3> q{R[0] * v[0] + R[4] * v[1] + R[8] * v[2] + px, R[1] * v[0] + R[5] * v[1] + R[9] * v[2] + py,
+                                        R[2] * v[0] + R[6] * v[1] + R[10] * v[2] + pz};
+                for (int a = 0; a < 3; a++) { w.lo[a] = std::min(w.lo[a], q[a]); w.hi[a] = std::max(w.hi[a], q[a]); }
+                w.v3.push_back(q);
+            }
+            double nx = 0, ny = 0, nz = 0;   // Newell normal
+            for (size_t k = 0; k < w.v3.size(); k++) {
+                const auto& a = w.v3[k]; const auto& b = w.v3[(k + 1) % w.v3.size()];
+                nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]);
+            }
+            const double l = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (l < 1e-9) continue;
+            w.nx = nx / l; w.ny = ny / l; w.nz = nz / l;
+            w.d = w.nx * w.v3[0][0] + w.ny * w.v3[0][1] + w.nz * w.v3[0][2];
+            w.axis = std::fabs(w.nx) > std::fabs(w.ny) ? (std::fabs(w.nx) > std::fabs(w.nz) ? 0 : 2) : (std::fabs(w.ny) > std::fabs(w.nz) ? 1 : 2);
+            all.push_back(std::move(w));
+        }
+    }
+    // bucket by dominant axis and the plane offset along it (facing either way), compare neighbouring buckets
+    auto key = [](const WP& w) { const double s = (w.axis == 0 ? w.nx : w.axis == 1 ? w.ny : w.nz) < 0 ? -1 : 1;
+                                 return std::make_pair(w.axis, int64_t(std::floor(s * w.d / 64.0))); };
+    std::vector<size_t> order(all.size());
+    for (size_t i = 0; i < order.size(); i++) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return key(all[a]) < key(all[b]); });
+    std::vector<std::vector<bool>> twin(models.size());
+    int pairs = 0;
+    for (size_t oi = 0; oi < order.size(); oi++) {
+        const WP& A = all[order[oi]]; const auto ka = key(A);
+        for (size_t oj = oi + 1; oj < order.size(); oj++) {
+            const WP& B = all[order[oj]]; const auto kb = key(B);
+            if (kb.first != ka.first || kb.second > ka.second + 1) break;
+            if (A.inst == B.inst) continue;
+            const double dt = A.nx * B.nx + A.ny * B.ny + A.nz * B.nz;
+            if (dt > -0.999) continue;
+            bool box = true;
+            for (int a = 0; a < 3 && box; a++) box = A.lo[a] <= B.hi[a] + 8 && B.lo[a] <= A.hi[a] + 8;
+            if (!box) continue;
+            double dev = 0;
+            for (const auto& q : A.v3) dev = std::max(dev, std::fabs(B.nx * q[0] + B.ny * q[1] + B.nz * q[2] - B.d));
+            for (const auto& q : B.v3) dev = std::max(dev, std::fabs(A.nx * q[0] + A.ny * q[1] + A.nz * q[2] - A.d));
+            if (dev > 8.0) continue;
+            auto proj = [&](const WP& w) { std::vector<std::array<double, 2>> r;
+                for (const auto& v : w.v3) r.push_back(A.axis == 0 ? std::array<double, 2>{v[1], v[2]} : A.axis == 1 ? std::array<double, 2>{v[0], v[2]} : std::array<double, 2>{v[0], v[1]});
+                return r; };
+            if (polysSeparated(proj(A), proj(B))) continue;
+            for (const WP* w : {&A, &B}) {
+                auto& t = twin[size_t(w->model)];
+                if (t.empty()) t.assign(models[size_t(w->model)].polys.size(), false);
+                t[size_t(w->poly)] = true;
+            }
+            pairs++;
+        }
+    }
+    int marked = 0;
+    gl::BindBuffer(gl::ARRAY_BUFFER, vbo_);
+    for (size_t mi = 0; mi < twin.size(); mi++)
+        for (size_t pi = 0; pi < twin[mi].size(); pi++) {
+            if (!twin[mi][pi] || polyStack_[mi][pi] >= 99.5f) continue;
+            const float st = polyStack_[mi][pi] += 100.f;
+            const auto [first, count] = polyVtx_[mi][pi];
+            for (int v = 0; v < count; v++)
+                gl::BufferSubData(gl::ARRAY_BUFFER, GLintptr(size_t(first + v) * sizeof(Vtx) + offsetof(Vtx, stack)), sizeof(float), &st);
+            marked++;
+        }
+    if (pairs) std::printf("renderer: %d double-sided faces split across models (%d polygons drawn front-only)\n", pairs, marked);
 }
 
 int Renderer::addInstance(int model, int objClass, Vec3 pos, float yawRad) {
@@ -327,8 +549,18 @@ void Renderer::submit(const Item& it, bool transparent) {
     int count = transparent ? r.transparent : r.opaque;
     if (!count) return;
     gl::UniformMatrix4fv(uModel_, 1, 0, it.xf.m);
+    gl::Uniform1f(uScroll_, it.scroll);
     gl::UniformMatrix4fv(uParts_, kMaxParts, 0, partPool_[size_t(it.partOffset)].m);
-    gl::DrawArrays(gl::TRIANGLES, transparent ? r.first + r.opaque : r.first, count);
+    gl::DrawArrays(gl::TRIANGLES, transparent ? r.first + r.opaque + r.ground : r.first, count);
+}
+
+void Renderer::submitGround(const Item& it) {
+    const Range& r = ranges_[size_t(it.geo)];
+    if (!r.ground) return;
+    gl::UniformMatrix4fv(uModel_, 1, 0, it.xf.m);
+    gl::Uniform1f(uScroll_, it.scroll);
+    gl::UniformMatrix4fv(uParts_, kMaxParts, 0, partPool_[size_t(it.partOffset)].m);
+    gl::DrawArrays(gl::TRIANGLES, r.first + r.opaque, r.ground);
 }
 
 void Renderer::addItem(int model, const ObjectType* t, Vec3 pos, float radius, const Mat4& rot0, float rotorTicks, float animTicks, const Instance* inst,
@@ -350,7 +582,7 @@ void Renderer::addItem(int model, const ObjectType* t, Vec3 pos, float radius, c
     }
     int geo = m->aliasOf >= 0 && size_t(m->aliasOf) < models.size() ? m->aliasOf : mi;
     const Range& r = ranges_[size_t(geo)];
-    if (!r.opaque && !r.transparent) return;
+    if (!r.opaque && !r.ground && !r.transparent) return;
     Mat4 rot = rot0;
     if (t && !t->parts.empty() && t->parts[0].method == ObjectType::RotateLikeCamera) rot = camBasis;
     Item it;
@@ -367,6 +599,15 @@ void Renderer::addItem(int model, const ObjectType* t, Vec3 pos, float radius, c
     if (inst && inst->aim) { pin.aim = true; pin.aimYaw = inst->aimYaw; pin.aimPitch = inst->aimPitch; }
     if (inst && inst->nVars > 0) { pin.vars = inst->vars; pin.nVars = inst->nVars; }
     computePose(models[size_t(geo)], t, pin, &partPool_[size_t(it.partOffset)], kMaxParts);
+    if (barrierAnim && t) {   // energy barriers: a slow vertical shimmer of the textured faces
+        std::string b = t->behavior.substr(0, t->behavior.find('.'));
+        for (char& c : b) c = char(std::toupper((unsigned char)c));
+        // energy gates are also BLOCK_ENEMY types named ...SHLD... (L2 HANGAR UM-1: T-SHLD-04-1, model L2GESHLD)
+        std::string nm = t->name + " " + models[size_t(model)].name;
+        for (char& c : nm) c = char(std::toupper((unsigned char)c));
+        if (b == "STATIC_SHIELD" || b == "SHIELD_ENEMY" || nm.find("SHLD") != std::string::npos || nm.find("SHIELD") != std::string::npos)
+            it.scroll = timeSec;
+    }
     items_.push_back(it);
 }
 
@@ -443,6 +684,11 @@ void Renderer::draw(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, 
                     std::max(1.f, models[size_t(x.model)].radius * unitScale), x.rot, -1, -1, nullptr, eye, focal, camBasis, timeSec);
         }
     for (const Item& it : items_) submit(it, false);
+    // Painted ground shadows of buildings lie in the terrain plane: same depth bias as the blob shadows below.
+    gl::Enable(gl::POLYGON_OFFSET_FILL);
+    gl::PolygonOffset(-2.f, -16.f);
+    for (const Item& it : items_) submitGround(it);
+    gl::Disable(gl::POLYGON_OFFSET_FILL);
     // Transparent pass: back to front, no depth writes.
     std::sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) { return a.dist > b.dist; });
     gl::Enable(gl::BLEND);
@@ -481,6 +727,48 @@ void Renderer::draw(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, 
     gl::DepthMask(1);
     gl::Disable(gl::BLEND);
     drawnLastFrame = int(items_.size());
+}
+
+// Models drawn over the finished world in their own depth range (the cockpit): the depth buffer is cleared, so the world
+// pass can use a far larger near plane (much finer depth steps: window panes a fraction of a unit in front of a wall no
+// longer sink into it at a distance) while the cockpit still gets its tiny near plane.
+void Renderer::drawOverlay(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, float timeSec, const std::vector<Extra>& extras) {
+    if (extras.empty()) return;
+    gl::Viewport(0, 0, w, h);
+    if (vpW > 0) gl::Viewport(vpX, vpY, vpW, vpH);
+    gl::Clear(gl::DEPTH_BUFFER_BIT);
+    gl::Enable(gl::DEPTH_TEST);
+    gl::DepthFunc(gl::LEQUAL);
+    gl::Disable(gl::CULL_FACE);
+    gl::UseProgram(prog_);
+    gl::ActiveTexture(gl::TEXTURE0);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, texArray_);
+    gl::Uniform1i(uTex_, 0);
+    gl::Uniform3f(uEye_, eye.x, eye.y, eye.z);
+    gl::Uniform2f(uFog_, fogNear, fogFar);
+    gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
+    gl::Uniform1f(uLit_, 1.f);
+    gl::BindVertexArray(vao_);
+    Mat4 vp = proj * view;
+    gl::UniformMatrix4fv(uVP_, 1, 0, vp.m);
+    const float focal = float(h) * 0.5f / std::tan(30.f * 3.14159265f / 180.f);
+    const auto& models = lib_->models();
+    const Mat4 camBasis = Mat4::basis({view.m[0], view.m[4], view.m[8]}, {view.m[2], view.m[6], view.m[10]}, {view.m[1], view.m[5], view.m[9]});
+    items_.clear();
+    partPool_.clear();
+    for (const Extra& x : extras) {
+        if (x.model < 0 || size_t(x.model) >= models.size()) continue;
+        addItem(x.model, types_ ? types_->get(size_t(x.objClass)) : nullptr, x.pos,
+                std::max(1.f, models[size_t(x.model)].radius * unitScale), x.rot, -1, -1, nullptr, eye, focal, camBasis, timeSec);
+    }
+    for (const Item& it : items_) submit(it, false);
+    std::sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) { return a.dist > b.dist; });
+    gl::Enable(gl::BLEND);
+    gl::BlendFunc(gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+    gl::DepthMask(0);
+    for (const Item& it : items_) submit(it, true);
+    gl::DepthMask(1);
+    gl::Disable(gl::BLEND);
 }
 
 } // namespace xa

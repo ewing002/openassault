@@ -34,6 +34,7 @@ typedef char GLchar; typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; t
  X(void, GenVertexArrays, GLsizei, GLuint*) X(void, BindVertexArray, GLuint) \
  X(void, GenBuffers, GLsizei, GLuint*) X(void, BindBuffer, GLenum, GLuint) \
  X(void, BufferData, GLenum, GLsizeiptr, const void*, GLenum) \
+ X(void, BufferSubData, GLenum, GLintptr, GLsizeiptr, const void*) \
  X(void, EnableVertexAttribArray, GLuint) \
  X(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void*) \
  X(GLuint, CreateShader, GLenum) X(void, ShaderSource, GLuint, GLsizei, const GLchar* const*, const GLint*) \

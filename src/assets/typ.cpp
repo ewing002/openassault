@@ -38,6 +38,8 @@ bool TypeDB::load(const GameFS& fs, const std::string& levelDir) {
         }
         else if (std::string u = w; (std::transform(u.begin(), u.end(), u.begin(), [](unsigned char ch) { return char(std::toupper(ch)); }), u == "UNSELECTIBLE"))
             cur->unselectible = true;   // spelled in several cases in the data
+        else if (std::string u = w; (std::transform(u.begin(), u.end(), u.begin(), [](unsigned char ch) { return char(std::toupper(ch)); }), u == "EXPLOSIONRANGE"))
+            ls >> cur->explosionRange;  // blast range in 1600-unit steps (0x4d4da); ENEMY.DEF may override it per behaviour
         else if (w == "PATH") ls >> cur->path;
         else if (w == "PATHACTIVATIONAREA") ls >> cur->pathActivation;
         else if (w == "SHOOTACTIVATIONAREA") ls >> cur->shootActivation;
@@ -74,6 +76,8 @@ bool TypeDB::load(const GameFS& fs, const std::string& levelDir) {
             cur->whenDestroyed.push_back(e);
         } else if (w == "ACTIVATION_WHEN_DESTROYED") {
             ls >> cur->activateWhenDestroyed;
+        } else if (w == "CONNECT_TO_DRIVING" || w == "CONNECT_TO_driving" || w == "connect_to_driving") {
+            ls >> cur->connectToDriving;
         } else if (w == "CONNECT_TO_FLYING") {
             ls >> cur->connectToFlying;
         } else if (w == "WATER_TYP") {         // 0x503c4: model used in water (NOTHING = none)

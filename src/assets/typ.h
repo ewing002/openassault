@@ -13,6 +13,7 @@ struct ObjectType {
     std::string name, behavior, destroyedType, releaseExtra, path;
     int pathActivation = -1, shootActivation = -1, activation = -1;   // GL units (x1000 game units)
     int detailMethod = 0;
+    int explosionRange = -1;     // EXPLOSIONRANGE n (n x 1600 game units), -1 = none
     bool unselectible = false;   // UNSELECTIBLE (TYP flag 0x10): never a lock target (0x3ae99)
     std::vector<Part> parts;
     std::vector<Spin> spins;
@@ -25,6 +26,7 @@ struct ObjectType {
     std::string flickerWhenDestroyed;              // energy barrier: switched off once all objects of this TYP are destroyed
     std::string activateWhenDestroyed;             // switch fires when this TYP is destroyed
     std::string waterTyp;                          // WATER_TYP <TYP> (0x503c4): look in water (vehicles 0x7635c)
+    std::string connectToDriving;                // CONNECT_TO_DRIVING <TYP>: rides rigidly on that ground unit (spider, lorry)
     std::string connectToFlying;                 // CONNECT_TO_FLYING <TYP> (0x506f2): rides rigidly on that (flying) object
     // *_WHEN_DESTROYED <TYP> (events 0x4f215, run by 0x582f4): when every object of the named TYP is
     // destroyed, objects of this TYP are removed (0), explode (1), explode after n ticks (2),

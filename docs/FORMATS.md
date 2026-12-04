@@ -72,6 +72,18 @@ s32 x, y, z, s16 szög[5]   (4096 = 360°, az utolsó kettő: dőlés, iránysz�
 ## OBJECT.TYP (XOR 0xFF)
 A `[TYP]` bejegyzések sorszáma az objektumosztály (WORLD.BIN és PROTOTYP.DIR 4. oszlopa).
 * `BEHAVIOR` – a viselkedést megvalósító kód neve (pl. ADV_HELI, TREE, GROUND),
+* ROTATE_PART futásidőben (2026-12-04): a TYP-esemény 5-ös típusú (betöltő 0x4f71b, táblázat 0x2173c8 + n·0x26, másolat
+  0x214dc8). A képkockánkénti eseményhurok (0x58309, ág 0x5918a → 0x59194) a TYP minden objektumánál az alkatrész
+  szögszavait (`[obj+0x1c] + rész·6`, három előjeles szó) a SPEED értékek · tick értékkel növeli, előjelváltás nélkül.
+  A port ugyanígy számol. Rajzolás: a PARTMETHODS-kezelők (0xe837d–0xe8540, ugrótábla 0x1845c8) a szögszavakat
+  `[obj+0x1c] + eltolás` helyről, előjelváltás nélkül adják át: bx = a0, cx = a1, dx = a2.
+  - 0xe29b3 (tárolás sorfolytonosan): [cc·cd − sb·sc·sd, −(sb·sc·cd + cc·sd), −cb·sc; cb·sd, cb·cd, −sb;
+    sb·cc·sd + sc·cd, sb·cc·cd − sc·sd, cb·cc] (b = a0, c = a1, d = a2).
+  - 0xe2b16: ugyanez negált szögekkel, transzponált elrendezésben. 0xe2979: csak z ([c, −s, 0; s, c, 0; 0, 0, 1]).
+  - A vertextranszformáció (0xe1ddc) sorvektoros (x' = x·m0 + y·m3 + z·m6), a tényleges forgatás tehát a
+    transzponált.
+  - A port képletei: TranslateRotate = S·0xe29b3ᵀ·S, RotateGaAlBe = S·0xe2b16ᵀ·S (S = diag(1, −1, 1), numerikusan
+    ellenőrizve). Ugyanez az S van az illesztett elhelyezésben is, így az irány egyezik a tárgyakéval.
 * `ROTATE_PART i SPEED a b g` – az i. PARTMETHODS-alkatrész szögei tickenként ennyivel nőnek (4096 = 360°),
 * `[PARTMETHODS]` – `NAME név MÓDSZER VARIABLE_OFFSET n`; a módszer NO_ROTATE, ROTATE_BE_AL_GA, ROTATE_GA_AL_BE, TRANSLATE_ROTATE vagy ROTATE_LIKE_CAMERA.
 * Tengelyek: alfa = X, béta = Y, gamma = Z (függőleges). A világrekord szögei: `szög[2..4]` = alfa, béta, gamma.
@@ -229,6 +241,12 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
 * Viselkedés-elosztó: 0x88184; `switch (viselkedésindex)` (0x53 BUILDING … 0x7c R_TURM, név a 0x17CF50 táblában).
   Viselkedésfüggvények: WESPE 0x7d970, MOSQUITO 0x7ec44, BLITZ 0x7f99c, PANTHER 0x818bc, BUGGY 0x82950, AMBUSH 0x839c8,
   TUNNELPATH 0x84b4c, DRILL 0x84360, MARS 0x85e44; G_TURM/R_TURM: csak célzás+lövés.
+  - Az elosztó indexe = viselkedés − 0x53, ugrótábla 0x880c8. G_TURM (0x7b) kódja 0x8cfcf, R_TURM (0x7c) kódja 0x8cc39.
+  - Az R_TURM a 0x7c4d0-t mindig SMALL_ROCKET_ENEMY lövedékkel hívja (0x8ce9c: ebx = 0x1eae68).
+  - A G_TURM a 0x7c4d0-t a shoot_typ szerinti lövedékkel hívja (0x8d096, a 0x8915a-ban választott sablon): 0 → ENEMY_SHOOT_SMALL,
+    1 → ENEMY_SHOOT.
+  - A DEF-ben minden G_TURM-nak van `rocket_min_range 10` kulcsa, de ez nem tesz rakétássá. A port korábban emiatt minden
+    G_TURM-mal rakétát lövetett (pl. az L2 alagút EBOLA-tornyaival); 2026-12-03 óta javítva.
 * DEF-paraméterek: a TYP-rekordban 0x1ece74 + 4*index; az indexek az ENEM_PAR.DEF szerint (pl. speed 0, rotatespeed 1,
   shoot_random 2, shoot_speed 3, shoot_salven 4, shoot_typ 5, minalpha 21, maxalpha 22, gamma 23, shoot_typ2 24,
   turm_rotate_speed 25, shoot_number 28, not_shoot_t 29).
@@ -294,6 +312,12 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   8 megközelítés 3D-ben tank_good_r-ig; tank_escape_ofset > 0 esetén 0x10 elfordul és elrepül (1000 tick vagy
   távolság + ofset), véletlen emelkedéssel/süllyedéssel (±16/32 meredekség), különben lebeg. Pitch ±400 egység.
   Tapogatók, gyorsulás mint a földi egységeknél; ébren mindig lő.
+* Robbanási lánc (0x717d0, 0x71f70, 0x7281c): minden robbanás a sugarán (a TYP / ENEMY.DEF `explosionrange` n × 1600 egység; FLOH 12)
+  belüli objektumoknak 20 tickkel később (R − távolság) × 0,04 erősségű sebzést ad (a 0x7281c a típus sebzési tényezőjével szorozza,
+  0x1ecefc, a 0x17cf80 viselkedéstáblából). Már várakozó áldozatot kihagy. Így megy fel a L2 eleji öt akna láncban. A port a tényezőt
+  nem ismeri: `kBlastGain` = 3, az eredeti pályakezdésen hangolva (egy akna felrobbantása mind az ötöt viszi).
+* MOVINGWALL.fan (L2, a ventilátor): get_damage 5000, felrobbantható; a forgó lapátok ütközőhálója a portban befagyott, ezért a lövéseket
+  gömbbel is vizsgáljuk (`Target::sphereHit`), különben a lapátok közt átmennek.
 * FLOH / BANDIT (0x78f00, akna): csak a játékos ACTIVATIONAREA dobozában (z fél) aktív. FLOH áll, BANDIT 100
   egység/tick sebességgel sodródik a játékos felé, 20 tickenként újracélozva (pitch = magasságkülönbség/50, ±256).
   A játékost érintve (sugár·7/8) felrobban. KILLER (0x85b0c): ha a játékos belép az első útvonalpont (vagy saját
@@ -313,6 +337,11 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
 * MARS (0x85e44): útvonalát egyenesen repüli (pont 3 sugáron belül), utána lebeg (8, csak ekkor lő). panther_min_r-en belül
   vagy találatkor 2: véletlen irányú kitörés (függőleges ±speed/8) 50 (találat: 100) tickig; panther_max_r-en túl 0x10:
   rárontás a játékosra 50 tickig. Magassága a játékos alatt 10 és felett 50 egység között marad.
+* SPIDER sebesség (2026-12-04): a pillanatnyi sebesség ([+0xa0], 0x77f39) képkockánként a DEF `speed` felé
+  közelít: += (cél − akt.) · 24 · tick / 512 (a port ugyanígy). Ha a pók állapota ([+0x60]) 2, a lépéshez a
+  sebesség felét használja (0x77f8a), a tárolt sebesség marad. A 2-es állapotot a sebzés (0x7281c) állítja be
+  2000 alatti energiánál (4000 alatt 1). A L2/L3 SPIDER360 DEF-értékei: speed 150, rotatespeed 6,
+  spider_frame_speed 500 (a lábciklus 60 képkocka-egység: 500/512 tick-enként, kb. 1 mp).
 * SPIDER / SPIDER360 (0x8c4ab / 0x8c710 → 0x77534, argumentumok: DEF speed, rotatespeed, egy harmadik DEF-érték (a
   lábak képkocka-sebessége, [0x94] += érték·tick/0x500, 60-nál körbefordul), ciklus 100, ACTIVATIONAREA, jelzők 0xb / 0xc).
   A döntések azonosak a 0x7635c járműrutinéval (útvonal, hazatérés, menekülés ≤ 2000 HP-nál, hátrálás közelről, célpont a
@@ -436,6 +465,9 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   pusztulásáig). A 0x89077-es [0x84] == 1 próba csak egy különleges DEF-paraméterű üzemmódé (0x85620), nem a szunnyadásé.
   A portban: `Enemy::dormant` – a mesterséges intelligencia és a lövés szünetel, amíg `typePresent` (main.cpp, ugyanaz a
   „még a listákban van” logika, mint az IF DESTROYED-é) igaz; a PLUTO fordítva használja (lásd lent).
+  A tájváltó kapuknál (SWITCH_TO_*, `ACTIVATION_WHEN_DESTROYED`) a váltás a pusztulás eseménye: a port csak akkor váltja
+  át a tájat, ha a TYP az adott küldetésben előbb élt (a kapu „fegyverzett”), különben a L2 MISS_01 t-gener-04-2 típusa,
+  amelyből a betöltött készletekben nincs objektum, azonnal „elpusztultnak” számítana, és a SWITCH_TO_RED feketére váltana.
 * PLUTO (0x8947b, LEVEL06 BIG_END_SHIP, az anyahajó, ACTIVATION_WHEN_DESTROYED FUEHLER): épp a szunnyadó állapotban
   aktív, azaz amíg a FUEHLER csápok léteznek (a megjelenésük előtt is). Ekkor 0x877d8, majd [0x84] = 0:
   - forog: gamma += tick/2 (egy fordulat 8192 tick);
@@ -475,6 +507,16 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   másik (álcázott) modell látszik – itt villogással jelezve, sebezhetetlen. A látható szakasz két végén véletlenszerűen
   villog. Fegyver csak 0 < t < not_trans_t − 100 között. Lebeg: 200 tickig süllyed (−100), majd emelkedik a kezdő
   magasság fölé. Rakéták: terror_rocket_t − 70, rocket_t és rocket_t + 70 ticknél (SHOOTACTIVATIONAREA dobozban).
+  - Karok (kód: 0x8db9b, ENR004 részei): lövési szakaszban a 0x7c4d0 a 4-es szögcsoport alfáját (12. szögszó, 1. rész = fegyveres
+    kar) a játékosra emeli (minalpha..maxalpha, turm_rotate_speed); egyébként 0x73a10-zel −0x400 felé tér vissza
+    (10·tick lépés, 0x8dd88). |rakétaszámláló − rocket_t| < 100 alatt a 16. szögszó (4. rész, rakétavető, béta)
+    (100 − |eltérés|)·tickkel forog (0x8e030).
+  - Halál: energia 0 → [+8] = 15 (0x7289a). 15-nél robbanás (0x717d0, sugár·224 %), utána tickenként csökken, 0-nál a 0x7295c
+    (1-es jelző) eltávolítja, és a 0x725a0 a DESTROYED_TYP-et (TERROR_GOD_ZERS) a törmeléklistába teszi: sebesség
+    rand(0x1400..0x1e00) az objektum Y tengelye mentén (0x664ac mátrixának 1. oszlopa; a 0x7a1bc frissítés y-t kivonja, így
+    hátrafelé, a játékostól el), béta-pörgés rand(±1750..2250), jelzők 0xb5: gravitáció 0x80/tick, pörgés-csillapítás 1022/1024.
+    Tickenként pozíció += v/64, szög += pörgés/64. Tájba ütközéskor robbanás (sugár·150 %) és eltűnik (0x7a111).
+  - A port a szintvégi képernyő alatt a robbanásokat és a roncsot tovább futtatja (a videóban a „MISSION SUCCESSFUL” alatt is zuhan).
 * IMPERATOR (diszpécser 100-as ág): amíg a játékos a SHOOTACTIVATIONAREA-ban van, számláló fut; imper_smoke_t..imper_beam_t
   füst a csőnél, imper_beam_t..imper_beam_end_t sugár (IMPERATOR_BEAM) a cső irányában, imper_end_t után újraindul.
   A rendes fegyver csak imper_beam_t előtt lő.
@@ -496,7 +538,14 @@ az eligazítás (pl. HELIMOTION) után azonnal. [CONTINUE]: nincs saját művele
   Liftek, kapuk, vonatok, zúzó mennyezetek; az ütközési háromszögek vele mozognak. Az ellenséges halmazokon kívüli
   mozgó elemek mindig aktívak.
 * Érintési sebzés: STATIC_SHIELD, SHIELD_ENEMY, MOVINGWALL, BLOCK_ENEMY – ENEMY.DEF cause_damage a játékosnak
-  (itt fél másodpercenként legfeljebb egyszer).
+  (a port: másodpercenként legfeljebb 30-szor, a 2026-12-04-es döntés szerint; a `main.cpp` `touchCool`).
+  - Eredeti (2026-12-04): a játékos mozgatórutinja (helikopter 0x62d3c, tank 0x64710; a főciklus 0x36446 / 0x3646a
+    képkockánként egyszer hívja) a 0x53–0x58 viselkedésű objektumokkal ütköztet (0xe1215). Érintéskor a típus teljes
+    `cause_damage` értékét levonja a pajzsból (0x56e28: 0x253960 −= érték, várakozás és tickszorzó nélkül;
+    pl. 0x63b0f, 0x642aa, 0x64f3f, 0x65192, 0x6618d). Az ütem tehát képkockánként egyszer, a képfrissítéstől függ.
+  - Képkockánkénti tick (0x253660, 0x2ffdc): az utolsó legfeljebb 4 képkocka idejének átlaga, felső korlát 15,
+    szorozva a játéksebességgel (0x21c228). Képkocka-korlát nincs.
+  - A SHIELD_ENEMY viselkedése (0x8e5ef, ugrótábla 0x880c8 + 1·4) maga nem sebez, csak a mozgását jelzi (+0xec bit 8).
 * FLICKER_WHEN_DESTROYED <TYP> (OBJECT.TYP): az energiafal (pl. SHIELD, IMP_SHIELD) lekapcsol, ha a megnevezett típus
   (GENERATOR, t-gener-56-1 …) összes példánya megsemmisült.
 * TOR / STATIC_SECRETDOOR(_0): rombolható ajtók/falak (get_damage), külön mozgásuk nincs.

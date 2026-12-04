@@ -128,8 +128,14 @@ Linuxon Xvfb-vel: `Xvfb :96 &`, `DISPLAY=:96 SDL_AUDIODRIVER=dummy ./openassault
 - `XA_WATCH=<világindex>` a kamerát egy objektumra állítja (eltolás: `XA_WATCHOFS=x,y,z`). Az `XA_WATCHSIDE=1`
   oldalról mutatja, így a mozgás iránya a képernyőn jobbra esik.
 - `XA_NEAR=x,y,r` kilistázja a pont körüli világobjektumokat (típus, viselkedés, készlet, szögek, kiengedés).
-- `XA_HELIPOS=x,y,z` az eligazítás után egyszer a megadott pontra teszi a helikoptert (pl. egy küldetés
-  célpontjai mellé, hogy azok aktiválódjanak).
+- `XA_HELIPOS=x,y,z[,yaw[,pitch,roll]]` az eligazítás után egyszer a megadott pontra (és irányba) teszi a helikoptert
+  (pl. egy küldetés célpontjai mellé, hogy azok aktiválódjanak). Az F12-es kép a `<exe>\screenshots\` mappába kerül,
+  a neve `openassault_<n>_<x>_<y>_<z>_<yaw>_<pitch>_<roll>.bmp`, így a felhasználó nézete visszaállítható.
+- `XA_ZNEAR=<érték>`: a világ közeli vágósíkja (mélységpontossági kísérletekhez). Induláskor `gpu.txt` készül az exe
+  mellé (GPU, mélységbitek).
+- Mélységtartomány (2026-12-04): cockpitnézetben a világ 0,5-ös közeli síkkal rajzolódik, a cockpit utána, törölt
+  mélységpufferrel, 0,05-tel (`Renderer::drawOverlay`). Korábban a közös 0,05 miatt a felhasználó gépén a templom
+  ablaklapjai (a fal előtt 0,2–0,7 egységgel) távolról belesüllyedtek a falba. Nálunk csak `XA_ZNEAR=0.005`-tel jött elő.
 - A földi egységek talaj feletti magassága (`EnemySystem::measureGround`) csak az aktuális terület tájkészletein
   mérhető, ezért minden tájváltás (SCAPESWITCH) után újra lefut a még álló, még nem mért egységekre. Korábban a
   SWITCH_TO_seg2-es küldetések (pl. L1 MISS_97) egységei mérés nélkül maradtak, és nem követték a terepet.
@@ -157,6 +163,14 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
     rejtett tájkészletek ütközését kikapcsolta, az eredeti lekérdezései viszont minden területet látnak. Javítva
     (`setScapeHidden` / `includeHiddenScape`).
   - Játékban, képernyőképen még nincs ellenőrizve.
+  - Rezgés (2026-12-04, a felhasználó jelezte): a pók tickenként két felszín között pattogott. Két ok: (1) a
+    `touching` a test felé fordítja a sík normálisát, így egy kicsit átlépett felület túloldalára került; most azon az
+    oldalon marad, ahonnan jött (az eredeti 0x7132c a sík saját oldalát tartja); (2) egy szomszédos talajobjektum
+    vékony szeletének síkja volt a legközelebbi, de a vetület kívül esett a háromszögön; most a pók alatti
+    háromszögek (`Touch::inside`) elsőbbséget kapnak. A L3 pókjainál a nagy ugrások 160-ról 1-re csökkentek
+    (`XA_SPIDERWI=<világindex>` tickenkénti napló). A (2) nincs az eredetiből igazolva.
+- 2026-12-04: az `areaDefaults` tábla mind a 162 rekordja egyezik az eredeti 0x17CF50-es névtáblával (+0x40/+0x44/+0x48;
+  a felsorolatlan viselkedések az eredetiben is 0), és csak hiányzó TYP-kulcsnál érvényesül, mint a 0x50e1d-ben.
 - A hiányzó *ACTIVATIONAREA kulcsok 2026-11-16 óta az eredeti viselkedésenkénti alapértékeit kapják (korábban: útvonal
   azonnal indul, csak találat ébreszt, 220-as lőtáv). Ez minden ellenség ébredését és lőtávját érintheti; játékban nem tesztelve.
 - ESEL / ESEL_AS / BARRACUDA (0x7635c):
@@ -164,18 +178,59 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
     2/3-os sebesség.
   - Megvan még: a fák kidöntése, a hajók WATER-listás vízfelismerése és az akadályok szerinti ±12-es fordulás.
   - Ellenőrizve: az L1 konvoja vízbe ér, és vált a modellje.
-  - Nincs ellenőrizve: a fák kidöntése és az akadályok. Az automatikus lánc alig mozgatja a járműveket, a
-    `XA_VEH=1` nyomkövetés mutatja ezeket.
+  - Ellenőrizve (2026-12-04, `XA_VEHPOS=wi,x,y,tx,ty` tesztkapcsolóval: a járművet egyszer a pontra teszi, a
+    célpont felé fordítja, leveszi az útvonalról és felébreszti): L1 MISS_02, 481-es ESEL a 1428-as fának hajtva
+    kidönti azt és megy tovább; a mögötte álló TOR-nál „blocked by object”, utána elfordul és másfelé halad.
+    Normál játékban (6 pálya, 4-4 perc) egy jármű sem ért fához vagy akadályhoz. Nincs ellenőrizve: a túl meredek
+    lejtő és a vízből kilépő hajó tiltása.
 - IMPERATOR sugara: a sebzés az IMPERATOR_BEAM DEF `cause_damage` értéke. Ilyen blokk nincs, így 0, mint az eredeti
   friss indításkor; a felhasználó így döntött 2026-11-16-án. Az eredetiben pályák között a memóriában maradt érték
   sebezhetett. A sugár csak akkor él, ha a csőtől a játékosig szabad a rálátás. Érintéskor a BMBLITZ.WAV szól (0x17), játékban még
   nem hallottuk.
-- ROTATE_PART (rotorok, radarok) forgásiránya: a szögjavítás után tükrözött lehet. Szándékosan nincs átírva, mert az
-  eredetivel nem összevethető, és a póz kódját a tornyok célzása is használja.
+- ROTATE_PART (rotorok, radarok) forgásiránya (2026-12-04, visszafejtve, a kód nem változott):
+  - A szögszavak növelése (0x59194) egyezik a porttal.
+  - Az alkatrész-kezelők (0xe837d–0xe8540, táblázat 0x1845c8) a szögszavakat előjelváltás nélkül adják a motor
+    mátrixrutinjainak (0xe29b3, 0xe2b16, csak z: 0xe2979). A vertextranszformáció (0xe1ddc) sorvektoros, így a
+    tényleges forgatás a tárolt mátrix transzponáltja.
+  - A port TranslateRotate képlete (Rz(a2)·Rx(a0)·Ry(a1)) pontosan S·0xe29b3ᵀ·S, a RotateGaAlBe pedig S·0xe2b16ᵀ·S,
+    ahol S = diag(1, −1, 1). Ugyanez az S-tükrözés van a tárgyak (próbával illesztett) elhelyezési képletében is:
+    S·(Rx(x)·Ry(y)·Rz(z))·S. Az alkatrészek tehát ugyanabban a koordináta-megfeleltetésben forognak, mint a
+    helyesen álló tárgyak; a forgásirány ennek alapján nem tükrözött. A motor saját vetítésének kezelőségét nem
+    fejtettük vissza, ezt csak a tárgyak elhelyezése igazolja. Részletek: `docs/FORMATS.md`.
 - PLUTO (L6 anyahajó): a halálsor mentőkabinjai (FLASH2 = ESCAPEPOD) és FINALFACE darabjai 2026-11-16 óta modellként
   látszanak (képernyőképen ellenőrizve). A villám csak számokkal ellenőrzött (XA_TRACE), játékban nem.
-- ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő; hogy a mozgó elemek
-  (BLOCK/MOVINGWALL) is pontosan így viselkednek-e a 0x85854-ben, nincs külön ellenőrizve.
+- ACTIVATION_WHEN_DESTROYED szunnyadás (0x59d1c): a szunnyadó egység teljesen áll és nem lő. A mozgó elemekre
+  (BLOCK/MOVINGWALL) 2026-12-04 óta visszafejtve: a 0x85854 elején `[obj+0x84] != 0` esetén azonnal kilép (0x85865),
+  tehát a szunnyadó elem egyáltalán nem mozog; a port is így (a `dormant` próba a `moverAI` előtt). Ilyen elemek:
+  L3 BIG-GATE (GENERATOR-GATE), HEBEBUEHNE (GENERATOR-BUEHN), L4 DECKE-M06 (T-GENER-06-1). Játékban, a generátor
+  lerombolása utáni ébredésük nincs megnézve.
+- Későbbre (2026-12-04, a felhasználó kérésére félretéve): a talajárnyékok eredeti rajzolási módját a
+  `D:\ai\visszaforditasok\Extreme Assault\glide2x.ovl` (kb. 340 KB, a Glide-könyvtár) visszafejtésével kellene
+  megnézni. A modell-parancsfolyam értelmezője (0xe138f) és a táblázat (0x1845b0) már megvan a `re\obj3.asm`-ban.
+  A port jelenlegi megoldása (kamera felé húzás) addig marad.
+- Talajárnyékok (2026-12-03):
+  - A blob árnyékok (drawType 32) és az épületek talpán lévő egyszínű, vízszintes árnyéklapok a csúcspont-shaderben
+    a látósugár mentén a kamera felé csúsznak (0,15 + 0,4 % · távolság), így nem villognak a talajjal.
+  - Az árnyéklapok a renderer „ground” tartományában vannak, 5-ös módban.
+  - Az eredeti rajzolási módja nincs visszafejtve. Játékban, repülés közben még nincs ellenőrizve.
+- Energiafal-animáció (2026-12-04, a felhasználó kérésére): Beállítások > Részletek > „Energiafal-animáció” (alapból ki,
+  `ENERGYANIM` a profilban). Bekapcsolva az energiafalak textúrázott lapjain fényes sávok haladnak fölfelé (a fragment
+  shaderben, `uScroll` = idő; a világ z koordinátája szerinti szinusz). UV-eltolás nem jó, mert a textúrák közös
+  256x256-os lapon vannak, átcsúszna a szomszédba. Melyik objektum: STATIC_SHIELD / SHIELD_ENEMY viselkedés, vagy
+  SHLD / SHIELD a típus- vagy modellnévben (L2 HANGAR UM-1 kapu: T-SHLD-04-1, BLOCK_ENEMY, modell L2GESHLD).
+  Ez nem az eredeti: az eredetiben a kapu áll (a felhasználó videó alapján ellenőrizte). Képen ellenőrizve, játékban még nem.
+- Egy síkban fekvő modell-lapok (`coplanarStacks`, renderer.cpp):
+  - Az azonos irányú, egymást átfedő lapok közül a listában később következő kerül előre (eltolás a látósugár mentén).
+    Ilyen például a rom padlója.
+  - Az ellentétes irányú pár egy kétoldalú lap két oldala (pl. a markoló lapátja: elöl csíkos textúra, hátul egyszínű).
+    Ezeknél csak az elülső oldal rajzolódik: a modell körüljárásából számolt normális a látható oldallal ellentétes irányba mutat.
+  - Minden más lap továbbra is kétoldalú. `XA_STACKDBG=<modellnév>` kiírja a lapokat és a besorolásukat.
+  - 2026-12-04: ugyanez két külön lerakott modell között is (`markCrossModelTwins`, a `setWorld` végén). Példa: L2 M5
+    hangárfala, ahol a textúrázott eleje az `L2GEFROT.007`-ben, a sötét, egyszínű hátoldala az `L2GEFROT.003`-ban van,
+    1 mm-re egymástól. Ez villogó sötét háromszögeket okozott. A pár mindkét lapja csak elölről rajzolódik.
+    A betöltéskori helyzet számít. Indításkor kiírja: `renderer: N double-sided faces split across models`.
+  - `XA_PICK=1` (tesztkapcsoló) a célvonalon lévő összes kirajzolt poligont is kiírja (`rpick`: távolság, set,
+    modell, poligon, normális). `XA_PICK=<1+dz>` a sugarat fel/le dönti. A `--hide` set-név nem érzékeny a kis- és nagybetűkre.
 - Ellenséges jelölőkör színe: az eredeti kód 0x5acb (szürke), a felhasználó videója alapján világos fehérrel rajzoljuk.
 - Baráti egységek jelölése (kék kör, TARGETF.DAT, kék csík) csak kódból, játékban nem ellenőrizve.
 - A kijelölt cél a cockpit panel fölé rajzolódik; az eredetiben nem ellenőrizve.
@@ -184,8 +239,10 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   - A jelöltek 2026-11-16 óta az eredeti szerint a küldetéskészlet minden élő objektuma (az UNSELECTIBLE és a
     SHIELD_ENEMY kivételével), az extrák is. Játékban, extrára vagy épületre kijelölve még nem ellenőrizve.
   - A `--autoaim` tesztkapcsoló magától kijelöl.
-- Rezgés és kontroller csak virtuális kontrollerrel tesztelve.
-- HUD be/ki (F4, `CHud`) és a pálya határa a radaron: a kép ellenőrizve (`XA_HUDOFF=1`), a billentyűvel való váltás játékban nincs kipróbálva.
+- Rezgés és kontroller: a felhasználó valódi kontrollerrel játékban kipróbálta (2026-12-04), működik.
+- HUD be/ki (F4, `CHud`) és a pálya határa a radaron: a kép ellenőrizve (`XA_HUDOFF=1`); a billentyűvel való váltást a
+  felhasználó játékban kipróbálta (2026-12-04), működik.
+- A 2000 energia alatti SPIDER fél sebességgel megy (0x77f8a): a felhasználó játékban megerősítette (2026-12-04).
 
 ## Többnyelvűség (OpenAssault)
 - `lang/<KÓD>/` (a repóban; telepítéskor `<játék>\openassault\lang`, a zipben `OpenAssault/lang`): az eredeti
@@ -238,3 +295,30 @@ Saját HD textúrák: `--extract <mappa>` → `<hash>.png` + `INDEX.TXT` (mind a
 textúrát HD nélkül nem szabad lecserélni). Bármilyen méret, alfa = átlátszóság. Részletek: FORMATS.md.
 `XA_NOBOX=1` kihagyja az üzenetablakot. Teszteléskor csak .png/.tga/.bmp fájlt tegyél a HDTEX-be (a csomag .jpg-it
 ne írd felül), és utána töröld őket.
+
+- Enemy shot colours: the TEX page x00te2 holds green/pink/blue-violet/orange streaks; ENEMYGES (class ENEMY_SHOOT, green), ENEMYGS2 (blue-violet, additive) and ENEMYGS3 (pink, opaque) are the same mesh with other UVs. Class ENEMY_SHOOT_2 has two models in PROTOTYP.DIR; the port now takes the first (GS2, blue-violet, matches the original longplay frame) for shoot_typ 0 and ENEMYGES (green) for shoot_typ 1. Difficulty does not change the model (0x21bdbc only scales numbers). Unverified in game.
+- Spiders (Dec 2026): (1) they stepped along the model's +y, i.e. backwards (front is -y), walking away from their
+  target; now spiderRot*(0,-1,0). (2) CONNECT_TO_DRIVING (turrets on the L2 big spider t-spider-03-1, L3/L4 lorries,
+  L6 espider...) was not parsed: the turret stayed put and blocked its parent, which turned on the spot forever.
+  Now parsed (typ.cpp) and the children ride rigidly on the parent's drawn pose (moveDriveChildren); a parent ignores
+  its own children when checking blockers. (3) Spiders walk on the visible landscape only (hidden SCAPESWITCH
+  landscape overlapped the L2 tunnel and they climbed its invisible walls into the air). (4) Tilt: the up vector turns
+  towards the target normal along a great circle (per-angle approach wrapped the wrong way in corners: upside down),
+  wall normals with n.y = n.z = 0 keep a0 (atan2(-0,-0) gave 180 deg), and the current plane is kept unless another
+  is 0.5 nearer (big spiders feel side walls). Test: L2 M3, XA_HELIPOS=-1651.8,-290.4,-206.8,-1.402, XA_TRACE=456.
+  Not yet confirmed in game.
+- *_WHEN_DESTROYED (Dec 2026): a TYP may list several events; they now run one after the other (eventStage). L2
+  t-dummytuer-02-1 (hostage-cave grate): APPEAR_WHEN_DESTROYED GEISELEGG, then TIME_EXPLODE_WHEN_DESTROYED GEISELEGG
+  3600. A destroyed object does not APPEAR again (the grate shot in MISS_02 came back for good in the MISS_03 save and
+  blocked the way); an event "kill" on an inactive target falls back to burst + remove. Loading a save now also turns
+  off the collision of destroyed objects. Checked with the user's P1L02M03.SAV (XA_LOADSAVE=1,2,3).
+- Cheats and score: with the CHEATS page's infinite health or ammo on, combat.scorePercent = 0 (no points for kills
+  or the time bonus). Not checked in a run (XA_HUNT killed nothing).
+
+- TERROR_GOD (Dec 2026): the body turned its BACK to the player (the ENR004 gun arm reaches towards -y = the front, but yaw = yawOf(dp) put +y towards the player). Now yaw = heading + pi; measured with XA_TGDBG=1 (front-to-player dot -1.00 before, +1.00 after; XA_TGOLD=1 gives the old turn). XA_TGARM=<words> fixes the arm angle for tests. The arm's pitch sign is not checked in game.
+
+- *_WHEN_DESTROYED trigger without placed objects (Dec 2026): L2 SHIELD/SHIELDGEF wait for GENERATOR, which is never placed (t-gener-04-1 ...): the port dropped the cell-block energy walls at the mission start (original longplay: blue walls stand). typeGone now lets such a TYP stand for all TYPs of the same behaviour (classesOf). Walls standing at the start checked in a render (L2 M4 cave mouth); that they drop after the generators are shot is not tried in game.
+
+- Player shots (Dec 2026): the crosshair is projected from heli.pos + aim*180, the guns sit 1.6 below the centre; parallel shots ran under the crosshair. They now converge on the crosshair point (180 units) unless a target is locked. The original (RE 0x693c6: straight ahead) was not re-checked; revert in main.cpp (toCross) if it feels wrong.
+
+- F11 frame recorder (Dec 2026): the next 120 frames (every frame, at most 1280 wide, BMP) go to <exe>\screenshots\rec_<n>\f<nnn>_L<level>M<mission>_x_y_z_yaw.bmp (about 2 MB each, ~230 MB). For flicker. XA_AUTOREC=1 records at once (tests). F12 names: openassault_<n>_L<level>M<mission>_x_y_z_yaw_pitch_roll.bmp.

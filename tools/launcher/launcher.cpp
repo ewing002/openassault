@@ -25,7 +25,7 @@
 namespace {
 
 enum Id { IdPlay = 100, IdLang, IdHd, IdFull, IdCode, IdMakeLang, IdLangFolder, IdGuide, IdExtract, IdHdFolder,
-          IdTitle, IdGroupSettings, IdGroupLang, IdGroupTex, IdLangLabel, IdCodeLabel, IdTexHint, IdLangHint, IdWinLabel, IdWinSize, IdFullLabel, IdFullSize, IdAutoLabel, IdAuto };
+          IdTitle, IdGroupSettings, IdGroupLang, IdGroupTex, IdLangLabel, IdCodeLabel, IdTexHint, IdLangHint, IdWinLabel, IdWinSize, IdFullLabel, IdFullSize, IdAutoLabel, IdAuto, IdGroupCheat, IdCheatMenu };
 
 std::wstring g_exeDir;        // folder of the launcher and openassault.exe (ends with '\')
 std::wstring g_langRoot;      // the lang folder the game uses (may not exist yet)
@@ -219,14 +219,17 @@ void layout() {
     at(IdWinLabel, 30, 208, 150, 20); at(IdWinSize, 185, 204, 225, 300);
     at(IdFullLabel, 30, 236, 150, 20); at(IdFullSize, 185, 232, 225, 300);
     at(IdAutoLabel, 30, 264, 150, 20); at(IdAuto, 185, 260, 225, 300);
-    at(IdGroupLang, 16, 300, 408, 142);
-    at(IdLangHint, 30, 320, 380, 34);
-    at(IdCodeLabel, 30, 362, 120, 20); at(IdCode, 150, 358, 60, 24); at(IdMakeLang, 218, 357, 192, 28);
-    at(IdLangFolder, 30, 396, 186, 28); at(IdGuide, 224, 396, 186, 28);
-    at(IdGroupTex, 16, 450, 408, 124);
-    at(IdTexHint, 30, 470, 380, 48);
-    at(IdExtract, 30, 530, 186, 30); at(IdHdFolder, 224, 530, 186, 30);
-    RECT r{0, 0, S(440), S(588)};
+    at(IdGroupCheat, 16, 300, 408, 52);
+    at(IdCheatMenu, 30, 320, 380, 22);
+    const int d = 58;                                 // the groups below move down by the cheats group
+    at(IdGroupLang, 16, 300 + d, 408, 142);
+    at(IdLangHint, 30, 320 + d, 380, 34);
+    at(IdCodeLabel, 30, 362 + d, 120, 20); at(IdCode, 150, 358 + d, 60, 24); at(IdMakeLang, 218, 357 + d, 192, 28);
+    at(IdLangFolder, 30, 396 + d, 186, 28); at(IdGuide, 224, 396 + d, 186, 28);
+    at(IdGroupTex, 16, 450 + d, 408, 124);
+    at(IdTexHint, 30, 470 + d, 380, 48);
+    at(IdExtract, 30, 530 + d, 186, 30); at(IdHdFolder, 224, 530 + d, 186, 30);
+    RECT r{0, 0, S(440), S(588 + d)};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     const int ww = r.right - r.left, wh = r.bottom - r.top;
     SetWindowPos(g_wnd, nullptr, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER);
@@ -355,6 +358,8 @@ void create() {
     add(IdFullSize, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
     add(IdAutoLabel, L"STATIC", "Auto start", 0);
     add(IdAuto, L"COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP);
+    add(IdGroupCheat, L"BUTTON", "Cheats", BS_GROUPBOX);
+    add(IdCheatMenu, L"BUTTON", "Cheat menu in the game", BS_AUTOCHECKBOX | WS_TABSTOP);
     add(IdGroupLang, L"BUTTON", "Translation", BS_GROUPBOX);
     add(IdLangHint, L"STATIC", "Makes a copy of the original English texts for a new language; translate the files in it.", 0);
     add(IdCodeLabel, L"STATIC", "Language code", 0);
@@ -370,6 +375,7 @@ void create() {
     fillLanguages(wide(cfgGet("LANGUAGE", "HU")));
     SendMessageW(g_ctl[IdHd], BM_SETCHECK, cfgGet("HDTEXTURES", "1") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_ctl[IdFull], BM_SETCHECK, cfgGet("FULLSCREEN", "0") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(g_ctl[IdCheatMenu], BM_SETCHECK, cfgGet("CHEATMENU", "0") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);
     if (!isDir(g_gameRoot + L"HDTEX")) EnableWindow(g_ctl[IdHd], FALSE);
     findModes();
     loadTexts(currentLang());
@@ -422,6 +428,7 @@ void command(int id, int code) {
             if (i >= 0 && i < int(std::size(kAutoChoices))) { g_autoSecs = kAutoChoices[i]; cfgSet("AUTOSTART", std::to_string(g_autoSecs), g_launcherCfg); }
         }
         return;
+    case IdCheatMenu: cfgSet("CHEATMENU", SendMessageW(g_ctl[IdCheatMenu], BM_GETCHECK, 0, 0) == BST_CHECKED ? "1" : "0"); return;
     case IdFull: cfgSet("FULLSCREEN", SendMessageW(g_ctl[IdFull], BM_GETCHECK, 0, 0) == BST_CHECKED ? "1" : "0"); return;
     case IdMakeLang: {
         wchar_t buf[16] = {};

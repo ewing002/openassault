@@ -60,6 +60,11 @@ void Combat::init(const World& world, const ModelLib& lib, const TypeDB& types, 
     rocketClass_ = typeIndex("ROCKET_SHOOT");  rocketModel_ = findModelForClass(rocketClass_);
     if (int i = lib.find("GESCHOSS.3DI"); i >= 0) bulletModel_ = i;
     enemyBulletClass_ = typeIndex("ENEMY_SHOOT"); enemyBulletModel_ = findModelForClass(enemyBulletClass_);
+    // The class ENEMY_SHOOT_2 has two models in PROTOTYP.DIR: ENEMYGS2 (blue-violet streak) and ENEMYGS3 (opaque, pink);
+    // the original's shot is the blue-violet one (longplay frame, L1), i.e. the first of the class.
+    enemySmallClass_ = typeIndex("ENEMY_SHOOT_2");
+    for (size_t i = 0; i < lib.models().size() && enemySmallClass_ >= 0; i++)
+        if (lib.models()[i].objClass == enemySmallClass_) { enemySmallModel_ = int(i); break; }
     enemyRocketClass_ = typeIndex("SMALL_ROCKET"); enemyRocketModel_ = findModelForClass(enemyRocketClass_);
 
     auto shot = [&](const char* n, float defDamage) {
@@ -75,6 +80,14 @@ void Combat::init(const World& world, const ModelLib& lib, const TypeDB& types, 
     rocketType_ = shot("ROCKET_SHOOT", 10000); if (rocketType_.model < 0) { rocketType_.model = rocketModel_; rocketType_.cls = rocketClass_; }
     smartType_ = shot("SMARTBOMB_SHOOT", 20000); if (smartType_.model < 0) { smartType_.model = rocketType_.model; smartType_.cls = rocketType_.cls; }
     thudType_ = shot("ROCKET_THUD", 20000); if (thudType_.model < 0) { thudType_.model = rocketType_.model; thudType_.cls = rocketType_.cls; }
+    if (std::getenv("XA_SHOTTYPES"))
+        for (size_t i = 0; i < types.size(); i++) {
+            const std::string& n = types.get(i)->name;
+            if (n.find("SHOOT") == std::string::npos && n.find("ROCKET") == std::string::npos && n.find("BEAM") == std::string::npos) continue;
+            int m = findModelForClass(int(i));
+            std::printf("shottype %zu %s behavior %s model %d %s damage %d\n", i, n.c_str(), types.get(i)->behavior.c_str(), m,
+                        m >= 0 ? lib.models()[size_t(m)].name.c_str() : "-", defs.get(n, "cause_damage", -1));
+        }
     enemyBulletDamage_ = float(defs.get("ENEMY_SHOOT", "cause_damage", 300));
     enemyRocketDamage_ = float(defs.get("SMALL_ROCKET_ENEMY", "cause_damage", 1000));
     extraClass_.assign(19, -1); extraModel_.assign(19, -1);
@@ -119,6 +132,7 @@ void Combat::init(const World& world, const ModelLib& lib, const TypeDB& types, 
                 float floor = coll.groundBelow(pk.pos + Vec3{0, 0, 2});
                 bool standing = floor > -1e8f && pk.pos.z - floor < 8.f;
                 pk.pooled = (g > -1e8f && pk.pos.z < g - 5.f && !standing) || isTemplateSet(objs[i].set);
+                if (std::getenv("XA_POOLDBG") && g > -1e8f && pk.pos.z < g - 5.f) std::printf("POOL? %s set %s at %.0f,%.0f,%.0f surface %.0f floor %.0f\n", kExtraNames[x], objs[i].set.c_str(), pk.pos.x, pk.pos.y, pk.pos.z, g, floor);
                 if (std::getenv("XA_DEBUG") && standing && g > -1e8f && pk.pos.z < g - 5.f) std::printf("  cave extra %s at %.0f,%.0f,%.0f (floor %.0f, surface %.0f)\n", kExtraNames[x], pk.pos.x, pk.pos.y, pk.pos.z, floor, g);
                 break;
             }
@@ -136,6 +150,12 @@ void Combat::init(const World& world, const ModelLib& lib, const TypeDB& types, 
         if (t->behavior == "GROUND") continue;
         tg.isTarget = true;
         tg.maxHp = tg.hp = float(hp > 0 ? hp : (t->behavior == "TREE" ? 400 : 3000));
+        {   // EXPLOSIONRANGE (TYP, or the DEF of the behaviour): the explosion of this object hurts the objects around it
+            int er = defs.get(t->behavior, "explosionrange", t->explosionRange);
+            tg.sinks = t->behavior == "TERROR_GOD_ENEMY";   // the boss wreck sinks away and disappears
+            if (er > 0) tg.blastR = float(er) * 1600.f * renderer.unitScale;
+            if (hp > 0 && t->behavior.rfind("MOVINGWALL", 0) == 0) tg.sphereHit = true;   // rotating fan blades: the frozen collision mesh has gaps
+        }
         tg.score = defs.get(t->behavior, "score", 10);
         if (destroyable) { tg.wreckClass = typeIndex(t->destroyedType); tg.wreckModel = findModelForClass(tg.wreckClass); }
     }
@@ -183,6 +203,7 @@ void Combat::loadState(const std::vector<uint8_t>& alive, const std::vector<int>
         Target& t = targets_[i];
         if (!t.isTarget || alive[i]) continue;
         t.alive = false; t.hp = 0;
+        coll_->setOwnerEnabled(int(i), false);                      // destroyed objects stop colliding (as in damage())
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(int(i))) {
             if (t.wreckModel >= 0) { in->model = t.wreckModel; in->objClass = t.wreckClass; in->animTicks = renderer_->currentTicks; }
             else in->hidden = true;
@@ -192,9 +213,11 @@ void Combat::loadState(const std::vector<uint8_t>& alive, const std::vector<int>
         for (auto& p : pickups_) if (p.world == w) { p.extra = -1; p.taken = -1; if (Renderer::Instance* in = renderer_->instanceForWorldObject(w)) in->hidden = true; }
 }
 
-void Combat::fireEnemy(Vec3 origin, Vec3 dir, float speed, bool rocket, float damage) {
+void Combat::fireEnemy(Vec3 origin, Vec3 dir, float speed, bool rocket, float damage, int shotTyp) {
     if (damage <= 0) damage = rocket ? enemyRocketDamage_ : enemyBulletDamage_;
-    shots_.push_back({rocket ? EnemyRocket : EnemyBullet, origin, dir * speed, rocket ? 5.f : 3.f, damage * scaleEnemyShots});
+    Projectile p{rocket ? EnemyRocket : EnemyBullet, origin, dir * speed, rocket ? 5.f : 3.f, damage * scaleEnemyShots};
+    if (!rocket && shotTyp <= 0 && enemySmallModel_ >= 0) { p.model = enemySmallModel_; p.cls = enemySmallClass_; }
+    shots_.push_back(p);
     if (audio_) audio_->playAt(rocket ? sRocket_ : sEnemyShot_, origin, 0.6f);
 }
 
@@ -354,6 +377,11 @@ void Combat::setDropSources(const std::vector<std::string>& missionSets) {
         "IMMORTAL_EXTRA", "SHIELD_EXTRA", "MAXSHIELD_EXTRA", "MEGASHIELD_EXTRA", "NAVCOM_EXTRA", "MAGMA_ACTIVATE",
         "MAGMA_EXTRA", "HOSTAGE"};
     auto upper = [](std::string s) { for (auto& c : s) c = char(std::toupper(static_cast<unsigned char>(c))); return s; };
+    // Extras of the enemy sets are ordinary objects of the active list in the original (0x60769), never a hidden pool, even
+    // under the terrain surface: the L2 egg cave holds its MAXSHIELD / ammo / smart bomb in the air inside the big egg.
+    for (auto& pk : pickups_)
+        if (pk.world >= 0 && size_t(pk.world) < world_->objects().size() && !isTemplateSet(world_->objects()[size_t(pk.world)].set) &&
+            std::find(missionSets.begin(), missionSets.end(), upper(world_->objects()[size_t(pk.world)].set)) != missionSets.end()) pk.pooled = false;
     std::vector<int> kindOf(world_->objects().size(), -1);
     for (const auto& pk : pickups_) if (pk.world >= 0 && size_t(pk.world) < kindOf.size()) kindOf[size_t(pk.world)] = pk.extra;
     const auto& objs = world_->objects();
@@ -450,6 +478,34 @@ void Combat::explode(Vec3 at, float size, bool big) {
     }
 }
 
+// 0x7281c scales the strength by the type's damage factor (0x1ecefc, from the behaviour table 0x17cf80); the port does not know
+// that table, so kBlastGain is calibrated on the original's L2 start: one mine of the five-mine cluster takes the rest with it.
+constexpr float kBlastGain = 3.f;
+// A destroyed TERROR_GOD (0x8e2ee): energy 0 sets the death counter to 15 (0x7289a); at 15 the explosion, after 15 ticks 0x7295c
+// throws the TERROR_GOD_ZERS wreck (Combat::update).
+// 0x71f70 (the explosion routine 0x717d0): every object within the blast radius gets, 20 ticks later, damage
+// (radius - distance) x 0.04 in game units (0x7281c). The radius is the type's EXPLOSIONRANGE x 1600. This is the chain
+// reaction of mines, huts and generators: a victim that is already waiting is skipped.
+void Combat::scheduleBlast(int wi, Vec3 centre) {
+    const float R = targets_[size_t(wi)].blastR;
+    if (R <= 0) return;
+    if (Renderer::Instance* in = renderer_->instanceForWorldObject(wi)) centre = in->pos;
+    for (size_t j = 0; j < targets_.size(); j++) {
+        const Target& v = targets_[j];
+        if (int(j) == wi || !v.isTarget || !v.alive || !v.active) continue;
+        Renderer::Instance* in = renderer_->instanceForWorldObject(int(j));
+        if (!in || in->hidden) continue;
+        Vec3 d = in->pos - centre;
+        if (std::fabs(d.x) >= R || std::fabs(d.y) >= R || std::fabs(d.z) >= R) continue;
+        float dist = std::sqrt(dot(d, d));
+        if (dist >= R) continue;
+        bool waiting = false;
+        for (const Pending& p : pending_) if (p.victim == int(j)) waiting = true;
+        if (waiting) continue;
+        pending_.push_back({int(j), 20.f / kTick, std::min(10000.f, (R - dist) / renderer_->unitScale * 0.04f * kBlastGain)});
+    }
+}
+
 void Combat::damage(int wi, float amount, Vec3 at) {
     if (wi < 0 || size_t(wi) >= targets_.size()) return;
     Target& t = targets_[size_t(wi)];
@@ -459,6 +515,7 @@ void Combat::damage(int wi, float amount, Vec3 at) {
     if (audio_ && hitSoundCooldown_ <= 0) { audio_->playAt(sHit_, at, 0.8f); hitSoundCooldown_ = 0.08f; }
     if (t.hp > 0) return;
     t.alive = false;
+    scheduleBlast(wi, at);
     score += t.score * scorePercent / 100; kills++;
     coll_->setOwnerEnabled(wi, false);
     t.dynamic = false;
@@ -487,6 +544,7 @@ void Combat::ramPlayer(int wi, float playerDamage, Vec3 at) {
     Target& t = targets_[size_t(wi)];
     if (!t.alive) return;
     t.hp = 0; t.alive = false;
+    scheduleBlast(wi, at);
     score += t.score * scorePercent / 100; kills++;
     coll_->setOwnerEnabled(wi, false);
     t.dynamic = false;
@@ -502,7 +560,8 @@ void Combat::finishWreck(int wi, Vec3 c) {
     if (in) {
         in->pos = c;
         in->animTicks = in->animTicks >= 0 ? in->animTicks : renderer_->currentTicks;   // wrecks don't animate (rotors stop)
-        if (t.wreckModel >= 0) { in->model = t.wreckModel; in->objClass = t.wreckClass; }
+        if (t.sinks) { t.wreckPhase = 1; t.sinkT = 15.f / kTick; }           // TERROR_GOD: stands 15 ticks, then the wreck is thrown
+        else if (t.wreckModel >= 0) { in->model = t.wreckModel; in->objClass = t.wreckClass; }
         else in->hidden = true;
     }
 }
@@ -512,6 +571,60 @@ void Combat::update(float dt) {
     if (arms.magmaOn) { arms.magma -= 15.f * dt * kTick; if (arms.magma <= 0) { arms.magma = 0; arms.magmaOn = false; } }
     for (auto& c : wCool_) c -= dt;
     rocketCooldown -= dt; hitSoundCooldown_ -= dt;
+    for (size_t i = 0; i < targets_.size(); i++) {               // the thrown boss wreck (see kWreckSpeedMin)
+        Target& t = targets_[i];
+        if (t.wreckPhase == 0) continue;
+        Renderer::Instance* in = renderer_->instanceForWorldObject(int(i));
+        if (!in) { t.wreckPhase = 0; continue; }
+        const float us = renderer_->unitScale;
+        if (t.wreckPhase == 1) {
+            t.sinkT -= dt;
+            if (t.sinkT > 0) continue;
+            // 0x7295c flag 1 -> 0x725a0: the DESTROYED_TYP object enters the debris list with speed rand(0x1400..0x1e00) along the
+            // object's Y axis (column 1 of 0x664ac; the debris update 0x7a1bc adds x, subtracts y), i.e. backwards, away from the
+            // player it faced; beta spin rand(+-1750..2250); flags 0xb5 = gravity 0x80 / tick and spin damping 1022/1024 per tick.
+            if (t.wreckModel >= 0) { in->model = t.wreckModel; in->objClass = t.wreckClass; }
+            in->hidden = false;                                                // it may have died during the cloak flicker
+            rng_ = rng_ * 1103515245u + 12345u;
+            const float sp = (5120.f + float((rng_ >> 8) % 2561u)) / 64.f * us * kTick;           // units per second
+            Vec3 away = in->pos - playerPos_; away.z = 0;
+            float al = std::sqrt(dot(away, away));
+            away = al > 1e-3f ? away * (1.f / al) : Vec3{0, -1, 0};
+            t.wreckVel = away * sp;
+            rng_ = rng_ * 1103515245u + 12345u;
+            float spin = (1750.f + float((rng_ >> 8) % 501u)) * ((rng_ >> 20) & 1 ? 1.f : -1.f);
+            t.wreckSpin = spin / 64.f * kTick * 6.2831853f / 4096.f;                                 // rad per second
+            t.wreckLife = 10.f;
+            t.wreckPhase = 2;
+            if (std::getenv("XA_DEBUG")) std::printf("wreck %zu thrown at %.1f,%.1f,%.1f vel %.1f,%.1f spin %.2f\n", i, in->pos.x, in->pos.y, in->pos.z, t.wreckVel.x, t.wreckVel.y, t.wreckSpin);
+        }
+        // 0x7a1bc: position += v / 64 and angle += spin / 64 every tick, vz -= 0x80, spin *= 1022 / 1024
+        const Vec3 from = in->pos;
+        t.wreckVel.z -= 128.f / 64.f * us * kTick * kTick * dt;
+        Vec3 to = from + t.wreckVel * dt;
+        in->rot = in->rot * Mat4::rotY(t.wreckSpin * dt);                 // beta: around its own Y axis (it tumbles)
+        t.wreckSpin *= std::pow(1022.f / 1024.f, dt * kTick);
+        t.wreckLife -= dt;
+        Vec3 hp; int owner = -1;
+        if (coll_->raycast(from, to, hp, owner) || t.wreckLife <= 0) {
+            // 0x7a111: it hits the landscape -> explosion (radius x 150 / 100, 0x717d0 flags 0x10002) and the wreck is gone
+            if (std::getenv("XA_DEBUG")) std::printf("wreck %zu hits at %.1f,%.1f,%.1f owner %d after %.2f s\n", i, hp.x, hp.y, hp.z, owner, 10.f - t.wreckLife);
+            explode(t.wreckLife > 0 ? hp : to, std::clamp(t.radius * 1.5f, 6.f, 60.f), true);
+            in->hidden = true;
+            t.wreckPhase = 0;
+            continue;
+        }
+        in->pos = to;
+        if (std::getenv("XA_DEBUG") && int((10.f - t.wreckLife) * 4.f) != int((10.f - t.wreckLife - dt) * 4.f))
+            std::printf("wreck %zu at %.1f,%.1f,%.1f hidden %d model %d\n", i, to.x, to.y, to.z, int(in->hidden), in->model);
+    }
+    for (size_t k = 0; k < pending_.size();) {                     // delayed blast damage
+        pending_[k].t -= dt;
+        if (pending_[k].t > 0) { k++; continue; }
+        Pending p = pending_[k];
+        pending_.erase(pending_.begin() + long(k));
+        if (Renderer::Instance* in = renderer_->instanceForWorldObject(p.victim)) damage(p.victim, p.amount, in->pos);
+    }
     if (arms.immortal > 0) arms.immortal = std::max(0.f, arms.immortal - 6.f * kTick * dt);
     extras.clear();
     // pickups: spin, collect when the helicopter touches them (original 0x793e5: the player's
@@ -611,7 +724,7 @@ void Combat::update(float dt) {
             float best = tWorld; int dynHit = -1;
             for (size_t i = 0; i < targets_.size(); i++) {
                 const Target& tg = targets_[i];
-                if (!tg.dynamic || !tg.alive || !tg.active) continue;
+                if (!(tg.dynamic || tg.sphereHit) || !tg.alive || !tg.active) continue;
                 Renderer::Instance* in = renderer_->instanceForWorldObject(int(i));
                 if (!in) continue;
                 float tt;
@@ -650,7 +763,7 @@ void Combat::update(float dt) {
             int m = s.kind == Rocket ? s.model : enemyRocketModel_, c = s.kind == Rocket ? s.cls : enemyRocketClass_;
             if (m >= 0) extras.push_back({m, c, s.pos, orientAlong(s.vel)});
         } else {
-            int m = s.kind == Bullet ? s.model : enemyBulletModel_, c = s.kind == Bullet ? s.cls : enemyBulletClass_;
+            int m = s.model >= 0 ? s.model : enemyBulletModel_, c = s.model >= 0 ? s.cls : enemyBulletClass_;
             if (m >= 0) extras.push_back({m, c, s.pos, orientAlong(s.vel)});
             else effects_.push_back({SpriteLib::SmallExplosion, s.pos, 0, 0.05f, 0.8f});
         }

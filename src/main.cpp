@@ -1,4 +1,4 @@
-// OpenAssault - native reimplementation of Blue Byte's Extreme Assault (1997).
+﻿// OpenAssault - native reimplementation of Blue Byte's Extreme Assault (1997).
 // Milestone 1: loads original level data and renders it with OpenGL 3.3.
 #include <SDL.h>
 #include "core/fs.h"
@@ -78,6 +78,7 @@ struct Options {
     bool allMissions = false;    // --allmissions: Load Game lists every mission (testing)
     bool cheats = false, assault = false;   // main menu codes "oh dear" (0xa0458) and "emertxe" (ASSAULT MODE)
     bool level6 = false;                    // "level6 " (0xa0631): flag 0x253c12, never read by the original
+    bool showFps = false;                   // port extra: frame rate in the HUD; F10 or the cheat code "fps" in the menu toggles it
     Settings settings;
 };
 
@@ -90,7 +91,7 @@ static void usage() {
               "Fire: left mouse / F = weapon, 1/2/3 / Tab / wheel = select weapon, right mouse / R = guided rocket,\n"
               "B = smart bomb, T = thunderbolt (guns fire ahead, auto-aim on the locked target), F2 / V cockpit view\n"
               "G / middle mouse = lock the target nearest the screen centre, H = lock the next target further away\n"
-              "F1 toggles free camera (WASD, Q/E, right mouse look), F12 screenshot, Esc quit");
+              "F1 toggles free camera (WASD, Q/E, right mouse look), F12 screenshot, F11 records 120 frames (screenshots/rec_<n>), Esc quit");
 }
 
 static bool parseArgs(int argc, char** argv, Options& o) {
@@ -273,7 +274,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     if (pilotFont.tex < 0) fPilot = fDark;
     if (audio.ok() && opt.settings.music) audio.playMusic(musicTrack(fs, "TITEL"), true);
 
-    enum Page { Title, Main, Areas, Missions, Credits, Pilot, Confirm, Options, Sound, TopTen, Detail, Keys, Logo, MPlayer } page =
+    enum Page { Title, Main, Areas, Missions, Credits, Pilot, Confirm, Options, Sound, TopTen, Detail, Keys, Pad, Cheats, Levels, Logo, MPlayer } page =
         titleShown ? Main : blueByte.tex >= 0 ? Logo : Title;
     float pageTime = 0;                              // seconds on the current start screen
     Page timedPage = page;
@@ -295,8 +296,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         }
     };
     struct Item { std::string label; int action; bool enabled = true; };
-    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AWinSize, AFullSize, AHdTex, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, AStick0 = 280, AKey0 = 300,
-           AArea0 = 100, AMission0 = 200 };
+    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AWinSize, AFullSize, AHdTex, AEnergyAnim, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, APad, AResetPad, AStickOn, ACheats, AInfHealth, AInfAmmo, AStick0 = 280, AKey0 = 300,
+           AArea0 = 100, AMission0 = 200, ALevels = 399, ALevel0 = 400 };
     std::function<void()> confirmYes; Page confirmBack = Main; int confirmText = 53;
     // top ten (0xa1e58): a finished game enters its score; the name is typed in place
     std::vector<HiScore> top = profile::loadTop();
@@ -319,6 +320,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         if (page == Main) {
             v = {{gfx.get(1), ANew}, {gfx.get(2), ALoad}, {gfx.get(3), APilot}, {gfx.get(4), AOptions},
                  {gfx.get(5), ATop}, {gfx.get(6), ANet, false}, {gfx.get(7), ACredits}, {gfx.get(8), AQuit}};
+            if (opt.settings.cheatMenu) v.insert(v.end() - 1, {lang::tr("Cheats"), ACheats});   // launcher: cheat menu on
         } else if (page == Areas) {
             bool any = false;
             for (int a = 1; a <= 6; a++) {
@@ -326,6 +328,9 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (has) { v.push_back({gfx.get(143 + a), AArea0 + a}); any = true; }
             }
             if (!any) v.push_back({gfx.get(194), ANone, false});
+            v.push_back({gfx.get(16), ABack});
+        } else if (page == Levels) {                       // TEMPORARY level chooser (Options > Level select): starts a level from its beginning
+            for (int a = 1; a <= 6; a++) v.push_back({gfx.get(143 + a), ALevel0 + a});
             v.push_back({gfx.get(16), ABack});
         } else if (page == Missions) {
             for (size_t m = 0; m < missions.size(); m++) {
@@ -337,9 +342,10 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         } else if (page == Confirm) {
             v = {{gfx.get(99), AYes}, {gfx.get(100), ANo}};
         } else if (page == Options) {
-            v = {{gfx.get(56), ASound}, {gfx.get(57), ANone, false}, {gfx.get(58), ADetail}, {gfx.get(59), AKeys},
+            v = {{gfx.get(56), ASound}, {gfx.get(57), ANone, false}, {gfx.get(58), ADetail}, {gfx.get(59), AKeys}, {lang::tr("Controller setup"), APad},
                  {lang::tr("Rumble") + ": " + gfx.get(opt.settings.rumble == 0 ? 72 : opt.settings.rumble == 1 ? 127 : 129), ARumble},
-                 {lang::tr("Language") + ": " + lang::displayName(lang::code()), ALanguage}, {gfx.get(16), ABack}};
+                 {lang::tr("Language") + ": " + lang::displayName(lang::code()), ALanguage},
+                 {gfx.get(16), ABack}};
         } else if (page == Keys) {
             auto keyName = [&](int v) -> std::string {
                 if (v <= 0) return "-";
@@ -356,20 +362,36 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (capturing == c) l += "?";
                 else {
                     l += keyName(opt.settings.keys[c][0]); if (opt.settings.keys[c][1] > 0) l += " / " + keyName(opt.settings.keys[c][1]);
-                    if (opt.settings.pad[c] >= pad::kPad) l += " / " + lang::tr(pad::name(opt.settings.pad[c] - pad::kPad));
                 }
+                v.push_back({l, AKey0 + c});
+            }
+            v.push_back({gfx.get(52), AResetKeys});
+            v.push_back({gfx.get(16), ABack});
+        } else if (page == Cheats) {                       // OpenAssault: cheat page (launcher CHEATMENU)
+            v = {{lang::tr("Level select"), ALevels},
+                 {lang::tr("Infinite health") + ": " + gfx.get(opt.settings.infHealth ? 71 : 72), AInfHealth},
+                 {lang::tr("Infinite ammo (all weapons)") + ": " + gfx.get(opt.settings.infAmmo ? 71 : 72), AInfAmmo},
+                 {gfx.get(16), ABack}};
+        } else if (page == Pad) {                          // controller: buttons, sticks, height stick on / off
+            for (int ci = 0; ci < CControlCount; ci++) {
+                const int c = kControlOrder[ci];
+                std::string l = gfx.get(kControlText[c]) + ":  ";
+                if (capturing == c) l += "?";
+                else l += opt.settings.pad[c] >= pad::kPad ? lang::tr(pad::name(opt.settings.pad[c] - pad::kPad)) : std::string("-");
                 v.push_back({l, AKey0 + c});
             }
             static const char* stickText[SCount] = {"Stick forward/back", "Stick turn", "Stick drift", "Stick height"};
             for (int s = 0; s < SCount; s++)
                 v.push_back({lang::tr(stickText[s]) + ":  " + (capturingStick == s ? std::string("?") : lang::tr(pad::stickName(opt.settings.stick[s]))), AStick0 + s});
-            v.push_back({gfx.get(52), AResetKeys});
+            v.push_back({lang::tr("Stick height enabled") + ": " + gfx.get(opt.settings.stick[SHeight] >= 0 ? 71 : 72), AStickOn});
+            v.push_back({gfx.get(52), AResetPad});
             v.push_back({gfx.get(16), ABack});
         } else if (page == Detail) {
             auto trim = [](std::string s) { size_t a = s.find_first_not_of(' '); return a == std::string::npos ? s : s.substr(a); };
             v = {{trim(gfx.get(124)) + " " + gfx.get(127 + opt.settings.viewRange), AViewRange},
                  {lang::tr("View distance") + ": " + distanceBar(opt.settings.viewDistance), AViewDist},
                  {lang::tr("HD textures") + ": " + (!hdPack ? lang::tr("Not installed") : gfx.get(opt.settings.hdTextures ? 71 : 72)), AHdTex, hdPack},
+                 {lang::tr("Energy barrier animation") + ": " + gfx.get(opt.settings.energyAnim ? 71 : 72), AEnergyAnim},
                  {lang::tr("Fullscreen") + ": " + gfx.get(opt.settings.fullscreen ? 71 : 72), AFullscreen},
                  {lang::tr("Window size") + ": " + std::to_string(opt.settings.windowW) + "x" + std::to_string(opt.settings.windowH), AWinSize},
                  {lang::tr("Fullscreen size") + ": " + (opt.settings.fullW > 0 ? std::to_string(opt.settings.fullW) + "x" + std::to_string(opt.settings.fullH) : lang::tr("Desktop")), AFullSize},
@@ -391,9 +413,12 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         case Missions: return gfx.get(150);
         case Confirm: return gfx.get(confirmText);
         case Options: return gfx.get(55);
+        case Levels: return lang::tr("Level select");
         case Sound: return gfx.get(86);
         case Detail: return gfx.get(123);
         case Keys: return gfx.get(10);
+        case Pad: return lang::tr("Controller setup");
+        case Cheats: return lang::tr("Cheats");
         default: return std::string();
         }
     };
@@ -407,8 +432,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     };
     // layout in the 640x480 picture: content panel x 130..620, y 20..465
     const float panelX0 = 140, panelX1 = 610;
-    auto rowH = [&]() { return page == Missions ? 21.f : page == Keys ? 16.f : 30.f; };   // Keys: 22 rows (16 controls, 4 sticks, reset, back)
-    auto firstY = [&]() { return page == Keys ? 100.f : 130.f; };
+    auto rowH = [&]() { return page == Missions ? 21.f : page == Keys ? 16.f : page == Pad ? 15.f : 30.f; };   // Keys: 18 rows; Pad: 16 buttons, 4 sticks, on/off, reset, back
+    auto firstY = [&]() { return page == Keys || page == Pad ? 100.f : 130.f; };
     // CHOOSE PILOT: the four portraits of PLAYER.DAT
     const float pq[4][2] = {{10, 8}, {330, 8}, {10, 248}, {330, 248}};
     const float pw = 300, ph = 225;
@@ -460,6 +485,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 return;
             }
             if (a == AHdTex) { opt.settings.hdTextures = !opt.settings.hdTextures; profile::saveSettings(opt.settings); return; }
+            if (a == AEnergyAnim) { opt.settings.energyAnim = !opt.settings.energyAnim; profile::saveSettings(opt.settings); return; }
             if (a == ALanguage) {                     // OpenAssault: text language, the menu texts reload at once
                 auto v = lang::available();
                 auto it = std::find(v.begin(), v.end(), lang::code());
@@ -525,17 +551,34 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                     confirmYes = begin; confirmBack = Main; confirmText = 53; page = Confirm; sel = 1;
                 } else begin();
             }
+            else if (a == ALevels) { page = Levels; sel = 0; }
+            else if (a > ALevel0 && a <= ALevel0 + 6) {            // start the chosen level at its first mission with fresh equipment
+                newGameState();
+                opt.difficulty = pilot; opt.level = a - ALevel0; opt.mission = "MISS_01.SCR";
+                start = true;
+            }
             else if (a == ALoad) { saves = profile::list(pilot); page = Areas; sel = 0; }
             else if (a == APilot) { page = Pilot; pilotHover = pilot; }
             else if (a == AOptions) { page = Options; sel = 0; }
             else if (a == ASound) { page = Sound; sel = 0; }
             else if (a == ADetail) { page = Detail; sel = 0; }
             else if (a == AKeys) { page = Keys; sel = 0; capturing = -1; }
-            else if (a == AResetKeys) { defaultControls(opt.settings.keys); defaultPad(opt.settings.pad); defaultSticks(opt.settings.stick); profile::saveSettings(opt.settings); }
+            else if (a == ACheats) { page = Cheats; sel = 0; }
+            else if (a == AInfHealth) { opt.settings.infHealth = !opt.settings.infHealth; profile::saveSettings(opt.settings); }
+            else if (a == AInfAmmo) { opt.settings.infAmmo = !opt.settings.infAmmo; profile::saveSettings(opt.settings); }
+            else if (a == APad) { page = Pad; sel = 0; capturing = -1; capturingStick = -1; }
+            else if (a == AStickOn) {
+                int& h = opt.settings.stick[SHeight];
+                if (h >= 0) h = -1;
+                else { h = SDL_CONTROLLER_AXIS_RIGHTY * 2; for (int q = 0; q < SCount; q++) if (q != SHeight && opt.settings.stick[q] >= 0 && opt.settings.stick[q] / 2 == h / 2) opt.settings.stick[q] = -1; }
+                profile::saveSettings(opt.settings);
+            }
+            else if (a == AResetPad) { defaultPad(opt.settings.pad); defaultSticks(opt.settings.stick); profile::saveSettings(opt.settings); }
+            else if (a == AResetKeys) { defaultControls(opt.settings.keys); profile::saveSettings(opt.settings); }
             else if (a >= AKey0 && a < AKey0 + CControlCount) capturing = a - AKey0;
             else if (a >= AStick0 && a < AStick0 + SCount) capturingStick = a - AStick0;
             else if (a == AMusic || a == AMusicVol || a == ASfxVol || a == AViewRange || a == ABriefing) adjust(a, 1);
-            else if (a == AFullscreen || a == AHdTex || a == ARumble || a == ALanguage || a == AWinSize || a == AFullSize) adjust(a, 1);
+            else if (a == AFullscreen || a == AHdTex || a == AEnergyAnim || a == ARumble || a == ALanguage || a == AWinSize || a == AFullSize) adjust(a, 1);
             else if (a == AViewDist) adjust(a, opt.settings.viewDistance >= 300 ? -10 : 1);
             else if (a == ATop) { top = profile::loadTop(); page = TopTen; }
             else if (a == ACredits) page = Credits;
@@ -544,7 +587,9 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             else if (a == ANo) { page = confirmBack; sel = 0; if (confirmBack == Pilot) pilotHover = pilot; }
             else if (a == ABack) {
                 if (page == Missions) { page = Areas; sel = 0; }
-                else if (page == Sound || page == Detail || page == Keys) { sel = page == Detail ? 2 : page == Keys ? 3 : 0; page = Options; }
+                else if (page == Levels) { page = Cheats; sel = 0; }
+                else if (page == Cheats) goMain(7);
+                else if (page == Sound || page == Detail || page == Keys || page == Pad) { sel = page == Detail ? 2 : page == Keys ? 3 : page == Pad ? 4 : 0; page = Options; }
                 else goMain(page == Options ? 3 : 1);
             }
             else if (a >= AMission0) {
@@ -580,7 +625,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (ax >= 0 || cancel) { capturingStick = -1; continue; }
                 if (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERAXISMOTION) continue;
             }
-            if (capturing >= 0 && pad::lastPressed() >= 0) {      // ADJUST CONTROLS with a controller button (Start cancels)
+            if (page == Pad && capturing >= 0 && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) { capturing = -1; continue; }
+            if (page == Pad && capturing >= 0 && pad::lastPressed() >= 0) {      // ADJUST CONTROLS with a controller button (Start cancels)
                 int b = pad::lastPressed();
                 if (b != SDL_CONTROLLER_BUTTON_START) {
                     int v = pad::kPad + b;
@@ -591,13 +637,13 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 capturing = -1;
                 continue;
             }
-            if (capturing < 0) if (SDL_Keycode pk = pad::menuKey(e, false)) e = keyEvent(pk);
+            if (capturing < 0 || page == Pad) if (SDL_Keycode pk = pad::menuKey(e, false)) e = keyEvent(pk);
             if (e.type == SDL_QUIT) quit = true;
             else if (e.type == SDL_TEXTINPUT && entering >= 0) {
                 for (const char* c = e.text.text; *c; c++)
                     if (entryName.size() < 13 && *c >= 32 && *c < 127) entryName += char(std::toupper((unsigned char)*c));
                 top[size_t(entering)].name = entryName;
-            } else if (capturing >= 0 && (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEBUTTONDOWN)) {
+            } else if (page == Keys && capturing >= 0 && (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEBUTTONDOWN)) {
                 // ADJUST CONTROLS: the pressed key / button becomes the first key of the function (the old one the second);
                 // Esc cancels, Backspace clears the function
                 int v = e.type == SDL_KEYDOWN ? int(e.key.keysym.scancode) : kMouse + e.button.button;
@@ -622,6 +668,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                     auto cheatSound = [&]() { if (audio.ok()) audio.play(audio.sound("SPEAK_E\\121.WAV"), 1.f, 0.f, false); };
                     if (ends("oh dear")) { opt.cheats = true; typed.clear(); cheatSound(); }
                     if (ends("level6 ")) { opt.level6 = !opt.level6; typed.clear(); cheatSound(); }
+                    if (ends("fps")) { opt.showFps = !opt.showFps; typed.clear(); cheatSound(); }
                     if (ends("emertxe")) { opt.assault = !opt.assault; typed.clear(); cheatSound(); }
                     // with the cheats on, Alt+1..6 starts that operation area (0xa0748)
                     if (opt.cheats && (e.key.keysym.mod & KMOD_ALT) && k >= SDLK_1 && k <= SDLK_6) {
@@ -867,7 +914,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     // Collision-only meshes (*col.3dw) and the sky dome are not drawn by default.
     for (const auto& s : world.sets)
         if (s.find("col.3dw") != std::string::npos || s.rfind("sky", 0) == 0 || isTemplateSet(s)) r.hiddenSets.insert(s);
-    { std::string h = opt.hide; for (auto& c : h) if (c == ',') c = ' '; std::istringstream is(h); std::string s; while (is >> s) r.hiddenSets.insert(s); }
+    { std::string h = opt.hide; for (auto& c : h) if (c == ',') c = ' '; std::istringstream is(h); std::string s; auto up = [](std::string x) { for (auto& c : x) c = char(std::toupper((unsigned char)c)); return x; };
+      while (is >> s) { r.hiddenSets.insert(s); for (const auto& o : world.objects()) if (up(o.set) == up(s)) r.hiddenSets.insert(o.set); } }
 
     // Player helicopter = the placed object of type "ADV" (if the level has one).
     int playerWorld = -1;
@@ -949,6 +997,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     MissionFile mission;
     std::vector<uint8_t> shieldDown;                     // *_WHEN_DESTROYED events already done (1) or running (2)
     std::map<int, float> eventTimer;                     // TIME_EXPLODE / FLICKER countdown (ticks)
+    std::vector<size_t> eventStage;                      // per object: index of its *_WHEN_DESTROYED event now waiting
     std::set<std::string> enemySets{"DUMMY.3DW"};      // sets switched by missions ([ENEMYSCAPE])
     auto upperS = [](std::string x) { for (auto& c : x) c = char(std::toupper((unsigned char)c)); return x; };
     for (int i = 0; i < 100; i++) {
@@ -986,6 +1035,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     }
     combat.score = opt.carryScore;
     combat.scorePercent = profile::scorePercent(opt.difficulty);
+    // launcher cheats (CHEATS page: infinite health / ammo): no points while they are on (kills and the time bonus)
+    if (opt.settings.cheatMenu && (opt.settings.infHealth || opt.settings.infAmmo)) combat.scorePercent = 0;
     combat.pilot = opt.difficulty;
     int bonusBeepScore = 0; float bonusLeft = 0;                           // time bonus still counting (seconds of mission time)
     float playTicks = opt.carryTicks;              // game time for the level-end screen (ticks)
@@ -1030,7 +1081,22 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     // name one with [SCAPE]; ACTIVATION_WHEN_DESTROYED fires when the named object is destroyed.
     std::set<std::string> managedSets;
     for (size_t t = 0; t < types.size(); t++) for (const auto& sn : types.get(t)->scapeSets) managedSets.insert(sn);
-    struct SwitchGate { int wi, type; std::vector<Vec3> tri; bool fired = false; };
+    if (std::getenv("XA_SETS")) { std::set<std::string> seen; for (const auto& o : world.objects()) if (!managedSets.count(upperS(o.set)) && seen.insert(o.set).second) std::printf("unmanaged set %s\n", o.set.c_str()); }
+    {   // Landscape sets that no scape list names (L2 L2SEG2/3/4/5: older copies of what L2SEG2_3 now holds) are never
+        // loaded by the original; drawing them covers the real cave with a second, wrongly textured one.
+        std::map<std::string, bool> onlyLand;
+        for (const auto& o : world.objects()) {
+            const std::string u = upperS(o.set);
+            if (managedSets.count(u) || isTemplateSet(o.set)) continue;
+            const ObjectType* t = types.get(o.objClass);
+            bool land = t && t->name == "LAND_GRND";
+            auto it = onlyLand.find(o.set);
+            if (it == onlyLand.end()) onlyLand[o.set] = land; else it->second = it->second && land;
+        }
+        for (const auto& [sn, land] : onlyLand) if (land) r.hiddenSets.insert(sn);
+        for (size_t i = 0; i < world.objects().size(); i++) { auto it = onlyLand.find(world.objects()[i].set); if (it != onlyLand.end() && it->second) coll.setScapeHidden(int(i), true); }
+    }
+    struct SwitchGate { int wi, type; std::vector<Vec3> tri; bool fired = false, armed = false; };
     std::vector<SwitchGate> gates;
     std::vector<char> noCollide(world.objects().size(), 0);
     for (size_t i = 0; i < world.objects().size(); i++) {
@@ -1061,6 +1127,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         currentScape = t->name;
         std::set<std::string> on(t->scapeSets.begin(), t->scapeSets.end());
         std::set<std::string> done;
+        if (std::getenv("XA_DEBUG")) { std::printf("  scape sets:"); for (const auto& s : on) std::printf(" %s", s.c_str()); std::printf("\n"); }
         for (size_t i = 0; i < world.objects().size(); i++) {
             const std::string& sn = world.objects()[i].set;
             std::string u = upperS(sn);
@@ -1086,7 +1153,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (ff > 0) { r.fogNear = fn * r.unitScale; r.fogFar = ff * r.unitScale; r.viewDistance = r.fogFar * 1.05f; }
         }
         ceilingZ = t->hasMaxHeight ? t->maxHeight * r.unitScale : 1e9f;
-        std::printf("Scape %s (%zu sets, ceiling %.0f)\n", t->name.c_str(), on.size(), ceilingZ);
+        std::printf("Scape %s (%zu sets, ceiling %.0f, fog %s %.0f..%.0f rgb %d,%d,%d)\n", t->name.c_str(), on.size(), ceilingZ, t->hasFog ? "on" : "off",
+                    r.fogNear, r.fogFar, t->fogColor[0], t->fogColor[1], t->fogColor[2]);
         enemies.measureGround();   // units of the area that just became solid
     };
     auto applyScapeByName = [&](const std::string& n) {
@@ -1109,6 +1177,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 float u = dot(s0, p) * inv; if (u < 0 || u > 1) continue;
                 Vec3 q = cross(s0, e1); float v = dot(d, q) * inv; if (v < 0 || u + v > 1) continue;
                 float tt = dot(e2, q) * inv; if (tt < 0 || tt > 1) continue;
+                if (std::getenv("XA_DEBUG")) std::printf("gate %d fired: %.1f,%.1f,%.1f -> %.1f,%.1f,%.1f\n", g.wi, from.x, from.y, from.z, to.x, to.y, to.z);
                 applyScape(g.type);
                 break;
             }
@@ -1117,9 +1186,9 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     auto eventVisibility = [&](size_t i) {
         const ObjectType* st = types.get(world.objects()[i].objClass);
         if (!st || st->whenDestroyed.empty()) return;
-        int kind = st->whenDestroyed.front().kind;
+        int kind = st->whenDestroyed.front().kind, last = st->whenDestroyed.back().kind;
         bool done = i < shieldDown.size() && shieldDown[i] == 1;
-        bool gone = (kind == 4 && !done) || ((kind == 0 || kind == 3) && done);
+        bool gone = (kind == 4 && !done) || ((last == 0 || last == 3 || (last == 2 && st->whenDestroyed.size() > 1)) && done);
         if (!gone) return;
         coll.setOwnerEnabled(int(i), false);
         combat.setActive(int(i), false);
@@ -1128,6 +1197,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     };
     auto applyMission = [&](std::string name, bool restart) {
         if (!mission.load(fs, lv, name, opt.difficulty)) { std::printf("Mission %s not found\n", name.c_str()); return false; }
+        for (auto& g : gates) g.armed = false;                // the destroyed-TYP gates re-arm per mission
         for (int v = 0; v < 3; v++) for (int k = 0; k < 4; k++) if (mission.scaleSpeed[v][k] > 0) speedScale[v][k] = mission.scaleSpeed[v][k];
         std::set<std::string> want(mission.enemySets.begin(), mission.enemySets.end());
         const auto& objs = world.objects();
@@ -1139,7 +1209,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             // Restarting a mission restores it as it was at its start: units destroyed in an earlier
             // mission of the same set (e.g. the convoy of mission 2 in mission 3) stay destroyed.
             if (restart && on && wasOn && i < startAlive.size() && !startAlive[i]) continue;
-            if (on && (!wasOn || restart)) { combat.resetTarget(int(i)); if (i < shieldDown.size()) shieldDown[i] = 0; }
+            if (on && (!wasOn || restart)) { combat.resetTarget(int(i)); if (i < shieldDown.size()) shieldDown[i] = 0; if (i < eventStage.size()) eventStage[i] = 0; }
             combat.setActive(int(i), on);
             const Combat::Target* tg = combat.target(int(i));
             coll.setOwnerEnabled(int(i), on && !(tg && tg->isTarget && !tg->alive));
@@ -1197,6 +1267,24 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 std::printf("set %-14s %4zu objs  x %.0f..%.0f y %.0f..%.0f z %.0f..%.0f  hidden %d :", sn.c_str(), v.size(), mn[0], mx[0], mn[1], mx[1], mn[2], mx[2], int(r.hiddenSets.count(sn)));
                 int k = 0; for (auto& [tn, n] : tc) { if (k++ < 40) std::printf(" %s*%d", tn.c_str(), n); }
                 std::printf("\n");
+            }
+        }
+        if (const char* pn = std::getenv("XA_PARTS")) {   // testing: list the parts of the models of matching object classes
+            for (size_t m = 0; m < models.models().size(); m++) {
+                const Model& md = models.models()[m];
+                const ObjectType* tq = md.objClass >= 0 ? types.get(size_t(md.objClass)) : nullptr;
+                std::string nm = md.name + " " + (tq ? tq->name : "");
+                if (nm.find(pn) == std::string::npos) continue;
+                std::printf("model %zu %s class %s alias %d parts %zu verts %zu polys %zu\n", m, md.name.c_str(), tq ? tq->name.c_str() : "?", md.aliasOf, md.parts.size(), md.verts.size() / 3, md.polys.size());
+                for (size_t k = 0; k < md.parts.size(); k++) std::printf("   part %zu parent %d pivot %d %d %d var %d bb %d\n", k, md.parts[k].parent, md.parts[k].pivot[0], md.parts[k].pivot[1], md.parts[k].pivot[2], md.parts[k].variableOffset, int(md.parts[k].billboard));
+                if (std::getenv("XA_POLYS"))   // drawType, kind, blend and z range of every polygon
+                    for (size_t k = 0; k < md.polys.size(); k++) {
+                        const Polygon& pq = md.polys[k];
+                        int z0 = 1 << 30, z1 = -(1 << 30);
+                        for (auto vi : pq.idx) { int z = md.verts[size_t(vi) * 3 + 2]; z0 = std::min(z0, z); z1 = std::max(z1, z); }
+                        std::printf("   poly %zu kind %d drawType %d blend %d n %zu z %d..%d color %04x tex %d\n", k, int(pq.kind), int(pq.drawType), int(polygonBlend(pq)), pq.idx.size(), z0, z1,
+                                    unsigned(pq.color), int(pq.texture));
+                    }
             }
         }
         if (std::getenv("XA_DEBUG_Z"))
@@ -1330,16 +1418,33 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     };
     // 0x57704: the TYP counts as destroyed when no object of it is left in the active lists (alive, or still
     // waiting to appear); objects of enemy sets that are not loaded don't count
+    // A trigger TYP without any placed object (L2: SHIELD / SHIELDGEF wait for "GENERATOR", but the generators are
+    // placed as t-gener-04-1, t-gener-04-2, ...) stands for the TYPs of the same behaviour (BUILDING_ENEMY.gen): the
+    // cell-block energy walls then stand until the generators are shot (original longplay: blue walls at the start).
+    std::map<int, std::set<int>> triggerClasses;
+    auto classesOf = [&](int cls) -> const std::set<int>& {
+        auto it = triggerClasses.find(cls);
+        if (it != triggerClasses.end()) return it->second;
+        std::set<int>& cs = triggerClasses[cls];
+        cs.insert(cls);
+        bool placed = false;
+        for (const WorldObject& o : world.objects()) if (int(o.objClass) == cls && !isTemplateSet(o.set)) { placed = true; break; }
+        const ObjectType* tt = types.get(size_t(cls));
+        if (!placed && tt && !tt->behavior.empty())
+            for (size_t k = 0; k < types.size(); k++) if (int(k) != cls && types.get(k)->behavior == tt->behavior) cs.insert(int(k));
+        return cs;
+    };
     auto typeGone = [&](const std::string& typ) {
         int cls = typeIndexByName(typ);
         if (cls < 0) return true;
+        const std::set<int>& cset = classesOf(cls);
         for (size_t i = 0; i < world.objects().size(); i++) {
             const WorldObject& o = world.objects()[i];
-            if (int(o.objClass) != cls || isTemplateSet(o.set)) continue;
+            if (!cset.count(int(o.objClass)) || isTemplateSet(o.set)) continue;
             std::string set = upperS(o.set);
             if (enemySets.count(set) && !activeSets.count(set)) continue;
             const ObjectType* et = types.get(o.objClass);
-            int kind = et && !et->whenDestroyed.empty() ? et->whenDestroyed.front().kind : -1;
+            int kind = et && !et->whenDestroyed.empty() ? et->whenDestroyed.back().kind : -1;
             if (i < shieldDown.size() && shieldDown[i] == 1 && kind != 4) continue;      // removed
             const Combat::Target* t = combat.target(int(i));
             if (t && t->isTarget && !t->alive) continue;
@@ -1385,7 +1490,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 bool removed = false;
                 if (i < shieldDown.size() && shieldDown[i] == 1)
                     if (const ObjectType* et = types.get(world.objects()[i].objClass); et && !et->whenDestroyed.empty())
-                        removed = et->whenDestroyed.front().kind != 4;
+                        removed = et->whenDestroyed.back().kind != 4;
                 // 0x38bf0 counts the objects still in the lists: a unit leaves them at the end of its death
                 // sequence (0x7295c), so the mothership counts until its explosions are over
                 if (enemies.dying(int(i))) continue;
@@ -1531,6 +1636,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     if (flying && opt.shot.empty()) SDL_SetRelativeMouseMode(SDL_TRUE);
     bool running = true; Uint64 last = SDL_GetPerformanceCounter();
     int shotIndex = 0;
+    int recLeft = 0, recIndex = 0; std::string recDir;      // F11 frame recorder
     bool quitAfterShot = false, crashShotNow = false;
     float simTime = 0, accumulator = 0;
     const float step = 1.f / 60.f;
@@ -1580,6 +1686,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     while (running) {
         SDL_Event e;
         bool takeShot = false;
+        bool startRec = std::getenv("XA_AUTOREC") && recLeft <= 0 && recIndex == 0 && !opt.menu;   // testing: record at once
         float mouseDX = 0, mouseDY = 0;
         lookHeld = false;
         while (SDL_PollEvent(&e)) {
@@ -1604,6 +1711,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             }
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) { if (opt.menu) askQuit = true; else running = false; }
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F12) takeShot = true;
+            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F11 && !e.key.repeat) startRec = true;      // port: short frame recorder
+            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F10 && !e.key.repeat) opt.showFps = !opt.showFps;   // port: FPS counter on/off
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym >= SDLK_1 && e.key.keysym.sym <= SDLK_3) combat.selectWeapon(int(e.key.keysym.sym - SDLK_1));
             if (pressed(CChangeWeapon, e)) { for (int q = 1; q <= 3; q++) { int nw = (combat.arms.sel + q) % 3; if (nw < 2 || combat.arms.weapon3) { combat.selectWeapon(nw); break; } } }
             if (e.type == SDL_MOUSEWHEEL && flying) { int d = e.wheel.y > 0 ? 2 : 1; for (int q = 0; q < 3; q++) { int nw = (combat.arms.sel + d * (q + 1)) % 3; if (nw < 2 || combat.arms.weapon3) { combat.selectWeapon(nw); break; } } }
@@ -1662,7 +1771,11 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (combat.score - bonusBeepScore > 50) { bonusBeepScore = combat.score; if (audio.ok()) audio.play(audio.sound("TEXTBEEP.WAV"), 1.f, 0.f, false); }   // 0x3dae0
         }
         if (endScreen) {
-            endT += dt; dt = 0;
+            endT += dt;
+            // the world stays frozen, but explosions and wrecks run on (original footage: the boss wreck falls and blows up under
+            // "MISSION SUCCESSFUL")
+            if (dt > 0) combat.update(dt);
+            dt = 0;
             if (!opt.shot.empty() && endT > 3.f) { opt.carryScore = combat.score; opt.carryTicks = playTicks; opt.carryArms = toSaveArms(); opt.haveArms = true; exitCode = endToMenu ? RunMenu : RunNextLevel; running = false; }
         }
         if (levelDone > 0) { levelDone -= dt; if (levelDone <= 0) { exitCode = RunNextLevel; running = false; } }
@@ -1679,6 +1792,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             briefing.heliArrived = false;
             heli.pos = briefing.heliPos; heli.yaw = briefing.heliYaw; heli.vel = {}; heli.landed = false;
             missionStartPos = heli.pos; missionStartYaw = heli.yaw;
+            lastGatePos = {1e9f, 0, 0};             // a placement is not a flight: it must not fire the switch gates it jumps over
         }
         if (playerInst) { checkGates(lastGatePos, heli.pos); lastGatePos = heli.pos; }
         bool fastForward = false;
@@ -1896,7 +2010,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                             if (b == "STATIC_SHIELD" || b == "SHIELD_ENEMY" || b == "MOVINGWALL" || b == "BLOCK_ENEMY") {
                                 int dmg = defs.get(tq->behavior, "cause_damage", 0);
                                 const Combat::Target* tg = combat.target(owner);
-                                if (dmg > 0 && (!tg || tg->alive)) { combat.damagePlayer(float(dmg)); touchCool = 0.5f; }
+                                // original: the full cause_damage per frame while touching (0x56e28); the port uses 30 hits/s
+                                if (dmg > 0 && (!tg || tg->alive)) { combat.damagePlayer(float(dmg)); touchCool = 1.f / 30.f; }
                             }
                         }
                     }
@@ -1933,6 +2048,14 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         if (std::fabs(dyaw) < 150.f / 4096.f * 6.2831853f && dot(d, d) > 1.f) aim = normalize(d);
                     }
                 }
+                // The crosshair is projected from the vehicle's centre (heli.pos + aim * 180) while the guns sit 1.6 below it:
+                // parallel shots ran visibly under the crosshair. They converge on the crosshair point instead (not for a
+                // locked target, which already has its own direction).
+                if (lockedTarget < 0) {
+                    const Vec3 gunPos = heli.pos + heli.rotation().transformPoint(playerTank ? Vec3{0, 5.f, 1.2f} : Vec3{0, 8.5f, -1.6f});
+                    Vec3 toCross = heli.pos + aim * 180.f - gunPos;
+                    if (dot(toCross, toCross) > 1.f) aim = normalize(toCross);
+                }
                 if (gun && heli.rotorSpeed > 0.5f && combat.fireWeapon(heli.pos + heli.rotation().transformPoint(playerTank ? Vec3{0, 5.f, 1.2f} : Vec3{0, 8.5f, -1.6f}), hr.transformPoint({1, 0, 0}), aim, heli.vel))
                     pad::rumble(playerTank ? 0.3f : 0.12f, playerTank ? 120 : 60);          // controller: gun recoil
                 if ((rocket || bomb || thud) && heli.rotorSpeed > 0.5f) {
@@ -1950,10 +2073,16 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 combat.playerLanded = heli.landed || (heli.pos.z - coll.groundBelow(heli.pos + Vec3{0, 0, 1}) < heli.clearance + 1.5f && dot(heli.vel, heli.vel) < 4.f);
                 enemies.update(step, heli.pos, deathTimer <= 0);
                 combat.update(step);
+                if (opt.settings.cheatMenu && opt.settings.infAmmo) {              // launcher cheat: every weapon full, the third gun unlocked
+                    auto& a = combat.arms;
+                    for (int w = 0; w < 3; w++) a.ammo[w] = 6000;
+                    a.weapon3 = true; a.rockets = 6; a.smartbombs = std::max(a.smartbombs, 9); a.thunderbolts = std::max(a.thunderbolts, 9);
+                }
                 if (opt.crashShot >= 0 && enemies.anyCrashing()) { opt.crashShot -= step; if (opt.crashShot < 0) { scripted = 0; quitAfterShot = true; crashShotNow = true; } }
                 if (deathTimer <= 0) {
                     const float dmg = combat.takePlayerDamage();
-                    combat.arms.shield -= dmg;
+                    if (!(opt.settings.cheatMenu && opt.settings.infHealth)) combat.arms.shield -= dmg;              // launcher cheat: infinite health
+                    else combat.arms.shield = Combat::kMaxShield;
                     if (dmg > 0) pad::rumble(0.25f + std::min(0.75f, dmg / 800.f), 160);     // controller: hit
                     if (combat.arms.shield <= 0) {
                         pad::rumble(1.f, 700);
@@ -2020,7 +2149,14 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         if (!st || st->whenDestroyed.empty() || isTemplateSet(world.objects()[i].set)) continue;
                         std::string set = upperS(world.objects()[i].set);
                         if (enemySets.count(set) && !activeSets.count(set)) continue;
-                        const auto& ev = st->whenDestroyed.front();
+                        // a TYP may list several events, run one after the other (L2 t-dummytuer-02-1, the grate of the
+                        // hostage cave: APPEAR_WHEN_DESTROYED GEISELEGG, then TIME_EXPLODE_WHEN_DESTROYED GEISELEGG 3600: it
+                        // closes when the hostages are rescued and bursts 60 s later). Only the first one used to run, so
+                        // the grate stayed for good.
+                        if (eventStage.size() != world.objects().size()) eventStage.assign(world.objects().size(), 0);
+                        if (eventStage[i] >= st->whenDestroyed.size()) { shieldDown[i] = 1; continue; }
+                        const auto& ev = st->whenDestroyed[eventStage[i]];
+                        auto nextEvent = [&]() { if (++eventStage[i] < st->whenDestroyed.size()) shieldDown[i] = 0; };
                         if (shieldDown[i] == 0) {
                             if (!triggerGone(ev.trigger)) continue;
                             if (std::getenv("XA_DEBUG")) std::printf("event %d on %zu (%s): %s destroyed\n", ev.kind, i, st->name.c_str(), ev.trigger.c_str());
@@ -2032,13 +2168,20 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                             if (t > 0) continue;
                         }
                         shieldDown[i] = 1;
+                        if (std::getenv("XA_DEBUG")) std::printf("event %d on %zu (%s) done\n", ev.kind, i, st->name.c_str());
+                        nextEvent();
                         Renderer::Instance* in = r.instanceForWorldObject(int(i));
                         if (ev.kind == 1 || ev.kind == 2) {
                             const Combat::Target* tg = combat.target(int(i));
-                            if (tg && tg->isTarget) { combat.kill(int(i), in ? in->pos : heli.pos); continue; }
+                            // a target that is not active (ACTIVATIONAREA 1: the hostage-cave grate) does not take the
+                            // damage: it then bursts and is removed like a non-target
+                            if (tg && tg->isTarget && tg->alive) { combat.kill(int(i), in ? in->pos : heli.pos); if (!tg->alive) continue; }
                             if (in) combat.explodeAt(in->pos, std::max(6.f, in->radius), true);     // not destroyable by shots: it just bursts
                         }
                         if (ev.kind == 4) {                                       // appear
+                            // an object already destroyed does not come back (the L2 grate is shot in MISS_02 before the
+                            // hostages are out; its APPEAR then showed the dead grate for good)
+                            if (const Combat::Target* tg = combat.target(int(i)); tg && tg->isTarget && !tg->alive) continue;
                             if (in) in->hidden = false;
                             // 0x590a0: appearing extras (not hostages) stay for 1500 ticks when the pilot is not "easy"
                             if (combat.isPickupObject(int(i)) && opt.difficulty > 0 && st->behavior.find("HOSTAGE") == std::string::npos) combat.setPickupLife(int(i), 1500.f / 60.f);
@@ -2056,12 +2199,118 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         const ObjectType* gt = types.get(size_t(g.type));
                         if (g.fired || !gt || gt->activateWhenDestroyed.empty()) continue;
                         MissionFile::Cond c; c.kind = MissionFile::Cond::Destroyed; c.typ = gt->activateWhenDestroyed;
-                        if (evalCond(c)) { g.fired = true; applyScape(g.type); }
+                        // 0x59d1c is driven by the destruction itself: the switch fires only after the TYP was seen alive in this
+                        // mission. A TYP that has no object in the active lists from the start (L2 MISS_01: t-gener-04-2) would
+                        // otherwise count as destroyed at once and switch to the wrong landscape (everything black).
+                        if (!evalCond(c)) { g.armed = true; continue; }
+                        if (!g.armed) continue;
+                        g.fired = true;
+                        if (std::getenv("XA_DEBUG")) std::printf("gate %d (%s) fired: %s destroyed\n", g.wi, gt->name.c_str(), c.typ.c_str());
+                        applyScape(g.type);
+                    }
+                    if (std::getenv("XA_PICK") && !briefing.active() && !endScreen) {   // testing: the objects straight ahead (aim line)
+                        static bool done = false; static int wait = 0;
+                        if (!done && ++wait > 2) { done = true;
+                            Vec3 dir{-std::sin(heli.yaw), std::cos(heli.yaw), 0}, a0 = heli.pos, hp; int ow = -1;
+                            for (int k = 0; k < 6 && coll.raycast(a0, heli.pos + dir * 400.f, hp, ow); k++) {
+                                const WorldObject& o = world.objects()[size_t(ow)]; const ObjectType* t = types.get(o.objClass);
+                                std::printf("pick %d: owner %d %s set %s proto %u %s at %.1f %.1f %.1f dist %.1f\n", k, ow, t ? t->name.c_str() : "?", o.set.c_str(), o.proto,
+                                            o.proto < models.models().size() ? models.models()[o.proto].name.c_str() : "?", hp.x, hp.y, hp.z, std::sqrt(dot(hp - heli.pos, hp - heli.pos)));
+                                a0 = hp + dir * 0.05f;
+                            }
+                            // render-side: every drawn polygon on the aim line (XA_PICK=dz tilts the ray up/down)
+                            Vec3 rd = normalize(dir + Vec3{0, 0, float(std::atof(std::getenv("XA_PICK"))) - 1.f});
+                            struct Hit { float t; std::string s; };
+                            std::vector<Hit> hits;
+                            for (const auto& in : r.instances()) {
+                                if (in.hidden || r.hiddenSets.count(in.set) || in.model < 0 || size_t(in.model) >= models.models().size()) continue;
+                                const Model& m = models.models()[size_t(in.model)]; const float* R = in.rot.m;
+                                auto toL = [&](Vec3 v) { return Vec3{R[0] * v.x + R[1] * v.y + R[2] * v.z, R[4] * v.x + R[5] * v.y + R[6] * v.z, R[8] * v.x + R[9] * v.y + R[10] * v.z}; };
+                                Vec3 o = toL(heli.pos - in.pos) * 1000.f, d = toL(rd);
+                                for (size_t pi = 0; pi < m.polys.size(); pi++) {
+                                    const Polygon& p = m.polys[pi];
+                                    auto P = [&](size_t k) { const int32_t* v = &m.verts[size_t(p.idx[k]) * 3]; return Vec3{float(v[0]), float(v[1]), float(v[2])}; };
+                                    for (size_t k = 1; k + 1 < p.idx.size(); k++) {
+                                        Vec3 a = P(0), e1 = P(k) - a, e2 = P(k + 1) - a, pv = cross(d, e2); float det = dot(e1, pv);
+                                        if (std::fabs(det) < 1e-9f) continue;
+                                        Vec3 tv = o - a; float u = dot(tv, pv) / det; if (u < 0 || u > 1) continue;
+                                        Vec3 qv = cross(tv, e1); float v = dot(d, qv) / det; if (v < 0 || u + v > 1) continue;
+                                        float t = dot(e2, qv) / det; if (t <= 0) continue;
+                                        Vec3 n = normalize(cross(e1, e2));
+                                        char b[400]; std::snprintf(b, sizeof b, "%9.3f  set %s model %s type %s behav %s poly %zu kind %d tex %d n(%.3f %.3f %.3f) det %s",
+                                            t / 1000.f, in.set.c_str(), m.name.c_str(), types.get(size_t(in.objClass)) ? types.get(size_t(in.objClass))->name.c_str() : "?", types.get(size_t(in.objClass)) ? types.get(size_t(in.objClass))->behavior.c_str() : "?", pi, int(p.kind), int(p.texture), n.x, n.y, n.z, det > 0 ? "+" : "-");
+                                        hits.push_back({t, b}); break;
+                                    }
+                                }
+                            }
+                            std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.t < b.t; });
+                            for (size_t k = 0; k < hits.size() && k < 12; k++) std::printf("rpick %s\n", hits[k].s.c_str());
+                        }
+                    }
+                    if (static const char* kl = std::getenv("XA_KILL"); kl && !briefing.active() && !endScreen) {   // testing: XA_KILL=wi,wi,... destroys those objects once
+                        static bool done = false;
+                        if (!done) { done = true; std::string rest = kl; size_t p = 0;
+                            while (p < rest.size()) { int wi = std::atoi(rest.c_str() + p); Renderer::Instance* in = r.instanceForWorldObject(wi); combat.kill(wi, in ? in->pos : heli.pos);
+                                size_t q = rest.find(',', p); if (q == std::string::npos) break; p = q + 1; } }
                     }
                     if (static const char* hp = std::getenv("XA_HELIPOS"); hp && !briefing.active() && !endScreen) {   // testing: start at x,y,z
-                        static bool done = false; float x, y, z;
-                        if (!done && std::sscanf(hp, "%f,%f,%f", &x, &y, &z) == 3) { heli.pos = {x, y, z}; heli.vel = {}; heli.landed = false; }
+                        static bool done = false; float x, y, z, yw = 0, tp = 0, tr = 0;
+                        int nf = std::sscanf(hp, "%f,%f,%f,%f,%f,%f", &x, &y, &z, &yw, &tp, &tr);   // x,y,z[,yaw[,pitch,roll]] (the F12 file name gives all)
+                        if (!done && nf >= 3) {
+                            heli.pos = {x, y, z}; heli.vel = {}; heli.landed = false;
+                            if (nf >= 4) heli.yaw = yw;
+                            if (nf >= 6) { heli.tiltPitch = tp; heli.tiltRoll = tr; }
+                        }
                         done = true;
+                    }
+                    if (static const char* sc = std::getenv("XA_SCAPE"); sc && !briefing.active() && !endScreen) {   // testing: XA_SCAPE=SWITCH_TO_RED switches the landscape once
+                        static bool scDone = false;
+                        if (!scDone) { scDone = true; currentScape.clear(); applyScapeByName(sc); }
+                    }
+                    if (static const char* kw = std::getenv("XA_KILL"); kw && !briefing.active() && !endScreen) {   // testing: XA_KILL=world index destroys that object after 1 s
+                        static int killT = 0; static bool killed = false;
+                        if (!killed && ++killT > 5) {
+                            killed = true;
+                            int wi = std::atoi(kw);
+                            Renderer::Instance* ki = r.instanceForWorldObject(wi);
+                            std::printf("XA_KILL %d: instance %d\n", wi, ki ? 1 : 0);
+                            if (ki) combat.debugKill(wi, ki->pos);
+                        }
+                    }
+                    if (static const char* pr = std::getenv("XA_PROBE"); pr && !briefing.active() && !endScreen) {   // testing: XA_PROBE=x,y,z;x,y,z... what blocks there
+                        static bool probed = false;
+                        if (!probed) {
+                            probed = true;
+                            for (size_t q = 0; q < world.objects().size(); q++) {   // solid for the player, but not drawn
+                                const Renderer::Instance* oi = r.instanceForWorldObject(int(q));
+                                const std::string& sn = world.objects()[q].set;
+                                if (!coll.solidForPlayer(int(q))) continue;
+                                if (oi && !oi->hidden && !r.hiddenSets.count(sn)) continue;
+                                const ObjectType* ot = types.get(world.objects()[q].objClass);
+                                std::printf("solid-invisible %zu %s set %s at %.0f,%.0f,%.0f inst %d\n", q, ot ? ot->name.c_str() : "?", sn.c_str(),
+                                            world.objects()[q].pos[0] * r.unitScale, world.objects()[q].pos[1] * r.unitScale, world.objects()[q].pos[2] * r.unitScale, oi ? 1 : 0);
+                            }
+                            std::string all = pr; size_t p0 = 0;
+                            while (p0 < all.size()) {
+                                size_t p1 = all.find(';', p0); if (p1 == std::string::npos) p1 = all.size();
+                                float x = 0, y = 0, z = 0;
+                                if (std::sscanf(all.substr(p0, p1 - p0).c_str(), "%f,%f,%f", &x, &y, &z) == 3) {
+                                    for (int a = 0; a < 16; a++) {
+                                        float ang = float(a) * 6.2831853f / 16.f;
+                                        Vec3 from{x, y, z}, to = from + Vec3{std::cos(ang), std::sin(ang), 0} * 60.f;
+                                        Vec3 hp; int ow = -1;
+                                        if (!coll.raycast(from, to, hp, ow)) continue;
+                                        const Renderer::Instance* oi = ow >= 0 ? r.instanceForWorldObject(ow) : nullptr;
+                                        const std::string sn = ow >= 0 ? world.objects()[size_t(ow)].set : "?";
+                                        const ObjectType* ot = ow >= 0 ? types.get(world.objects()[size_t(ow)].objClass) : nullptr;
+                                        bool invisible = !oi || oi->hidden || r.hiddenSets.count(sn);
+                                        std::printf("probe %.0f,%.0f,%.0f dir %2d dist %5.1f owner %d %s set %s%s\n", x, y, z, a, std::sqrt(dot(hp - from, hp - from)), ow,
+                                                    ot ? ot->name.c_str() : "?", sn.c_str(), invisible ? "  INVISIBLE" : "");
+                                    }
+                                }
+                                p0 = p1 + 1;
+                            }
+                        }
                     }
                     static const char* autoGoal = std::getenv("XA_AUTOGOAL");      // testing: solve the goals of every mission
                     static float autoT = 0;
@@ -2277,7 +2526,14 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         const float aspect = monitorView || letterbox ? (monX1 - monX0) / std::max(1.f, monY1 - monY0) : float(w) / float(std::max(h, 1));
         float fovDeg = inside ? 70.f : 60.f;
         if (zoomView && viaOutside && zoomRaw < kOutPart) fovDeg = 60.f + 10.f * zoomRaw / kOutPart;
-        Mat4 proj = Mat4::perspective(fovDeg * d2r, aspect, zoomView ? 0.005f : inside ? 0.05f : 0.5f, 20000.f);
+        // The cockpit needs a tiny near plane; the world gets 0.5 and the cockpit is drawn afterwards in its own depth
+        // range (Renderer::drawOverlay). With one shared near plane of 0.05 the 24-bit depth steps at a few hundred units
+        // were coarse enough for window panes (0.2-0.7 units in front of their wall) to sink into the wall.
+        const float cockpitNear = zoomView ? 0.005f : 0.05f;
+        float zNear = inside ? 0.5f : zoomView ? 0.005f : 0.5f;
+        if (static const char* zn = std::getenv("XA_ZNEAR")) zNear = float(std::atof(zn));   // testing: depth precision experiments
+        Mat4 proj = Mat4::perspective(fovDeg * d2r, aspect, zNear, 20000.f);
+        Mat4 projCockpit = Mat4::perspective(fovDeg * d2r, aspect, cockpitNear, 20000.f);
         Vec3 camPos; Mat4 view;
         if (zoomView) {
             Mat4 hm = Mat4::translate(heli.pos) * heli.rotation();
@@ -2345,8 +2601,19 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         if (playerInst) playerInst->hidden = inside || (deathTimer > 0 && !crashing);
         std::vector<Renderer::Extra> extras = combat.extras;
         extras.insert(extras.end(), enemies.extras.begin(), enemies.extras.end());
-        if (inside) extras.push_back({cockpitModel, typeIndexByName("ADV_COCKPIT"), heli.pos, heli.rotation()});
+        if (const char* sm = std::getenv("XA_SHOWMODELS")) {   // testing: XA_SHOWMODELS=ENEMYGES,ENEMYGS3 shows models in a row ahead of the helicopter
+            std::string names = sm; size_t pos = 0; int k = 0;
+            while (pos <= names.size()) {
+                size_t e = names.find(',', pos); if (e == std::string::npos) e = names.size();
+                std::string n = names.substr(pos, e - pos); pos = e + 1;
+                int mi = models.find(n + ".3DI");
+                if (mi >= 0) extras.push_back({mi, -1, heli.pos + Vec3{-std::sin(heli.yaw), std::cos(heli.yaw), 0} * 14.f + Vec3{std::cos(heli.yaw), std::sin(heli.yaw), 0} * (3.f * float(k) - 3.f) + Vec3{0, 0, 2.f}, Mat4()});
+                k++;
+            }
+        }
+        r.barrierAnim = opt.settings.energyAnim;
         r.draw(proj, view, camPos, w, h, t, &extras, &combat.sprites);
+        if (inside) r.drawOverlay(projCockpit, view, camPos, w, h, t, {{cockpitModel, typeIndexByName("ADV_COCKPIT"), heli.pos, heli.rotation()}});
         audio.setListener(camPos, {view.m[0], view.m[4], view.m[8]});
         enemies.sounds(audio, camPos, dt, !askQuit && !endScreen);
         std::vector<Renderer::HudQuad> hud;
@@ -2671,16 +2938,21 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 if (int(endT * 2) % 2 == 0) text.draw(hud, text.small, l4, 320.f - text.width(text.small, l4) / 2, 290.f, col);
             }
         }
+        static float fpsAcc = 0, fpsShown = 0; static int fpsFrames = 0;
+        fpsAcc += dt; fpsFrames++;
+        if (fpsAcc >= 0.5f) { fpsShown = float(fpsFrames) / fpsAcc; fpsAcc = 0; fpsFrames = 0; }
+        if (opt.showFps && flying && dt > 0) { char fb[24]; std::snprintf(fb, sizeof fb, "FPS %.0f", fpsShown); const uint8_t fc[4] = {255, 220, 90, 240}; text.draw(hud, text.small, fb, 8.f, 80.f, fc); }
         if (!hud.empty()) r.drawHud(hud, w, h);
         banner.time -= dt; goalBanner.time -= dt; pickupMsg.time -= dt;
 
         titleTimer += dt;
         if (titleTimer > 0.25f && flying) {
             titleTimer = 0;
-            char title[160];
+            char title[200];
             float g = coll.groundBelow(heli.pos + Vec3{0, 0, 1});
             char tl[32] = "";
             if (timerShown) { int left = int(missionTimer); std::snprintf(tl, sizeof tl, "  time %d:%02d", left / 60, left % 60); }
+            // position is in the screenshot file name (F12), FPS is on the HUD (F10)
             std::snprintf(title, sizeof title, "OpenAssault - %s %s  enemies %d  shield %.0f%%  score %d  rockets %d%s  alt %.0f",
                           mission.file.c_str(), missionStatus.c_str(), enemies.activeCount(), combat.arms.shield / Combat::kMaxShield * 100.f,
                           combat.score, combat.arms.rockets, tl, g > -1e8f ? heli.pos.z - heli.clearance - g : 0.f);
@@ -2693,11 +2965,65 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             gl::ReadPixels(0, 0, w, h, gl::RGBA, gl::UNSIGNED_BYTE, px.data());
             SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ABGR8888);
             for (int y = 0; y < h; y++) std::memcpy((uint8_t*)s->pixels + y * s->pitch, &px[size_t(h - 1 - y) * w * 4], size_t(w) * 4);
-            std::string name = opt.shot.empty() ? "openassault_" + std::to_string(shotIndex++) + ".bmp" : opt.shot;
+            std::string name = opt.shot;
+            if (name.empty()) {   // F12: <game folder>/screenshots/openassault_<n>[_L<level>M<mission>_x_y_z_yaw_pitch_roll].bmp (next free number, position while flying)
+                std::string dir = "screenshots";
+                if (char* b = SDL_GetBasePath()) { dir = std::string(b) + "screenshots"; SDL_free(b); }
+                std::error_code ec; std::filesystem::create_directories(dir, ec);
+                char pos[96] = "";
+                if (flying) {   // _L<level>M<mission>_x_y_z_yaw_pitch_roll (mission from MISS_<nn>.SCR)
+                    std::string mn; for (char c : mission.file) if (c >= '0' && c <= '9') mn += c;
+                    std::snprintf(pos, sizeof pos, "_L%dM%s_%.1f_%.1f_%.1f_%.3f_%.3f_%.3f", opt.level, mn.empty() ? "0" : mn.c_str(), heli.pos.x, heli.pos.y, heli.pos.z, heli.yaw, heli.tiltPitch, heli.tiltRoll);
+                }
+                auto used = [&](int n) {   // number already taken by any file (with or without a position suffix)
+                    std::string pre = "openassault_" + std::to_string(n);
+                    for (auto& f : std::filesystem::directory_iterator(dir, ec)) {
+                        std::string fn = f.path().filename().string();
+                        if (fn.rfind(pre, 0) == 0 && (fn[pre.size()] == '.' || fn[pre.size()] == '_')) return true;
+                    }
+                    return false;
+                };
+                while (used(shotIndex)) shotIndex++;
+                name = dir + "/openassault_" + std::to_string(shotIndex++) + pos + ".bmp";
+            }
             SDL_SaveBMP(s, name.c_str()); SDL_FreeSurface(s);
             if (flying) std::printf("Saved %s (heli %.1f,%.1f,%.1f yaw %.2f landed %d score %d kills %d rockets %d shield %.0f enemies %d %s)\n", name.c_str(), heli.pos.x, heli.pos.y, heli.pos.z, heli.yaw, int(heli.landed), combat.score, combat.kills, combat.arms.rockets, combat.arms.shield, enemies.activeCount(), mission.file.c_str());
             else std::printf("Saved %s (camera %.1f,%.1f,%.1f,%.1f,%.1f)\n", name.c_str(), eye.x, eye.y, eye.z, yaw, pitch);
             if (!opt.shot.empty() || quitAfterShot) running = false;
+        }
+        // F11: the next 120 frames (every frame, shrunk to at most 1280 wide) go to screenshots/rec_<n>/ as
+        // f<frame>_L<level>M<mission>_x_y_z_yaw.bmp: for flicker and other things that a single picture cannot show
+        if (startRec && recLeft <= 0) {
+            std::string dir = "screenshots";
+            if (char* b = SDL_GetBasePath()) { dir = std::string(b) + "screenshots"; SDL_free(b); }
+            std::error_code ec; int n = 0;
+            do { recDir = dir + "/rec_" + std::to_string(n++); } while (std::filesystem::exists(recDir, ec));
+            std::filesystem::create_directories(recDir, ec);
+            recLeft = 120; recIndex = 0;
+            std::printf("Recording 120 frames to %s\n", recDir.c_str());
+        }
+        if (recLeft > 0) {
+            std::vector<uint8_t> px(size_t(w) * h * 4);
+            gl::PixelStorei(gl::PACK_ALIGNMENT, 1);
+            gl::ReadPixels(0, 0, w, h, gl::RGBA, gl::UNSIGNED_BYTE, px.data());
+            const int f = std::max(1, (w + 1279) / 1280), ow = w / f, oh = h / f;
+            SDL_Surface* rs = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 24, SDL_PIXELFORMAT_BGR24);
+            for (int y = 0; y < oh; y++) {
+                uint8_t* d = (uint8_t*)rs->pixels + y * rs->pitch;
+                for (int x = 0; x < ow; x++) {
+                    int sum[3] = {0, 0, 0};
+                    for (int dy = 0; dy < f; dy++) for (int dx = 0; dx < f; dx++) {
+                        const uint8_t* q = &px[(size_t(h - 1 - (y * f + dy)) * w + size_t(x * f + dx)) * 4];
+                        sum[0] += q[0]; sum[1] += q[1]; sum[2] += q[2];
+                    }
+                    d[x * 3] = uint8_t(sum[2] / (f * f)); d[x * 3 + 1] = uint8_t(sum[1] / (f * f)); d[x * 3 + 2] = uint8_t(sum[0] / (f * f));
+                }
+            }
+            std::string mn; for (char c : mission.file) if (c >= '0' && c <= '9') mn += c;
+            char nm[200];
+            std::snprintf(nm, sizeof nm, "/f%03d_L%dM%s_%.1f_%.1f_%.1f_%.3f.bmp", recIndex++, opt.level, mn.empty() ? "0" : mn.c_str(), heli.pos.x, heli.pos.y, heli.pos.z, heli.yaw);
+            SDL_SaveBMP(rs, (recDir + nm).c_str()); SDL_FreeSurface(rs);
+            if (--recLeft == 0) std::printf("Recording done: %s\n", recDir.c_str());
         }
         SDL_GL_SwapWindow(win);
     }
@@ -2816,6 +3142,17 @@ int main(int argc, char** argv) {
     if (!ctx) return fatal("OpenGL 3.3 context failed: %s\nUpdate the graphics driver.", SDL_GetError());
     SDL_GL_SetSwapInterval(1);
     if (!gl::load(SDL_GL_GetProcAddress)) return fatal("Failed to load OpenGL 3.3 functions");
+    {   // diagnostics: which GPU / depth buffer the driver really gave (written next to the game as gpu.txt)
+        int depthBits = 0, samples = 0; SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depthBits); SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &samples);
+        typedef const unsigned char* (*GetStringFn)(unsigned);
+        auto gs = (GetStringFn)SDL_GL_GetProcAddress("glGetString");
+        std::string base = "."; if (char* b = SDL_GetBasePath()) { base = b; SDL_free(b); }
+        if (FILE* f = std::fopen((base + "gpu.txt").c_str(), "w")) {
+            std::fprintf(f, "renderer: %s\nvendor: %s\nversion: %s\ndepth bits: %d\nmsaa samples: %d\n",
+                         gs ? (const char*)gs(0x1F01) : "?", gs ? (const char*)gs(0x1F00) : "?", gs ? (const char*)gs(0x1F02) : "?", depthBits, samples);
+            std::fclose(f);
+        }
+    }
 
     Audio audio;
     if (!opt.mute && (opt.shot.empty() || std::getenv("XA_AUDIOTEST"))) audio.init(fs);

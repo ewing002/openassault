@@ -184,6 +184,10 @@ Settings loadSettings() {
         else if (k == "DETAILSIGHT") s.viewRange = std::clamp(v, 0, 2);
         else if (k == "FULLSCREEN") s.fullscreen = v != 0;
         else if (k == "HDTEXTURES") s.hdTextures = v != 0;
+        else if (k == "ENERGYANIM") s.energyAnim = v != 0;
+        else if (k == "CHEATMENU") s.cheatMenu = v != 0;
+        else if (k == "INFHEALTH") s.infHealth = v != 0;
+        else if (k == "INFAMMO") s.infAmmo = v != 0;
         else if (k == "WINDOWSIZE") { int w = 0, h = 0; if (std::sscanf(line.c_str() + eq + 1, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 200) { s.windowW = w; s.windowH = h; } }
         else if (k == "FULLSCREENSIZE") { int w = 0, h = 0; if (std::sscanf(line.c_str() + eq + 1, "%dx%d", &w, &h) == 2) { s.fullW = w >= 320 ? w : 0; s.fullH = w >= 320 ? h : 0; } }
         else if (k == "RUMBLE") s.rumble = std::clamp(v, 0, 2);
@@ -202,7 +206,7 @@ Settings loadSettings() {
 void saveSettings(const Settings& s) {
     std::ofstream f(folder() + "OPENASSAULT.CFG", std::ios::trunc);
     f << "PILOT=" << s.pilot << "\nMUSICVOLUME=" << s.musicVolume << "\nSFXVOLUME=" << s.sfxVolume << "\nMUSIC=" << int(s.music)
-      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nWINDOWSIZE=" << s.windowW << "x" << s.windowH << "\nFULLSCREENSIZE=" << s.fullW << "x" << s.fullH << "\nHDTEXTURES=" << int(s.hdTextures) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
+      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nWINDOWSIZE=" << s.windowW << "x" << s.windowH << "\nFULLSCREENSIZE=" << s.fullW << "x" << s.fullH << "\nHDTEXTURES=" << int(s.hdTextures) << "\nENERGYANIM=" << int(s.energyAnim) << "\nCHEATMENU=" << int(s.cheatMenu) << "\nINFHEALTH=" << int(s.infHealth) << "\nINFAMMO=" << int(s.infAmmo) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
     for (int i = 0; i < CControlCount; i++) f << "KEY" << i << "=" << s.keys[i][0] << "," << s.keys[i][1] << "\n";
     for (int i = 0; i < CControlCount; i++) f << "PAD" << i << "=" << s.pad[i] << "\n";
     for (int i = 0; i < SCount; i++) f << "STICK" << i << "=" << s.stick[i] << "\n";

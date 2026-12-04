@@ -22,7 +22,7 @@ namespace xa {
 // each shot costs 10 ammo; up to 6 guided rockets; extras (pickups) per the original handler table.
 class Combat {
 public:
-    struct Target { bool isTarget = false, alive = true, active = true, dynamic = false; float hp = 0, maxHp = 0; int score = 0;
+    struct Target { float sinkT = 0; bool sinks = false; int wreckPhase = 0; Vec3 wreckVel; float wreckSpin = 0, wreckLife = 0; float blastR = 0; bool sphereHit = false; bool isTarget = false, alive = true, active = true, dynamic = false; float hp = 0, maxHp = 0; int score = 0;
                     int wreckModel = -1, wreckClass = -1; float radius = 1; bool shielded = false; int origModel = -1, origClass = -1; };
     void init(const World& world, const ModelLib& lib, const TypeDB& types, const DefDB& defs,
               const SpriteLib& sprites, Renderer& renderer, CollisionWorld& coll, Audio* audio, int playerWorld);
@@ -62,13 +62,14 @@ public:
     void update(float dt);
     void setGunSound(bool firing);
     // Enemy fire (hits the player and the static world).
-    void fireEnemy(Vec3 origin, Vec3 dir, float speed, bool rocket, float damage);
+    void fireEnemy(Vec3 origin, Vec3 dir, float speed, bool rocket, float damage, int shotTyp = 1);   // shotTyp: DEF shoot_typ (0 small, else big)
     void setPlayer(Vec3 pos, float radius, bool alive) { playerPos_ = pos; playerRadius_ = radius; playerAlive_ = alive; }
     float takePlayerDamage() { float d = playerDamage_; playerDamage_ = 0; return d; }
     void explodeAt(Vec3 at, float size, bool big) { explode(at, size, big); }
     void ramPlayer(int worldIndex, float playerDamage, Vec3 at);
     void setShielded(int worldIndex, bool on) { if (worldIndex >= 0 && size_t(worldIndex) < targets_.size()) targets_[size_t(worldIndex)].shielded = on; }
     bool incomingMissile() const;      // an enemy rocket is closing in on the player (HUD warning, speech 008)
+    void debugKill(int wi, Vec3 at) { damage(wi, 1e6f, at); }                                // testing only (XA_KILL)
     void damagePlayer(float amount) { if (arms.immortal <= 0) playerDamage_ += amount; }   // kamikaze hit: damages the player, destroys the unit
     // Mission control: (de)activate objects of a set, restore destroyed ones.
     void setActive(int worldIndex, bool active);
@@ -126,6 +127,9 @@ private:
     CollisionWorld* coll_ = nullptr;
     Audio* audio_ = nullptr;
     std::vector<Target> targets_;
+    struct Pending { int victim; float t, amount; };      // delayed blast damage (0x71f70: 20 ticks after the explosion)
+    std::vector<Pending> pending_;
+    void scheduleBlast(int wi, Vec3 centre);
     std::vector<Projectile> shots_;
     std::vector<Effect> effects_;
     std::vector<Pickup> pickups_;
@@ -144,6 +148,7 @@ private:
     int gunVoice_ = 0;
     float hitSoundCooldown_ = 0;
     Vec3 playerPos_; float playerRadius_ = 4; bool playerAlive_ = false; float playerDamage_ = 0;
+    int enemySmallModel_ = -1, enemySmallClass_ = -1;   // ENEMY_SHOOT_2 (shoot_typ 0): first model of the class = ENEMYGS2 (blue-violet)
     int enemyBulletModel_ = -1, enemyBulletClass_ = -1, enemyRocketModel_ = -1, enemyRocketClass_ = -1;
     int sEnemyShot_ = -1, sHeliHit_ = -1;
 };

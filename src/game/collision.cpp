@@ -1,6 +1,7 @@
 #include "collision.h"
 #include "pose.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -15,7 +16,8 @@ void CollisionWorld::build(const World& world, const ModelLib& lib, const TypeDB
     for (size_t oi = 0; oi < objs.size(); oi++) {
         const WorldObject& o = objs[oi];
         if (int(oi) == skipWorldIndex || o.proto >= models.size()) continue;
-        if (o.set.rfind("sky", 0) == 0) continue;
+        if (o.set.size() >= 3 && std::tolower((unsigned char)o.set[0]) == 's' && std::tolower((unsigned char)o.set[1]) == 'k' &&
+            std::tolower((unsigned char)o.set[2]) == 'y') continue;   // sky domes follow the camera; set names keep their case
         if (isTemplateSet(o.set)) continue;
         int mi = int(o.proto);
         if (!models[size_t(mi)].lods.empty()) mi = models[size_t(mi)].lods[0];
@@ -29,9 +31,17 @@ void CollisionWorld::build(const World& world, const ModelLib& lib, const TypeDB
         computePose(m, t, pin, parts, 64);
         Mat4 xf = Mat4::translate({o.pos[0] * unitScale, o.pos[1] * unitScale, o.pos[2] * unitScale}) * worldObjectRotation(o.angle);
         const bool water = t && t->behavior == "WATER";
+        // energy barriers (e.g. the L1 tunnel gate TUNNELSHIELD) are see-through but block until they are switched off
+        // (FLICKER/REMOVE_WHEN_DESTROYED disable the owner); touching them hurts (cause_damage, main.cpp)
+        bool barrier = false;
+        if (t) {
+            std::string b = t->behavior.substr(0, t->behavior.find('.'));
+            for (char& c : b) c = char(std::toupper((unsigned char)c));
+            barrier = b == "STATIC_SHIELD" || b == "SHIELD_ENEMY";
+        }
         for (const Polygon& p : m.polys) {
             Blend b = polygonBlend(p);
-            const bool solid = b == Blend::Opaque || b == Blend::ColorKey;
+            const bool solid = b == Blend::Opaque || b == Blend::ColorKey || barrier;
             if (!solid && !water) continue;   // see-through water is not solid, but vehicles notice it
             auto P = [&](size_t k) {
                 size_t vi = p.idx[k];
@@ -211,7 +221,8 @@ void CollisionWorld::touching(Vec3 c, float r, std::vector<Touch>& out) const {
         Vec3 n = normalize(t.n);
         float h = dot(c - t.a, n);
         if (h < 0) { n = n * -1.f; h = -h; }
-        out.push_back({n, c - n * h, h, t.owner, isGround(t.owner)});
+        const Vec3 proj = c - n * h, off = proj - q;
+        out.push_back({n, proj, h, t.owner, isGround(t.owner), dot(off, off) < 0.05f * 0.05f});
     }
 }
 

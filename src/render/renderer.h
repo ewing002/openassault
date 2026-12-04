@@ -8,6 +8,7 @@
 #include "../game/pose.h"
 #include "../assets/sprites.h"
 #include <vector>
+#include <array>
 #include <string>
 #include <set>
 
@@ -47,6 +48,8 @@ public:
     int vpX = 0, vpY = 0, vpW = 0, vpH = 0;   // optional sub viewport for draw() (GL coordinates; vpW 0 = whole window)
     void draw(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, float timeSec,
               const std::vector<Extra>* extras = nullptr, const std::vector<Sprite>* sprites = nullptr);
+    // extras drawn after draw() with a cleared depth buffer and their own projection (the cockpit, near plane 0.05)
+    void drawOverlay(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, float timeSec, const std::vector<Extra>& extras);
     void drawHud(const std::vector<HudQuad>& quads, int w, int h);
 
     std::set<std::string> hiddenSets;
@@ -57,11 +60,15 @@ public:
     float skyDistance = 3000.f, skyDrop = 0.f;   // sky dome scale (must stay inside the far plane)
     float fogColor[3] = {0.55f, 0.65f, 0.78f}, fogNear = 300.f, fogFar = 4000.f;   // linear fog (GL units), set by scape switches
     int drawnLastFrame = 0;
+    bool barrierAnim = false;          // Options > Detail: energy barriers shimmer (textured faces only)
     float currentTicks = 0;             // animation clock of the last draw (game ticks)
 private:
-    struct Range { int first = 0, opaque = 0, transparent = 0; };
-    struct Item { int geo; Mat4 xf; int partOffset; float dist; };
+    // vertex layout per model: [opaque][ground][transparent]; "ground" = the untextured flat polygons at the very
+    // bottom of a building (its painted shadow), drawn with a depth bias so they do not z-fight with the terrain
+    struct Range { int first = 0, opaque = 0, ground = 0, transparent = 0; };
+    struct Item { int geo; Mat4 xf; int partOffset; float dist; float scroll = -1; };   // scroll >= 0: energy barrier animation clock (s)
     void submit(const Item& it, bool transparent);
+    void submitGround(const Item& it);
     void addItem(int model, const ObjectType* t, Vec3 pos, float radius, const Mat4& rot, float rotorTicks, float animTicks, const Instance* inst,
                  Vec3 eye, float focal, const Mat4& camBasis, float timeSec);
     GLuint spriteProg_ = 0, spriteVao_ = 0, spriteVbo_ = 0, spriteTex_ = 0;
@@ -72,6 +79,10 @@ private:
     GLuint prog_ = 0, vao_ = 0, vbo_ = 0, texArray_ = 0;
     GLint uVP_ = -1, uModel_ = -1, uParts_ = -1, uEye_ = -1, uSun_ = -1, uFog_ = -1, uTex_ = -1, uFogColor_ = -1, uLit_ = -1;
     std::vector<Range> ranges_;
+    GLint uScroll_ = -1;
+    std::vector<std::vector<std::array<int, 2>>> polyVtx_;   // per model, per polygon: first vertex in vbo_, count (-1: not drawn)
+    std::vector<std::vector<float>> polyStack_;               // per model, per polygon: the stack attribute (coplanarStacks)
+    void markCrossModelTwins();
     std::vector<Instance> instances_;
     std::vector<Item> items_;
     std::vector<Mat4> partPool_;

@@ -23,7 +23,8 @@ public:
     bool raycast(Vec3 a, Vec3 b, Vec3& hit, int& owner, Vec3* normal = nullptr) const;
     // Triangles whose closest point lies within r of c (0xe108a / 0xe1948): the plane normal turned towards c,
     // the projection of c onto that plane and the distance to it.
-    struct Touch { Vec3 n, onPlane; float dist; int owner; bool ground; };
+    // inside: the plane projection of the centre lies on the triangle itself (not only its infinite plane)
+    struct Touch { Vec3 n, onPlane; float dist; int owner; bool ground; bool inside = true; };
     void touching(Vec3 c, float r, std::vector<Touch>& out) const;
     // object list of an owner (loader 0x60769)
     enum OwnerKind { KOther = 0, KGround = 1, KWater = 2, KTree = 3 };
@@ -40,6 +41,8 @@ public:
         if (owner >= 0 && size_t(owner) < ownerDisabled_.size()) ownerDisabled_[size_t(owner)] = uint8_t((ownerDisabled_[size_t(owner)] & 1) | (hidden ? 2 : 0));
     }
     void includeHiddenScape(bool on) const { includeHidden_ = on; }
+    bool solidForPlayer(int owner) const { return owner < 0 || size_t(owner) >= ownerDisabled_.size() || ownerDisabled_[size_t(owner)] == 0; }
+    bool hasTriangles(int owner) const { return ownerTris_.count(owner) > 0; }
     size_t triangleCount() const { return tris_.size(); }
     // Moving walls / blocks: shift all triangles of an owner (re-bucketed in the grid).
     void moveOwner(int owner, Vec3 delta);

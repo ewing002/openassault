@@ -169,19 +169,19 @@ std::string toFont(const std::string& s) {
 const std::vector<std::string>& portStrings() {
     static const std::vector<std::string> v = {
         // menus
-        "Mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Not installed", "Fullscreen",
-        "Window size", "Fullscreen size", "Desktop",
+        "Mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Energy barrier animation", "Not installed", "Fullscreen",
+        "Window size", "Fullscreen size", "Desktop", "Level select",
         "CHEAT CODES ACTIVATED", "ASSAULT MODE ACTIVATED",
         // game
         "SPACE / ESC: SKIP BRIEFING", "SIOUX DESTROYED",
         // weapon names (AMMUNITION FOR %s)
         "RAZOR GUN", "LASER CANNON", "FIRE FLASH",
         // controller setup
-        "Stick forward/back", "Stick turn", "Stick drift", "Stick height",
+        "Stick forward/back", "Stick turn", "Stick drift", "Stick height", "Stick height enabled", "Controller setup",
         "LEFT X", "LEFT Y", "RIGHT X", "RIGHT Y", "LEFT X INV", "LEFT Y INV", "RIGHT X INV", "RIGHT Y INV",
         "DPAD UP", "DPAD DOWN", "DPAD LEFT", "DPAD RIGHT",
         // OpenAssaultLauncher.exe (tools/launcher; also uses Language, HD textures, Fullscreen)
-        "Play", "Settings", "Auto start", "Off", "Translation", "Textures", "Language code", "Create translation",
+        "Play", "Settings", "Auto start", "Cheats", "Cheat menu in the game", "Infinite health", "Infinite ammo (all weapons)", "Off", "Translation", "Textures", "Language code", "Create translation",
         "Open translations folder", "Translation guide", "Export textures", "Open HDTEX folder",
         "Makes a copy of the original English texts for a new language; translate the files in it.",
         "Exports the game's textures as PNG pictures. Edit or upscale them and put them into the HDTEX folder under the same name: they are used when HD textures are on.",

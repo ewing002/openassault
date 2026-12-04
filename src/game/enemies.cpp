@@ -112,6 +112,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         const std::string& bh = t->behavior;
         e.wi = int(i);
         e.friendly = defs.get(bh, "adv_friend", 0) != 0;
+        if (e.friendly && std::getenv("XA_FRIENDS")) std::printf("friend %zu %s at %.0f %.0f %.0f\n", i, bh.c_str(), objs[i].pos[0], objs[i].pos[1], objs[i].pos[2]);
         e.armed = !e.friendly && (defs.get(bh, "shoot_speed", 0) > 0 || defs.get(bh, "shoot_salven", 0) > 0 || b == "G_TURM");
         if (e.cat == Static && !e.armed) continue;
         e.home = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
@@ -193,6 +194,8 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             e.spFlags = b == "SPIDER_ENEMY" ? 0xb : 0xc;
             e.spFrameSpeed = float(defs.get(bh, "spider_frame_speed", 0));
             e.vSpeed = e.rawSpeed; e.vTurn = std::max(e.rotSpeed, 1.f); e.vCycle = 100; e.vFlags = 2; e.gTargetYaw = wrapAngle(e.homeYaw + kPiF);
+            if (std::getenv("XA_SPIDER"))
+                std::printf("spider %zu %s DEF speed %.0f rotatespeed %.0f spider_frame_speed %.0f\n", i, bh.c_str(), e.rawSpeed, e.rotSpeed, e.spFrameSpeed);
         }
         if (e.kind == KPluto) e.flashDmg = float(defs.get("FLASH1", "cause_damage", 3));
         if (e.kind == KVehicle) {
@@ -255,13 +258,18 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         e.salvoPause = float(defs.get(bh, "not_shoot_t", defs.get(bh, "wespe_shoot_t", defs.get(bh, "tank_shoot_t", 90)))) / kTick;
         e.shotSpeed = std::max(40.f, float(defs.get(bh, "shoot_speed", 900)) * kTick * unitScale_ * kShotSpeedScale);
         // shoot_typ (ENEM_PAR.DEF param 5, RE 0x8915a): 0 ENEMY_SHOOT_SMALL, 1 ENEMY_SHOOT, otherwise the default (ENEMY_SHOOT3);
-        // rocket launchers are the behaviours with rocket timing parameters.
+        // rockets: R_TURM always passes SMALL_ROCKET_ENEMY (0x8ce9c: ebx = 0x1eae68) to 0x7c4d0, G_TURM the shoot_typ shot
+        // (0x8d096); BUGGY / BARRACUDA fire theirs in their own routines. rocket_min_range in the DEF does not decide it
+        // (every G_TURM has 10). TERROR_GOD rockets: terrorAI.
         {
             int st = defs.get(bh, "shoot_typ", 0);
-            e.rockets = defs.get(bh, "rocket_min_range", -1) >= 0 || defs.get(bh, "buggy_rocket_t", -1) >= 0;   // TERROR_GOD rockets: terrorAI
+            e.shotTyp = st;
+            e.rockets = b == "R_TURM" || b == "BARRACUDA_ENEMY" || defs.get(bh, "buggy_rocket_t", -1) >= 0;
             const char* shotName = e.rockets ? "SMALL_ROCKET_ENEMY" : st <= 0 ? "ENEMY_SHOOT_SMALL" : st == 1 ? "ENEMY_SHOOT" : "ENEMY_SHOOT3";
             e.shotDamage = float(defs.get(shotName, "cause_damage", e.rockets ? 1000 : st <= 0 ? 150 : 300));
             if (e.vRockets) e.shotDamage = float(defs.get("SMALL_ROCKET_ENEMY", "cause_damage", 1000));   // 0x1eae68
+            if (std::getenv("XA_SHOTDBG")) std::printf("shot %d %s: shoot_typ %d rocket_min_range %d -> %s\n", int(i), bh.c_str(), st,
+                                                      defs.get(bh, "rocket_min_range", -1), shotName);
         }
         if (!t->path.empty()) e.path = paths.get(t->path);
         if (e.kind == KBuggy) { e.interval = e.rocketT; e.shootNumber = 0; e.rockets = true; e.armed = !e.friendly; }   // only rockets, every buggy_rocket_t
@@ -326,6 +334,27 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             best->attached.push_back(a);
             if (byWorld_[j] >= 0) enemies_[size_t(byWorld_[j])].attachedTo = best->wi;
         }
+        // CONNECT_TO_DRIVING: the child (a turret, e.g. t-RLAU-03-1 on the L2 big spider t-spider-03-1, or the guns on
+        // the L4 lorries) rides rigidly on the nearest unit of the parent TYP (its own enemy set first)
+        for (size_t j = 0; j < objs.size(); j++) {
+            const ObjectType* ct = types.get(objs[j].objClass);
+            if (!ct || ct->connectToDriving.empty() || isTemplateSet(objs[j].set)) continue;
+            std::string parent = up(ct->connectToDriving);
+            Vec3 cp{objs[j].pos[0] * unitScale_, objs[j].pos[1] * unitScale_, objs[j].pos[2] * unitScale_};
+            Enemy* best = nullptr; float bestD = 1e30f;
+            for (Enemy& p : enemies_) {
+                if (p.kind == KPluto || p.wi == int(j)) continue;
+                const ObjectType* pt = types.get(objs[size_t(p.wi)].objClass);
+                if (!pt || up(pt->name) != parent) continue;
+                Vec3 d = p.home - cp;
+                float score = dot(d, d) + (objs[size_t(p.wi)].set == objs[j].set ? 0.f : 1e20f);
+                if (score < bestD) { bestD = score; best = &p; }
+            }
+            if (!best) continue;
+            Attach a; a.wi = int(j); a.home = cp; a.baseRot = worldObjectRotation(objs[j].angle); a.baseYaw = -objs[j].angle[4] * kTwoPi / 4096.f;
+            best->drive.push_back(a);
+            if (std::getenv("XA_DEBUG")) std::printf("drive child %d (%s) on %d\n", int(j), ct->name.c_str(), best->wi);
+        }
         if (std::getenv("XA_DEBUG"))
             for (const Enemy& ship : enemies_) if (ship.kind == KPluto)
             {
@@ -345,6 +374,9 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         l.last = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
         loops_.push_back(l);
     }
+    for (Enemy& e : enemies_)                                    // CONNECT_TO_DRIVING parents: their pose before anything moves
+        if (!e.drive.empty() && !e.driveInit)
+            if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) { e.driveInit = true; e.driveRestPos = in->pos; e.driveCollPos = in->pos; e.driveRestRot = in->rot; }
     for (Enemy& e : enemies_) {
         if (e.kind != KSpider) continue;
         Vec3 up = normalize(e.baseRot.transformPoint({0, 0, 1}));
@@ -446,6 +478,7 @@ bool EnemySystem::startCrash(int wi) {
         return true;
     }
     if (e.cat != Air || !e.active) return false;
+    if (e.kind == KFloh) return false;                        // mines (FLOH / BANDIT) blow up on the spot, they do not fall
     e.crashing = true;
     e.spin = (e.wi % 2 ? 1.f : -1.f) * (2.5f + float(e.wi % 3));
     e.vel.z = std::max(e.vel.z, 4.f);       // short hop from the blast
@@ -1390,10 +1423,13 @@ Mat4 EnemySystem::spiderRot(const Enemy& e) {
 // Target tilt angles for a surface normal (0x784ef..0x78588): a1 from the normal's lean towards x, a0 from
 // the lean towards y of the normal turned back by a1, so that Rx(-a0) * Ry(a1) * (0, 0, 1) is the normal.
 // A ceiling (0, 0, -1) gives a0 0x800, a1 0, the upside-down pose of a jump.
-static void tiltAngles(Vec3 n, float& a0, float& a1) {
+// A wall facing +-x leaves n.y and n.z (about) zero: a0 is then free, and atan2(-0, -0) = -180 deg turned the spider
+// upside down on such walls (it rolled back over the top: "crawling upside down"); the original's integer angle
+// gives 0 there. Near that point the current a0 is kept.
+static void tiltAngles(Vec3 n, float& a0, float& a1, float curA0) {
     const float k = 4096.f / 6.2831853f;
     a1 = std::asin(std::clamp(n.x, -1.f, 1.f)) * k;
-    a0 = std::atan2(n.y, n.z) * k;
+    a0 = n.y * n.y + n.z * n.z < 1e-4f ? curA0 : std::atan2(n.y, n.z) * k;
 }
 
 // 0x73a10 for one angle word: angle += difference (the shorter way round) * clamp(rate * ticks, 2, 480) / 512 per
@@ -1408,8 +1444,28 @@ static void approachAngle(float& a, float target, float rate, float ticks) {
 
 void EnemySystem::tiltTowards(Enemy& e, Vec3 normal, float rate, float ticks) {
     float t0, t1;
-    if (e.kind == KSpider) tiltAngles(normal, t0, t1);
-    else {
+    if (e.kind == KSpider) {
+        // The original approaches a0 and a1 one by one (0x73a10). In a concave corner (wall, floor and a slope taking
+        // turns as the target) a0 wrapped the other way round for one of them and the body hung upside down between
+        // them; here the up vector turns towards the target the shorter way along a great circle, by the same
+        // fraction per frame, and the tilt angles follow from it.
+        const float k = std::clamp(rate * kOrigFrame, 2.f, 480.f) / 512.f;
+        const float f = 1.f - std::pow(1.f - std::min(k, 1.f), ticks / kOrigFrame);
+        Vec3 cur = (Mat4::rotX(-e.spA0 * kU) * Mat4::rotY(e.spA1 * kU)).transformPoint({0, 0, 1});
+        Vec3 n = normalize(normal);
+        float c = std::clamp(dot(cur, n), -1.f, 1.f), ang = std::acos(c);
+        Vec3 up = n;
+        if (ang > 1e-4f) {
+            Vec3 axis = cross(cur, n);
+            if (dot(axis, axis) < 1e-8f) axis = std::fabs(cur.x) < 0.9f ? cross(cur, Vec3{1, 0, 0}) : cross(cur, Vec3{0, 1, 0});
+            axis = normalize(axis);
+            const float a = ang * f, ca = std::cos(a), sa = std::sin(a);
+            up = cur * ca + cross(axis, cur) * sa + axis * (dot(axis, cur) * (1.f - ca));   // Rodrigues
+        }
+        tiltAngles(up, e.spA0, e.spA1, e.spA0);
+        e.spUp = (Mat4::rotX(-e.spA0 * kU) * Mat4::rotY(e.spA1 * kU)).transformPoint({0, 0, 1});
+        return;
+    } else {
         // vehicles (0x77015..0x77064): each angle from its own plane, a0 = atan2(n.y, n.z), a1 = atan2(n.x, n.z)
         const float k = 4096.f / 6.2831853f;
         t0 = std::atan2(normal.y, normal.z) * k;
@@ -1433,13 +1489,29 @@ void EnemySystem::tiltTowards(Enemy& e, Vec3 normal, float rate, float ticks) {
 //   (angle 0 towards 0x800, 1 towards 0, by 16 per tick). Landing on a plane with normal z > 10000/16384
 //   ends it; a steeper plane bounces it off at twice the walking speed.
 void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
+    // Spiders walk on the visible landscape only: the hidden landscape of other areas (SCAPESWITCH) overlaps
+    // the current one in places (the L2 big spider's tunnel) and the spiders climbed its invisible walls into
+    // the air ("crawling upside down in the air").
+    struct VisibleOnly { const CollisionWorld* c; ~VisibleOnly() { c->includeHiddenScape(true); } } visibleOnly{coll_};
+    coll_->includeHiddenScape(false);
     if (!e.moving) { e.moving = true; coll_->setOwnerEnabled(e.wi, false); combat_->setDynamic(e.wi, true); }
     static thread_local std::vector<CollisionWorld::Touch> touch;
     const float qr = std::max(e.radius * 0.5f, e.spH + 0.3f);
     auto turnUp = [&](Vec3 target, float rate) { tiltTowards(e, target, rate, ticks); };
+    // nearest ground plane; planes whose triangle lies under the body win over planes only touched at an edge (a thin
+    // sliver of a neighbouring ground object made the spider hop onto it and straight back: it shook)
     auto nearest = [&]() -> const CollisionWorld::Touch* {
         const CollisionWorld::Touch* b = nullptr;
-        for (const auto& t : touch) if (t.ground && (!b || t.dist < b->dist)) b = &t;
+        // the plane the spider stands on wins ties by half a unit: in a corner (floor and wall both at about the body
+        // height, e.g. the L2 big spider's start) the nearest one alternated every tick and the body flipped between them
+        // Big spiders (radius / 2 well above their height) also feel side walls; the "under the body" preference then
+        // put the L2 big spider onto the tunnel wall beside it. The current plane is kept unless another one is
+        // really nearer (the one the spider walks into).
+        auto eff = [&](const CollisionWorld::Touch& t) { return t.dist - (std::fabs(dot(t.n, e.spUpT)) > 0.95f ? 0.5f : 0.f); };
+        const CollisionWorld::Touch* cur = nullptr;
+        for (const auto& t : touch) if (t.ground && std::fabs(dot(t.n, e.spUpT)) > 0.95f && (!cur || t.dist < cur->dist)) cur = &t;
+        for (const auto& t : touch) if (t.ground && (!b || (t.inside && !b->inside) || (t.inside == b->inside && eff(t) < eff(*b)))) b = &t;
+        if (cur && b && b != cur && b->dist > cur->dist - 0.5f) b = cur;
         return b;
     };
     auto anyGround = [&]() { for (const auto& t : touch) if (t.ground) return true; return false; };
@@ -1459,7 +1531,11 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
             const ObjectType* ty = types_->get(world_->objects()[size_t(t.owner)].objClass);
             const std::string beh = ty ? ty->behavior : std::string();
             if (beh == "TREE" || beh == "WATER" || beh == "SKY") continue;
+            if (isDriveChild(e, t.owner)) continue;                                          // its own turret (CONNECT_TO_DRIVING)
             const float sign = (beh == "BUILDING_FRIENDLY" || byWorld_[size_t(t.owner)] >= 0) ? -1.f : 1.f;   // units: 0x21c578
+            static const int traceBlk = std::getenv("XA_SPIDERWI") ? std::atoi(std::getenv("XA_SPIDERWI")) : -1;   // testing: what blocks
+            if (e.wi == traceBlk) std::printf("sp %d blocked by %d %s behavior %s at %.1f %.1f %.1f\n", e.wi, t.owner, ty ? ty->name.c_str() : "?", beh.c_str(),
+                                              world_->objects()[size_t(t.owner)].pos[0] * unitScale_, world_->objects()[size_t(t.owner)].pos[1] * unitScale_, world_->objects()[size_t(t.owner)].pos[2] * unitScale_);
             e.pos = oldPos; e.spUpT = oldUpT;
             e.gTargetYaw = wrapAngle(oldYawT + sign * 12.f * ticks * kU);
             e.gTimer = 200;
@@ -1492,15 +1568,17 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
     }
     const Vec3 oldPos = e.pos, oldUpT = e.spUpT; const float oldYawT = e.gTargetYaw;
     if (std::getenv("XA_SPIDER") && int(e.anim / 60.f) != int((e.anim + ticks) / 60.f))
-        std::printf("spider %d pos %.1f %.1f %.1f up %.2f %.2f %.2f (target %.2f %.2f %.2f, a0 %.0f a1 %.0f) speed %.0f ground %.2f\n", e.wi, e.pos.x, e.pos.y, e.pos.z,
-                    e.spUp.x, e.spUp.y, e.spUp.z, e.spUpT.x, e.spUpT.y, e.spUpT.z, e.spA0, e.spA1, speedRaw, e.pos.z - coll_->groundBelow(e.pos + Vec3{0, 0, 0.5f}));
+        std::printf("spider %d pos %.1f %.1f %.1f up %.2f %.2f %.2f (target %.2f %.2f %.2f, a0 %.0f a1 %.0f) speed %.0f ground %.2f yaw %.2f tyaw %.2f\n", e.wi, e.pos.x, e.pos.y, e.pos.z,
+                    e.spUp.x, e.spUp.y, e.spUp.z, e.spUpT.x, e.spUpT.y, e.spUpT.z, e.spA0, e.spA1, speedRaw, e.pos.z - coll_->groundBelow(e.pos + Vec3{0, 0, 0.5f}), e.yaw, e.gTargetYaw);
     turnUp(e.spUpT, 20.f);
     {
         float k = std::clamp(e.vTurn * kOrigFrame, 2.f, 480.f) / 512.f;
         float f = 1.f - std::pow(1.f - std::min(k, 1.f), ticks / kOrigFrame);
         e.yaw = wrapAngle(e.yaw + wrapAngle(e.gTargetYaw - e.yaw) * f);
     }
-    Vec3 fwd = spiderRot(e).transformPoint({0, 1, 0});
+    // the model's front is -y (spiderRot turns it by pi so that it faces e.yaw): stepping along +y walked the
+    // spiders backwards, away from their target (the L2 big spider backed into the tunnel wall and climbed it)
+    Vec3 fwd = spiderRot(e).transformPoint({0, -1, 0});
     e.pos = e.pos + fwd * (speedRaw * ticks * unitScale_);
     if (speedRaw > 0) e.anim += ticks;
     coll_->touching(e.pos, qr, touch);
@@ -1529,11 +1607,26 @@ void EnemySystem::spiderMove(Enemy& e, float speedRaw, float ticks) {
         }
     }
     const CollisionWorld::Touch* t = nearest();
-    e.pos = t->onPlane + t->n * e.spH;
-    e.spUpT = t->n;
+    // CollisionWorld::touching turns a plane's normal towards the body; when the step went slightly through a surface
+    // (two overlapping ground objects, e.g. the L3 crater wall) that put the spider on its far side and the next step
+    // back again: it shook. The original (0x7132c) keeps a plane's own side: stay on the side the spider came from.
+    Vec3 tn = t->n;
+    if (dot(oldPos - t->onPlane, tn) < 0) tn = tn * -1.f;
+    e.pos = t->onPlane + tn * e.spH;
+    e.spUpT = tn;
     e.spLastZ = e.pos.z;
     legStep(512.f);
-    objectBlock(oldPos, oldUpT, oldYawT);
+    const bool blocked = objectBlock(oldPos, oldUpT, oldYawT);
+    static const int traceWi = std::getenv("XA_SPIDERWI") ? std::atoi(std::getenv("XA_SPIDERWI")) : -1;   // testing: per-call trace
+    if (e.wi == traceWi) {
+        std::printf("sp %d t %.0f pos %.2f %.2f %.2f n %.2f %.2f %.2f owner %d touches %zu blocked %d yaw %.3f |", e.wi, e.anim, e.pos.x, e.pos.y, e.pos.z,
+                    tn.x, tn.y, tn.z, t->owner, touch.size(), int(blocked), e.yaw);
+        if (t->owner >= 0 && world_ && size_t(t->owner) < world_->objects().size())
+            if (const ObjectType* oty = types_->get(world_->objects()[size_t(t->owner)].objClass)) std::printf(" [on %s %s]", oty->name.c_str(), oty->behavior.c_str());
+        coll_->touching(oldPos + fwd * (speedRaw * ticks * unitScale_), qr, touch);
+        for (const auto& q : touch) std::printf(" [%d g%d n %.2f %.2f %.2f d %.2f]", q.owner, int(q.ground), q.n.x, q.n.y, q.n.z, q.dist);
+        std::printf("\n");
+    }
 }
 
 // Spider legs (0x78898 -> 0x7623c): with flag 2 (SPIDER) four, with flag 4 (SPIDER360) six keyframe tables give
@@ -1628,6 +1721,20 @@ void EnemySystem::measureGround() {
 void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     const float ticks = dt * kTick;
     bool hit = e.wasHit; e.wasHit = false;
+    // testing: XA_VEHPOS=wi,x,y,tx,ty puts vehicle wi once at x,y (on the ground) heading for tx,ty, off its path and
+    // awake, so that it drives straight on (an ESEL never picks a new heading) into a tree or an obstacle
+    if (static const char* vp = std::getenv("XA_VEHPOS"); vp && e.kind == KVehicle) {
+        static bool done = false; int wi; float x, y, tx, ty;
+        if (!done && std::sscanf(vp, "%d,%f,%f,%f,%f", &wi, &x, &y, &tx, &ty) == 5 && wi == e.wi) {
+            done = true;
+            float g = coll_->groundBelow(Vec3{x, y, e.pos.z + 50.f});
+            e.pos = {x, y, g > -1e8f ? g + e.groundOffset : e.pos.z};
+            e.yaw = e.gTargetYaw = yawOf(Vec3{tx - x, ty - y, 0});
+            std::printf("vehicle %d placed at %.1f %.1f %.1f heading %.3f (flags %d)\n", e.wi, e.pos.x, e.pos.y, e.pos.z, e.yaw, e.vFlags);
+            e.path = nullptr; e.hitAct = true; e.waitT = 0;
+            e.vFlags &= ~4;                                          // ESEL_AS moves only along its path: let it drive
+        }
+    }
     if (e.waitT > 0) { e.waitT -= ticks; if (e.waitT < 0) e.waitT = 0; return; }   // waypoint TIME
     float speed = e.vSpeed, rot = e.vTurn;
     Vec3 wp;
@@ -1663,7 +1770,10 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     e.spSpeed += (speed - e.spSpeed) * std::min(1.f, ticks * 24.f / 512.f);
     if (e.kind == KSpider) {
         if (cycle != -1) { e.gTimer -= ticks; if (e.gTimer < 0) e.gTimer = 0; }
-        spiderMove(e, e.spSpeed, ticks);
+        // 0x77f8a: a badly damaged spider (state [+0x60] = 2, set by 0x7281c at <= 2000 energy) walks at half the
+        // current speed; the ramped speed itself ([+0xa0], 0x77f39: += diff * 24 * ticks / 512) stays full
+        const Combat::Target* tgs = combat_->target(e.wi);
+        spiderMove(e, (tgs && tgs->hp <= 2000.f) ? e.spSpeed * 0.5f : e.spSpeed, ticks);
         return;
     }
     {
@@ -1697,6 +1807,7 @@ void EnemySystem::vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
             const int k = coll_->ownerKind(t.owner);
             if (t.owner < 0 || k == CollisionWorld::KGround || k == CollisionWorld::KWater) continue;
             if (k == CollisionWorld::KTree) { tree = t.owner; continue; }
+            if (isDriveChild(e, t.owner)) continue;                                          // its own turret (CONNECT_TO_DRIVING)
             const ObjectType* ty = types_->get(world_->objects()[size_t(t.owner)].objClass);
             if ((ty && ty->behavior == "BUILDING_FRIENDLY") || byWorld_[size_t(t.owner)] >= 0) unit = true;
             else object = true;
@@ -1911,9 +2022,35 @@ void EnemySystem::terrorAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
     combat_->setShielded(e.wi, cloak);
     {   // the whole body turns to the player (it has no separate turret)
         Vec3 dp = player - e.pos;
-        if (playerAlive && !cloak) e.yaw = turnToward(e.yaw, yawOf(dp), std::max(e.turretRate, 4.f), ticks);
+        // the model's front is -y (its gun arm reaches towards -y), and the model is drawn at yaw - homeYaw from its
+        // placed pose: the body faces the player when yaw = heading + pi (it faced away: the arm pointed backwards)
+        if (playerAlive && !cloak) e.yaw = turnToward(e.yaw, wrapAngle(yawOf(dp) + (std::getenv("XA_TGOLD") ? 0.f : kPiF)), std::max(e.turretRate, 4.f), ticks);
     }
     if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->hidden = look && (int(e.tgT * 0.5f) & 1);
+    if (std::getenv("XA_TGDBG")) if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi); in && int(e.tgT / 30) != int((e.tgT - ticks) / 30)) {
+        Vec3 f = in->rot.transformPoint({0, -1, 0}) - in->rot.transformPoint({0, 0, 0}); f.z = 0; Vec3 dp = player - e.pos; dp.z = 0;
+        std::printf("terror front-to-player dot %.2f (1 = faces the player) yaw %.2f home %.2f\n", dot(normalize(f), normalize(dp)), e.yaw, e.homeYaw);
+    }
+    {   // arms (0x8dcf7 / 0x8dd88 / 0x8e030). While it may shoot, 0x7c4d0 aims the gun arm: pitch group 4 = angle word 12
+        // (part 1), approached by diff * clamp(turm_rotate_speed * ticks, 2, 480) / 512 within minalpha..maxalpha. Otherwise
+        // the arm drops to -0x400 (hangs down) at clamp(10 * ticks, 2, 480) / 512. Around the rocket salvo (|counter - rocket_t|
+        // < 100) the launcher (word 16, part 4) turns by (100 - |counter - rocket_t|) per tick.
+        auto approach = [](float cur, float want, float step) {
+            float d = std::remainder(want - cur, 4096.f);
+            return cur + d * std::clamp(step, 2.f, 480.f) / 512.f;
+        };
+        if (e.tgT > 0 && e.tgT < float(e.tgNotTransT) - 100.f && playerAlive) {
+            Vec3 tp = player - (e.pos + Vec3{0, 0, 2.f});
+            float want = std::atan2(tp.z, std::sqrt(tp.x * tp.x + tp.y * tp.y)) * 4096.f / 6.2831853f;
+            want = std::clamp(want, e.minAlpha, e.maxAlpha);
+            e.tgArm = approach(e.tgArm, want, std::max(e.turretRate, 1.f) * ticks);
+        } else {
+            e.tgArm = approach(e.tgArm, -1024.f, 10.f * ticks);
+        }
+        const float dr = std::fabs(e.tgRocket - float(e.tgRocketT));
+        if (dr < 100.f) e.tgLauncher = std::fmod(e.tgLauncher + (100.f - dr) * ticks, 4096.f);
+    }
+    if (const char* ta = std::getenv("XA_TGARM")) { e.tgArm = float(std::atof(ta)); e.yaw = e.homeYaw; }   // testing: fixed arm angle (words), body not turning
     // bobbing
     if (e.tgBob < 0 && e.pos.z > e.startZ) e.tgBob = 200;
     float wantVz = e.tgBob < 0 ? 100.f : -100.f;
@@ -2267,6 +2404,11 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
                 in->rot = (e.kind == KSpider || (e.kind == KVehicle && !(e.vFlags & 8))) ? spiderRot(e) : e.kind == KTerror ? Mat4::rotZ(e.yaw - e.homeYaw) * e.baseRot : (e.cat == Air ? Mat4::rotZ(e.yaw) * Mat4::rotX(e.pitch) * Mat4::rotY(e.roll) : Mat4::rotZ(e.yaw)) * Mat4::rotZ(faceFlip(e));
             } else if (e.cat == Static) in->pos = e.pos;
             if (e.kind == KSpider) spiderLegs(e, in->vars, in->nVars);
+            if (e.kind == KTerror) {   // arm angles written by terrorAI (0x8db9b): word 12 gun arm pitch, word 16 rocket launcher
+                in->vars[12] = int16_t(int(std::lround(e.tgArm)) & 0xfff);
+                in->vars[16] = int16_t(int(std::lround(e.tgLauncher)) & 0xfff);
+                in->nVars = std::max(in->nVars, 18);
+            }
             if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - modelYaw); in->aimPitch = e.aimPitch; }
         }
 
@@ -2315,9 +2457,39 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         Vec3 hit; int owner;
         if (coll_->raycast(muzzle, aimPoint, hit, owner)) { static const int dw = std::getenv("XA_TRACE") ? std::atoi(std::getenv("XA_TRACE")) : -1; if (e.wi == dw) std::printf("los blocked owner %d at %.0f %.0f %.0f\n", owner, hit.x, hit.y, hit.z); continue; }            // no line of sight
         Vec3 dir = normalize(aimPoint - muzzle);
-        combat_->fireEnemy(muzzle + dir * 1.f, dir, e.rockets ? e.shotSpeed * 0.7f : e.shotSpeed, e.rockets, e.shotDamage);   // ENEMY.DEF cause_damage
+        combat_->fireEnemy(muzzle + dir * 1.f, dir, e.rockets ? e.shotSpeed * 0.7f : e.shotSpeed, e.rockets, e.shotDamage, e.shotTyp);   // ENEMY.DEF cause_damage
         if (std::getenv("XA_DEBUG")) std::printf("shot %d interval %d burst %d/%d pause %d dmg %.0f\n", e.wi, e.interval, e.burst + 1, e.shootNumber, e.notShootT, e.shotDamage);
         if (e.shootNumber > 0 && ++e.burst >= e.shootNumber) { e.pauseLeft = float(e.notShootT); e.burst = 0; }
+    }
+    for (Enemy& e : enemies_) if (!e.drive.empty() && e.driveInit) moveDriveChildren(e);
+}
+
+// CONNECT_TO_DRIVING: children follow the parent's drawn pose rigidly: M = T(pos) * R * R0^T * T(-pos0)
+void EnemySystem::moveDriveChildren(Enemy& p) {
+    const Combat::Target* tg = combat_->target(p.wi);
+    if (tg && !tg->alive) return;                                   // a destroyed parent leaves its turrets where they are
+    Renderer::Instance* pin = renderer_->instanceForWorldObject(p.wi);
+    if (!pin) return;
+    Mat4 r0t = p.driveRestRot;                                      // rotation part transposed (rest rotation inverse)
+    for (int c = 0; c < 3; c++) for (int r = 0; r < 3; r++) r0t.m[c * 4 + r] = p.driveRestRot.m[r * 4 + c];
+    r0t.m[12] = r0t.m[13] = r0t.m[14] = 0;
+    const Mat4 Rd = pin->rot * r0t;
+    const Mat4 M = Mat4::translate(pin->pos) * Rd * Mat4::translate(p.driveRestPos * -1.f);
+    Vec3 f = Rd.transformPoint({0, 1, 0}) - Rd.transformPoint({0, 0, 0});
+    const float dYaw = std::atan2(-f.x, f.y);
+    Vec3 dp = pin->pos - p.driveCollPos;
+    const bool moveColl = dot(dp, dp) > 0.1f * 0.1f || !p.collInit || std::fabs(wrapAngle(dYaw - p.collYaw)) > 0.002f;
+    if (moveColl) { p.collInit = true; p.driveCollPos = pin->pos; p.collYaw = dYaw; }
+    for (const Attach& a : p.drive) {
+        const Combat::Target* ct = combat_->target(a.wi);
+        if (ct && !ct->alive) continue;
+        Vec3 pos = M.transformPoint(a.home);
+        if (Renderer::Instance* in = renderer_->instanceForWorldObject(a.wi)) { in->pos = pos; in->rot = Rd * a.baseRot; }
+        if (moveColl) coll_->transformOwner(a.wi, M);
+        if (byWorld_[size_t(a.wi)] >= 0) {
+            Enemy& c = enemies_[size_t(byWorld_[size_t(a.wi)])];
+            c.pos = pos; c.prevPos = pos; c.homeYaw = wrapAngle(a.baseYaw + dYaw);
+        }
     }
 }
 

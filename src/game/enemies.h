@@ -49,7 +49,7 @@ private:
         Mat4 baseRot;
         const std::vector<PathPoint>* path = nullptr; size_t pathIdx = 0;
         float speed = 0, turn = 0, goodR = 60, activation = 250, pathActivation = 600, shootRange = 220;
-        int salvo = 1, salvoLeft = 0; float salvoPause = 3, shotTimer = 0, shotSpeed = 60; bool rockets = false; float shotDamage = 300; float anim = 0, animRate = 1; bool groundSnap = true, enclosed = false;
+        int salvo = 1, salvoLeft = 0; float salvoPause = 3, shotTimer = 0, shotSpeed = 60; bool rockets = false; int shotTyp = 1; float shotDamage = 300; float anim = 0, animRate = 1; bool groundSnap = true, enclosed = false;
         float circle = 0, hover = 15, groundOffset = 0;
         bool groundMeasured = false;   // groundSnap / groundOffset (spiders: spH) come from a surface actually found
         bool hasTurret = false; float aimYaw = 0, aimPitch = 0, turretSpeed = 1.2f;   // world yaw / pitch of the gun
@@ -72,6 +72,7 @@ private:
         int hiShootT = 400, hiWaitT = 300, hiReactionT = 0, tuFreeGo = 0, tuShootT = 400; float tuTurnBefore = 200, tuMinR = 30; bool tuTurnToEnemy = true;
         bool hitAct = false; float hitActR = 0;   // 0x7281c: a hit keeps the unit active while the player stays within 1.5x the distance at the hit
         // TERROR_GOD (dispatcher case 0x5f) / IMPERATOR (case 100)
+        float tgArm = -1024, tgLauncher = 0;   // gun arm pitch (angle word 12) and rocket launcher turn (word 16), 4096 = full turn
         float tgT = 0, tgBob = 200, tgRocket = 0, startZ = 0, tgVz = 0; int tgRocketT = 600, tgTransT = 200, tgNotTransT = 800; bool cloaked = false;
         float imC = 0; int imSmokeT = 50, imBeamT = 150, imBeamEndT = 300, imEndT = 400; bool beamOn = false;
         int mvState = 0, mvIdx = 0, mvDir = 1;   // MOVINGWALL / BLOCK (0x85854)
@@ -92,7 +93,9 @@ private:
         std::vector<Attach> attached; std::vector<int> wakeBy; int attachedTo = -1; bool dormant = false; std::string wakeType;
         float pzA = 0, pzB = 0, pVz = 0, beamT = -1, flashDmg = 3; int pIdx = 0; Vec3 beamSrc;
         int dState = 0; float dT = 0, dVz = 0, plumeZ = 0; int dRing = 0;
-        Vec3 collPos; float collYaw = 0; bool collInit = false;   // pose the collision triangles were last moved to
+        Vec3 collPos; float collYaw = 0; bool collInit = false;
+        // CONNECT_TO_DRIVING children (turrets on a spider / lorry): their rest pose and the parent's at the start
+        std::vector<Attach> drive; bool driveInit = false; Vec3 driveRestPos, driveCollPos; Mat4 driveRestRot;   // pose the collision triangles were last moved to
         float mineOfs = 0, causeDmg = 1000; bool bandit = false;
         float glEndR = 80, glGoHigherT = 50, glMinR = 15, glNeigung = 16, glMaxWait = 50, glDirekt = 100;
     };
@@ -129,6 +132,8 @@ private:
     // a moving unit (list 0x21c578) within r of p besides self: moving units are out of the collision world
     bool movingUnitNear(const Enemy& self, Vec3 p, float r) const;
     static Mat4 spiderRot(const Enemy& e);
+    void moveDriveChildren(Enemy& p);
+    bool isDriveChild(const Enemy& p, int owner) const { for (const Attach& a : p.drive) if (a.wi == owner) return true; return false; }
     // tilt angles a0 / a1 approach those of a surface normal (0x73a10 per angle); updates spUp
     static void tiltTowards(Enemy& e, Vec3 normal, float rate, float ticks);
     void vehicleAI(Enemy& e, Vec3 player, bool playerAlive, float dt);
