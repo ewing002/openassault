@@ -169,7 +169,7 @@ std::string toFont(const std::string& s) {
 const std::vector<std::string>& portStrings() {
     static const std::vector<std::string> v = {
         // menus
-        "Mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Energy barrier animation", "Not installed", "Fullscreen",
+        "Mission", "Sub-mission", "Test mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Enhanced gameplay and visuals", "Energy barrier animation", "Rippling water", "Rippling water, not finished yet", "Experimental, not finished yet","Hostages run to the helicopter", "Sky fades into the fog", "Soften landscape texture seams", "Network (free flight)", "Network maps", "Vehicle", "Helicopter", "Tank", "Arctic", "City", "Duel", "Highland", "Not installed", "Fullscreen",
         "Window size", "Fullscreen size", "Desktop", "Level select",
         "CHEAT CODES ACTIVATED", "ASSAULT MODE ACTIVATED",
         // game

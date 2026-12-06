@@ -30,6 +30,7 @@ public:
     // between the two halves of a level). heliMoving while it runs; heliArrived once at the end.
     bool heliMoving = false, heliArrived = false;
     Vec3 heliPos; float heliYaw = 0, heliPitch = 0, heliRoll = 0;
+    std::vector<Vec3> skippedPath;    // skip(): the helicopter path that was jumped over (the game fires the scape gates along it)
     float charsPerTick = 0.7f;
     // ZOOM_FROM_COCKPIT_TO_BRIEFING / ZOOM_FROM_BRIEFING_TO_COCKPIT: the view moves between the pilot's eye (0)
     // and the cockpit monitor (1) that shows the briefing

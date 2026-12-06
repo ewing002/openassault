@@ -10,7 +10,7 @@ namespace xa {
 // Panels are anchored to the screen corners so wide screens work.
 class Hud {
 public:
-    struct Blip { float x, y; bool enemy; bool hostage = false; };   // radar: -1..1 relative, forward = up
+    struct Blip { float x, y; bool enemy; bool hostage = false, friendly = false; };   // radar: -1..1 relative, forward = up
     // target marks (0x3c1b0): a circle with four ticks per unit (radius = projected size / 3, 6..128 in 640x480),
     // grey for enemies, blue for ADV_FRIEND units (with TARGETF.DAT and a blue energy bar unless FRIENDUNSELECTIBLE);
     // the locked target gets TARGET.DAT and a yellow energy bar (0x3b67b)

@@ -52,7 +52,7 @@ void main(){
 const char* kFS = R"(#version 330 core
 in vec2 vUV; flat in float vLayer; in vec4 vColor; in vec3 vN; in vec3 vWorld; flat in float vMode; flat in float vCull;
 uniform sampler2DArray uTex; uniform vec3 uEye; uniform vec3 uSun; uniform vec2 uFog; uniform vec3 uFogColor; uniform float uLit;
-uniform float uScroll;
+uniform float uScroll; uniform float uLand; uniform float uSkyFog; uniform float uWater; uniform int uWaterN; uniform float uWaterL[32];
 out vec4 frag;
 void main(){
   int mode = int(vMode + 0.5);
@@ -60,11 +60,48 @@ void main(){
   if (vCull > 0.5 && dot(vN, uEye - vWorld) > 0.0) discard;
   vec4 c = vColor;
   if (vLayer >= 0.0) {
-    vec4 t = texture(uTex, vec3(vUV, vLayer));
+    vec2 uv = vUV; bool isWater = false;
+    if (uWater >= 0.0) for (int k = 0; k < uWaterN; k++) if (abs(vLayer - uWaterL[k]) < 0.5) isWater = true;
+    vec4 t = texture(uTex, vec3(uv, vLayer));
+    if (uLand > 0.5) {   // OpenAssault extra (Enhanced): landscape pages do not match at their borders (worse with HD): blur near the page edge
+      float e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+      float bw = 1.0 - smoothstep(0.0, 0.06, e);
+      if (bw > 0.0) t = mix(t, texture(uTex, vec3(uv, vLayer), 3.0), 0.9 * bw);
+    }
+    if (isWater) {   // OpenAssault extra (Enhanced gameplay and visuals): the water ripples
+      // a water page is shared with the bank (grass): only water-coloured texels (teal / blue / white-blue, not olive) ripple
+      float wa = smoothstep(0.35, 0.62, t.b / max(t.g, 0.02)) * smoothstep(0.98, 1.22, t.b / max(t.r, 0.02)); wa *= smoothstep(0.2, 0.45, abs(normalize(vN).z));   // water lies flat   // grey (road) and olive (grass) texels stay still
+      float dist = length(uEye - vWorld);
+      float g = 0.6 * sin(vWorld.x * 0.28 + vWorld.y * 0.17 + uWater * 1.0) + 0.5 * sin(-vWorld.x * 0.21 + vWorld.y * 0.33 - uWater * 0.8) + 0.4 * sin(vWorld.x * 0.12 - vWorld.y * 0.41 + uWater * 1.3);   // near ripples (crossing waves)
+      float gl = 0.6 * sin(vWorld.x * 0.07 + vWorld.y * 0.05 + uWater * 0.5) + 0.5 * sin(-vWorld.x * 0.06 + vWorld.y * 0.09 - uWater * 0.4) + 0.4 * sin(vWorld.x * 0.03 - vWorld.y * 0.11 + uWater * 0.6);   // long swell, stays visible far away
+      float gm = 0.6 * sin(vWorld.x * 0.19 + vWorld.y * 0.12 + uWater * 0.9) + 0.5 * sin(-vWorld.x * 0.14 + vWorld.y * 0.22 - uWater * 0.7);   // mid-size waves
+      float wn = 1.0 - smoothstep(40.0, 200.0, dist), wm = 1.0 - smoothstep(150.0, 800.0, dist), wl = 1.0 - smoothstep(500.0, 2500.0, dist);
+      float gf = 0.5 * sin(vWorld.x * 1.6 + vWorld.y * 0.9 + uWater * 2.2) + 0.5 * sin(-vWorld.x * 1.1 + vWorld.y * 1.9 - uWater * 1.8);   // fine ripples right below the helicopter
+      float wf = 1.0 - smoothstep(15.0, 70.0, dist);
+      t.rgb *= 1.0 + wa * 0.13 * wf * gf;
+      t.rgb *= 1.0 + wa * (-0.08 * wl + 0.16 * wn * g + 0.22 * wm * gm + 0.34 * wl * gl + 0.16 * wn * pow(max(g - 0.4, 0.0), 2.0));
+      // sky sheen at grazing angles: the far water reflects the sky in moving streaks
+      float graz = 1.0 - abs(normalize(uEye - vWorld).z);
+      float sheen = wa * pow(graz, 3.0) * clamp(0.55 + 0.9 * (0.5 * gm + 0.5 * gl) + 0.5 * wm * g, 0.0, 1.0);
+      t.rgb = mix(t.rgb, vec3(0.70, 0.80, 0.88), 0.45 * sheen);
+    }
     if (mode == 1 && t.a < 0.5) discard;
     c = vec4(t.rgb * vColor.rgb, 1.0);
-    // OpenAssault: energy barrier animation (Options > Detail): bright bands rising over the textured faces
-    if (uScroll >= 0.0) { float w = 0.5 + 0.5 * sin(vWorld.z * 1.6 - uScroll * 5.0); c.rgb *= 0.5 + 1.0 * w * w; }
+  }
+  else if (uWater >= 0.0 && uWaterN > 0) {   // untextured water pieces (river edges): same ripple, colour and flatness gated
+    float wa = smoothstep(0.35, 0.62, c.b / max(c.g, 0.02)) * smoothstep(0.98, 1.22, c.b / max(c.r, 0.02)) * smoothstep(0.7, 0.9, abs(normalize(vN).z));
+    float dist = length(uEye - vWorld);
+    float g = 0.6 * sin(vWorld.x * 0.28 + vWorld.y * 0.17 + uWater * 1.0) + 0.5 * sin(-vWorld.x * 0.21 + vWorld.y * 0.33 - uWater * 0.8);
+    float gf = 0.5 * sin(vWorld.x * 1.6 + vWorld.y * 0.9 + uWater * 2.2) + 0.5 * sin(-vWorld.x * 1.1 + vWorld.y * 1.9 - uWater * 1.8);
+    float gm = 0.6 * sin(vWorld.x * 0.19 + vWorld.y * 0.12 + uWater * 0.9) + 0.5 * sin(-vWorld.x * 0.14 + vWorld.y * 0.22 - uWater * 0.7);
+    c.rgb *= 1.0 + wa * (0.13 * (1.0 - smoothstep(15.0, 70.0, dist)) * gf + 0.16 * (1.0 - smoothstep(40.0, 200.0, dist)) * g + 0.22 * (1.0 - smoothstep(150.0, 800.0, dist)) * gm);
+  }
+  // OpenAssault extra (Enhanced gameplay and visuals): energy barriers - textured gates and the plain blue translucent walls -
+  // get bright bands rising over them and a slow pulse
+  if (uScroll >= 0.0) {
+    float w = 0.5 + 0.5 * sin(vWorld.z * 1.6 - uScroll * 5.0);
+    float pulse = 0.85 + 0.15 * sin(uScroll * 3.0 + vWorld.x * 0.2 + vWorld.y * 0.2);
+    c.rgb *= (0.5 + 1.0 * w * w) * pulse;
   }
   float d = length(vWorld - uEye);
   float f = clamp((d - uFog.x) / max(uFog.y - uFog.x, 1.0), 0.0, 1.0);
@@ -73,6 +110,9 @@ void main(){
   vec3 n = normalize(vN);
   float l = mix(1.0, 0.55 + 0.45 * abs(dot(n, uSun)), uLit);
   vec3 col = mix(c.rgb * l, uFogColor, f);
+  // OpenAssault extra (Enhanced gameplay and visuals): the sky's lower part turns into the fog colour towards the horizon,
+  // so landscape fogged out in the distance does not stand against the clear sky as a flat grey slab
+  if (uSkyFog > 0.5) { float h = clamp(1.0 - normalize(vWorld - uEye).z / 0.7, 0.0, 1.0); col = mix(col, uFogColor, h * sqrt(h)); }
   if (mode == 3) { frag = vec4(col * 0.5, 0.5); return; }
   frag = vec4(col, 1.0);
 })";
@@ -212,6 +252,11 @@ bool Renderer::init(std::string& err) {
     uEye_ = gl::GetUniformLocation(prog_, "uEye"); uSun_ = gl::GetUniformLocation(prog_, "uSun");
     uLit_ = gl::GetUniformLocation(prog_, "uLit");
     uScroll_ = gl::GetUniformLocation(prog_, "uScroll");
+    uLand_ = gl::GetUniformLocation(prog_, "uLand");
+    uSkyFog_ = gl::GetUniformLocation(prog_, "uSkyFog");
+    uWater_ = gl::GetUniformLocation(prog_, "uWater");
+    uWaterN_ = gl::GetUniformLocation(prog_, "uWaterN");
+    uWaterL_ = gl::GetUniformLocation(prog_, "uWaterL");
     uFog_ = gl::GetUniformLocation(prog_, "uFog"); uFogColor_ = gl::GetUniformLocation(prog_, "uFogColor"); uTex_ = gl::GetUniformLocation(prog_, "uTex");
     gl::GenVertexArrays(1, &vao_);
     gl::GenBuffers(1, &vbo_);
@@ -318,12 +363,35 @@ void Renderer::uploadTextures(const TextureLib& tex, const GameFS* fs, bool hdOn
     gl::TexImage3D(gl::TEXTURE_2D_ARRAY, 0, GLint(gl::RGBA8), size, size, std::max(texLayers_, 1), 0, gl::RGBA, gl::UNSIGNED_BYTE, nullptr);
     std::vector<uint8_t> rgba;
     int packed = 0;
+    layerTeal.assign(pages.size(), 0.f);
+    tealMask.assign(pages.size(), std::vector<uint8_t>());
     for (size_t i = 0; i < pages.size(); i++) {
         if (pages[i].width != 256 || pages[i].height != 256) continue;
         bool fromPack = false;
         if (hd) { hdPage(*hd, pages[i], size, rgba, fromPack); packed += fromPack; }
         else rgb565ToRgba(pages[i].rgb565, rgba, true);
         gl::TexSubImage3D(gl::TEXTURE_2D_ARRAY, 0, 0, 0, GLint(i), size, size, 1, gl::RGBA, gl::UNSIGNED_BYTE, rgba.data());
+        if (const char* dl = std::getenv("XA_DUMPLAYER")) {   // testing: XA_DUMPLAYER=65,75 writes those pages as layerNN.ppm (current folder)
+            for (const char* q = dl; *q;) { if (std::atoi(q) == int(i)) { char fn[32]; std::snprintf(fn, sizeof fn, "layer%zu.ppm", i); if (FILE* f = std::fopen(fn, "wb")) {
+                std::fprintf(f, "P6 %d %d 255 ", size, size); for (size_t k = 0; k < rgba.size(); k += 4) std::fwrite(&rgba[k], 1, 3, f); std::fclose(f); } }
+                while (*q && *q != ',') q++; if (*q) q++; }
+        }
+        {   // water-coloured texels (same test as the water shader): blue clearly above red, green not dark
+            size_t n = 0, tot = rgba.size() / 4;
+            for (size_t k = 0; k < tot; k++) { int rr = rgba[k * 4], gg = rgba[k * 4 + 1], bb = rgba[k * 4 + 2]; if (gg > 30 && bb * 10 > rr * 13 && bb * 2 > gg) n++; }
+            layerTeal[i] = tot ? float(n) / float(tot) : 0.f;
+            const int side = size;   // rgba is size x size
+            tealMask[i].assign(64 * 64, 0);
+            const int bs = side / 64;
+            for (int by = 0; by < 64; by++) for (int bx = 0; bx < 64; bx++) {
+                int c = 0;
+                for (int yy = 0; yy < bs; yy++) for (int xx = 0; xx < bs; xx++) {
+                    size_t k = size_t((by * bs + yy) * side + bx * bs + xx) * 4; int rr = rgba[k], gg = rgba[k + 1], bb = rgba[k + 2];
+                    if (gg > 30 && bb * 10 > rr * 13 && bb * 2 > gg) c++;
+                }
+                tealMask[i][size_t(by * 64 + bx)] = uint8_t(255 * c / (bs * bs));
+            }
+        }
     }
     if (hd) std::printf("HD textures: %d of %zu pages from HDTEX\n", packed, pages.size());
     gl::GenerateMipmap(gl::TEXTURE_2D_ARRAY);
@@ -550,6 +618,7 @@ void Renderer::submit(const Item& it, bool transparent) {
     if (!count) return;
     gl::UniformMatrix4fv(uModel_, 1, 0, it.xf.m);
     gl::Uniform1f(uScroll_, it.scroll);
+    gl::Uniform1f(uLand_, it.land);
     gl::UniformMatrix4fv(uParts_, kMaxParts, 0, partPool_[size_t(it.partOffset)].m);
     gl::DrawArrays(gl::TRIANGLES, transparent ? r.first + r.opaque + r.ground : r.first, count);
 }
@@ -559,6 +628,7 @@ void Renderer::submitGround(const Item& it) {
     if (!r.ground) return;
     gl::UniformMatrix4fv(uModel_, 1, 0, it.xf.m);
     gl::Uniform1f(uScroll_, it.scroll);
+    gl::Uniform1f(uLand_, it.land);
     gl::UniformMatrix4fv(uParts_, kMaxParts, 0, partPool_[size_t(it.partOffset)].m);
     gl::DrawArrays(gl::TRIANGLES, r.first + r.opaque, r.ground);
 }
@@ -608,6 +678,7 @@ void Renderer::addItem(int model, const ObjectType* t, Vec3 pos, float radius, c
         if (b == "STATIC_SHIELD" || b == "SHIELD_ENEMY" || nm.find("SHLD") != std::string::npos || nm.find("SHIELD") != std::string::npos)
             it.scroll = timeSec;
     }
+    if (seamBlend && t && t->behavior.compare(0, 6, "GROUND") == 0) it.land = 1;
     items_.push_back(it);
 }
 
@@ -637,6 +708,14 @@ void Renderer::draw(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, 
     gl::Uniform2f(uFog_, fogNear, fogFar);
     gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
     gl::Uniform1f(uLit_, 1.f);
+    gl::Uniform1f(uSkyFog_, 0.f);
+    {   // water layers (rippling water, Enhanced): uWater < 0 = off
+        float wl[32] = {}; int wn = 0;
+        for (int l : waterLayers) if (wn < 32) wl[wn++] = float(l);
+        gl::Uniform1f(uWater_, waterAnim && wn > 0 ? timeSec : -1.f);
+        gl::Uniform1i(uWaterN_, wn);
+        gl::Uniform1fv(uWaterL_, 32, wl);
+    }
     gl::BindVertexArray(vao_);
     Mat4 vp = proj * view;
     gl::UniformMatrix4fv(uVP_, 1, 0, vp.m);
@@ -665,10 +744,12 @@ void Renderer::draw(const Mat4& proj, const Mat4& view, Vec3 eye, int w, int h, 
         computePose(models[size_t(geo)], nullptr, pin, &partPool_[size_t(it.partOffset)], kMaxParts);
         gl::Uniform2f(uFog_, 1e8f, 2e8f);
         gl::Uniform1f(uLit_, 0.f);
+        gl::Uniform1f(uSkyFog_, skyHorizonFog ? 1.f : 0.f);
         gl::DepthMask(0);
         submit(it, false); submit(it, true);
         gl::DepthMask(1);
         gl::Uniform2f(uFog_, fogNear, fogFar);
+        gl::Uniform1f(uSkyFog_, 0.f);
     }
     gl::Uniform1f(uLit_, 1.f);
     partPool_.clear();
@@ -748,6 +829,8 @@ void Renderer::drawOverlay(const Mat4& proj, const Mat4& view, Vec3 eye, int w, 
     gl::Uniform2f(uFog_, fogNear, fogFar);
     gl::Uniform3f(uFogColor_, fogColor[0], fogColor[1], fogColor[2]);
     gl::Uniform1f(uLit_, 1.f);
+    gl::Uniform1f(uSkyFog_, 0.f);
+    gl::Uniform1f(uWater_, -1.f); gl::Uniform1f(uLand_, 0.f);
     gl::BindVertexArray(vao_);
     Mat4 vp = proj * view;
     gl::UniformMatrix4fv(uVP_, 1, 0, vp.m);

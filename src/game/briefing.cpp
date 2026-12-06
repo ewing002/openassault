@@ -85,7 +85,7 @@ void Briefing::skip() {
         std::istringstream ls(lines_[i]); std::string c, f;
         if ((ls >> c >> f) && (upper(c) == "HELIMOTION" || upper(c) == "HELISUBMOTION")) { std::vector<Vec3> a; auto p = loadHeliPath(f, &a); if (!p.empty()) { last = p; lastAng = a; } }
     }
-    if (last.size() >= 2) { heli_ = last; heliAng_ = lastAng; heliPose(float(last.size() - 1)); heliArrived = true; }
+    if (last.size() >= 2) { heli_ = last; heliAng_ = lastAng; skippedPath = last; heliPose(float(last.size() - 1)); heliArrived = true; }
     else if (last.size() == 1) { heliPos = last[0]; heliArrived = true; }
     pc_ = lines_.size();
     finish();

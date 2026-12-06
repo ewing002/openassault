@@ -46,6 +46,23 @@ bool Font::load(const GameFS& fs, const std::string& path) {
         std::string up = path;
         for (auto& ch : up) ch = char(std::toupper(static_cast<unsigned char>(ch)));
         if (cellW > 0 && (up.find("FONT") != std::string::npos || up.find("FNT") != std::string::npos)) addHungarian();
+        // HEADFONT.DAT: the original's 'n' cell is drawn like a 'p' (menu titles read "Ephapced", "játékmepet").
+        // The 'h' below the x-height is an 'n' with the font's own shading (a flipped 'u' put its drop shadow on top,
+        // which made the letter look lower), so the cell becomes the 'h' without its ascender.
+        if (cellW > 0 && up.find("HEADFONT") != std::string::npos) {
+            const int dst = 'n', src = 'h';
+            int at = texH;   // x-height top: first ink row of 'a'
+            for (int y = 0; y < texH && at == texH; y++)
+                for (int xx = 0; xx < cellW; xx++)
+                    if (rgba[(size_t(y) * texW + size_t('a' * cellW + xx)) * 4 + 3]) { at = y; break; }
+            if (at < texH)
+                for (int y = 0; y < texH; y++)
+                    for (int xx = 0; xx < cellW; xx++) {
+                        uint8_t* d = &rgba[(size_t(y) * texW + size_t(dst * cellW + xx)) * 4];
+                        if (y < at) { d[3] = 0; continue; }
+                        std::copy_n(&rgba[(size_t(y) * texW + size_t(src * cellW + xx)) * 4], 4, d);
+                    }
+        }
     }
     for (int c = 0; c < 256; c++) {
         x[c] = c * cellW;

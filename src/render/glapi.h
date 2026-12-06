@@ -43,7 +43,7 @@ typedef char GLchar; typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; t
  X(GLuint, CreateProgram) X(void, AttachShader, GLuint, GLuint) X(void, LinkProgram, GLuint) \
  X(void, GetProgramiv, GLuint, GLenum, GLint*) X(void, GetProgramInfoLog, GLuint, GLsizei, GLsizei*, GLchar*) \
  X(void, UseProgram, GLuint) X(GLint, GetUniformLocation, GLuint, const GLchar*) \
- X(void, Uniform1i, GLint, GLint) X(void, Uniform1f, GLint, GLfloat) X(void, Uniform2f, GLint, GLfloat, GLfloat) X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat) \
+ X(void, Uniform1i, GLint, GLint) X(void, Uniform1fv, GLint, GLsizei, const GLfloat*) X(void, Uniform1f, GLint, GLfloat) X(void, Uniform2f, GLint, GLfloat, GLfloat) X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat) \
  X(void, UniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat*)
 
 namespace gl {

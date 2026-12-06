@@ -76,6 +76,7 @@ private:
         float tgT = 0, tgBob = 200, tgRocket = 0, startZ = 0, tgVz = 0; int tgRocketT = 600, tgTransT = 200, tgNotTransT = 800; bool cloaked = false;
         float imC = 0; int imSmokeT = 50, imBeamT = 150, imBeamEndT = 300, imEndT = 400; bool beamOn = false;
         int mvState = 0, mvIdx = 0, mvDir = 1;   // MOVINGWALL / BLOCK (0x85854)
+        Vec3 collShift{};                        // how far the mover's collision has been moved from where it was built
         int spFlags = 0; float spSpeed = 0;
         float spFrame = 0, spFrameSpeed = 0;   // leg animation frame [0x94] (0..60) and DEF spider_frame_speed
         // SPIDER surface walking (0x77534): spUp = smoothed surface normal (its body's up), spUpT = target normal,

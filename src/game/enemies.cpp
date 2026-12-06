@@ -402,7 +402,9 @@ void EnemySystem::setActive(int wi, bool active) {
     Enemy& e = enemies_[size_t(byWorld_[size_t(wi)])];
     e.active = active;
     if (active && e.kind >= KMosquito && std::getenv("XA_DEBUG")) std::printf("activate ground AI %d kind %d\n", wi, int(e.kind));
-    if (e.kind == KMover && dot(e.pos - e.home, e.pos - e.home) > 0) coll_->moveOwner(wi, e.home - e.pos);
+    // (e.pos is still 0 before the first update, so home - pos used to push a door's collision to twice its position: L2 M6
+    // doors could be flown through; the shift is tracked instead)
+    if (e.kind == KMover && dot(e.collShift, e.collShift) > 0) { coll_->moveOwner(wi, e.collShift * -1.f); e.collShift = {}; }
     // behaviour state of the reverse engineered units starts over
     e.gs = 0; e.gNext = 0; e.gTimer = 0; e.gVel = {}; e.gWant = {}; e.collided = false; e.pathStarted = false; e.pathDone = false;
     e.hitLatched = false; e.gInactive = true; e.alertT = 0; e.waitT = 0; e.hitAct = false; e.mState = 0; e.mInit = false;
@@ -2148,6 +2150,7 @@ void EnemySystem::moverAI(Enemy& e, Vec3 player, float dt) {
     Vec3 delta = next - e.pos;
     if (dot(delta, delta) > 0) {
         coll_->moveOwner(e.wi, delta);
+        e.collShift = e.collShift + delta;
         e.pos = next;
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->pos = e.pos;
     }
@@ -2461,13 +2464,31 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         if (std::getenv("XA_DEBUG")) std::printf("shot %d interval %d burst %d/%d pause %d dmg %.0f\n", e.wi, e.interval, e.burst + 1, e.shootNumber, e.notShootT, e.shotDamage);
         if (e.shootNumber > 0 && ++e.burst >= e.shootNumber) { e.pauseLeft = float(e.notShootT); e.burst = 0; }
     }
-    for (Enemy& e : enemies_) if (!e.drive.empty() && e.driveInit) moveDriveChildren(e);
+    for (Enemy& e : enemies_) {
+        if (e.drive.empty()) continue;
+        const Combat::Target* tg = combat_->target(e.wi);
+        if (std::getenv("XA_DRIVEDBG")) std::printf("drive carrier %d target %d alive %d init %d\n", e.wi, tg ? (tg->isTarget ? 10 : 0) + (tg->active ? 1 : 0) + (tg->shielded ? 100 : 0) : -1, tg ? int(tg->alive) : -1, int(e.driveInit));
+        if (e.driveInit || (tg && !tg->alive)) moveDriveChildren(e);   // a carrier killed before it ever moved takes its turrets too
+    }
 }
 
 // CONNECT_TO_DRIVING: children follow the parent's drawn pose rigidly: M = T(pos) * R * R0^T * T(-pos0)
 void EnemySystem::moveDriveChildren(Enemy& p) {
     const Combat::Target* tg = combat_->target(p.wi);
-    if (tg && !tg->alive) return;                                   // a destroyed parent leaves its turrets where they are
+    if (tg && !tg->alive) {
+        // 0x70b12 / 0x70d45: every frame a child looks for an object of its parent TYP in the object list; once there is none
+        // (the carrier left the list at its death) the child is taken out of the list too, without a burst. The port removes
+        // the carrier at once, so its turrets go with it (they used to stay standing where the spider died).
+        // (Not done: with several carriers of one TYP the original re-links the child to the first one left.)
+        for (const Attach& a : p.drive) {
+            const Combat::Target* ct = combat_->target(a.wi);
+            if (ct && !ct->alive) continue;
+            combat_->removeQuietly(a.wi);
+            setActive(a.wi, false);
+            if (std::getenv("XA_DEBUG")) std::printf("drive child %d removed with its carrier %d\n", a.wi, p.wi);
+        }
+        return;
+    }
     Renderer::Instance* pin = renderer_->instanceForWorldObject(p.wi);
     if (!pin) return;
     Mat4 r0t = p.driveRestRot;                                      // rotation part transposed (rest rotation inverse)

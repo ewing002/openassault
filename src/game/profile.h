@@ -63,14 +63,16 @@ struct Settings {
     int viewRange = 2;                          // INIT.CFG DETAILSIGHT: 0 low .. 2 high
     int rumble = 2;                             // OpenAssault: controller rumble 0 off, 1 low, 2 high
     std::string language = "HU";                // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original
-    bool energyAnim = false;                    // OpenAssault: energy barriers shimmer (Options > Detail)
+    bool energyAnim = false;                    // OpenAssault: "Enhanced gameplay and visuals" (Options > Detail): energy barrier shimmer, hostages run to the heli
+    bool netTank = false;                       // OpenAssault: network free flight in the tank (else the helicopter)
+    bool enhBarrier = false, enhWater = false, enhHostages = false, enhSky = false, enhSeams = false;   // OpenAssault: what the Enhanced switch does (Options > Detail > Enhanced)
     bool hdTextures = true;                     // OpenAssault: HD texture pack (HDTEX) / 2x textures
     bool fullscreen = false;                    // OpenAssault: Options > Graphic Detail, Alt+Enter
     int windowW = 1280, windowH = 720;          // OpenAssault: window size (WINDOWSIZE=WxH)
     int fullW = 0, fullH = 0;                   // OpenAssault: fullscreen resolution, 0 = the desktop's (FULLSCREENSIZE=WxH)
     bool cheatMenu = false;                     // OpenAssault launcher: main menu CHEATS page (CHEATMENU)
     bool infHealth = false, infAmmo = false;    // CHEATS page: shield never drops (INFHEALTH), all weapons full (INFAMMO); only with cheatMenu
-    int viewDistance = 100;                     // OpenAssault: viewing distance multiplier in percent (50..300)
+    int viewDistance = 100;                     // OpenAssault: viewing distance multiplier in percent (50..500)
     int keys[CControlCount][2];
     int pad[CControlCount];
     int stick[SCount];

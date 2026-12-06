@@ -34,6 +34,14 @@ public:
     float surfaceBelow(Vec3 from, int kind, Vec3* normal) const;
     // Destroyed objects stop colliding.
     void setOwnerEnabled(int owner, bool enabled);
+    // triangles of the objects for which isOwner(world index) is true (solid and see-through ones): the water surfaces
+    template <class F> void collectOwned(F isOwner, std::vector<Tri>& out) const {
+        for (const Tri& t : tris_) if (isOwner(t.owner)) out.push_back(t);
+        for (const Tri& t : waterOnly_) if (isOwner(t.owner)) out.push_back(t);
+    }
+    int ownerFlags(int owner) const { return owner >= 0 && size_t(owner) < ownerDisabled_.size() ? ownerDisabled_[size_t(owner)] : -1; }   // testing (1 off, 2 scape-hidden)
+    size_t ownerTriCount(int owner) { return trisOf(owner).size(); }   // testing
+    bool ownerBounds(int owner, Vec3& lo, Vec3& hi) { bool any = false; for (uint32_t id : trisOf(owner)) for (const Vec3* q : {&tris_[id].a, &tris_[id].b, &tris_[id].c}) { if (!any) { lo = hi = *q; any = true; } lo = {std::min(lo.x, q->x), std::min(lo.y, q->y), std::min(lo.z, q->z)}; hi = {std::max(hi.x, q->x), std::max(hi.y, q->y), std::max(hi.z, q->z)}; } return any; }   // testing
     bool ownerEnabled(int owner) const { return owner < 0 || size_t(owner) >= ownerDisabled_.size() || !(ownerDisabled_[size_t(owner)] & 1); }
     // Landscape sets outside the current area (SCAPESWITCH): not solid for the player, but the original's ground
     // and object lists keep them (its queries check no set), so enemy movement sees them (includeHiddenScape).

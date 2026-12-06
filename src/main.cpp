@@ -1,4 +1,4 @@
-﻿// OpenAssault - native reimplementation of Blue Byte's Extreme Assault (1997).
+// OpenAssault - native reimplementation of Blue Byte's Extreme Assault (1997).
 // Milestone 1: loads original level data and renders it with OpenGL 3.3.
 #include <SDL.h>
 #include "core/fs.h"
@@ -26,6 +26,8 @@
 #include <array>
 #include <algorithm>
 #include <map>
+#include <tuple>
+#include <unordered_map>
 #include <filesystem>
 #include <functional>
 #include <cctype>
@@ -63,6 +65,7 @@ struct Options {
     int fire = 0;                // --fire 1|2|3: hold gun / rockets during --fly (testing)
     bool mute = false;
     std::string mission = "MISS_01.SCR";
+    std::string netMap;          // DATA\\NETWORK\\<name>: free flight on a network map (no missions, no network play)
     bool autoAim = false;
     bool cockpit = true;         // start in the cockpit view (like the original); --chase starts outside
     float crashShot = -1;        // testing: --crashshot s: screenshot s seconds after the first enemy starts falling
@@ -100,6 +103,7 @@ static bool parseArgs(int argc, char** argv, Options& o) {
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
         if (a == "--game") o.game = next();
         else if (a == "--level") o.level = std::atoi(next().c_str());
+        else if (a == "--net") o.netMap = next();
         else if (a == "--shot") o.shot = next();
         else if (a == "--hide") o.hide = next();
         else if (a == "--extract") o.extract = next();
@@ -230,7 +234,7 @@ static SDL_Event keyEvent(SDL_Keycode k) {      // controller -> keyboard for me
 
 // menu slider: 50..300 % in 25 % steps as a bar of 11 cells
 static std::string distanceBar(int pct) {
-    int n = std::clamp((pct - 50) / 25, 0, 10);
+    int n = std::clamp((pct - 50) / 45, 0, 10);   // 50..500%: ten steps
     return std::string(size_t(n + 1), '#') + std::string(size_t(10 - n), '.') + " " + std::to_string(pct) + "%";
 }
 
@@ -274,7 +278,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     if (pilotFont.tex < 0) fPilot = fDark;
     if (audio.ok() && opt.settings.music) audio.playMusic(musicTrack(fs, "TITEL"), true);
 
-    enum Page { Title, Main, Areas, Missions, Credits, Pilot, Confirm, Options, Sound, TopTen, Detail, Keys, Pad, Cheats, Levels, Logo, MPlayer } page =
+    enum Page { Title, Main, Areas, Missions, Credits, Pilot, Confirm, Options, Sound, TopTen, Detail, Keys, Pad, Cheats, Levels, Logo, MPlayer, Enhanced, NetMaps } page =
         titleShown ? Main : blueByte.tex >= 0 ? Logo : Title;
     float pageTime = 0;                              // seconds on the current start screen
     Page timedPage = page;
@@ -292,12 +296,17 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (fs.resolve(d)) { char n[16]; std::snprintf(n, sizeof n, "MISS_%02d.SCR", m); missions.push_back(n); missionNo.push_back(m); }
             }
         } else {
-            for (auto [l, m] : saves) if (l == lvl) { char n[16]; std::snprintf(n, sizeof n, "MISS_%02d.SCR", m); missions.push_back(n); missionNo.push_back(m); }
+            // saves in mission order: the sub-missions (5x, reached through LOADSUBMISSION) come after their main mission
+            std::vector<int> ms;
+            for (auto [l, m] : saves) if (l == lvl) ms.push_back(m);
+            std::sort(ms.begin(), ms.end()); ms.erase(std::unique(ms.begin(), ms.end()), ms.end());
+            for (int m : ms) { char n[16]; std::snprintf(n, sizeof n, "MISS_%02d.SCR", m); missions.push_back(n); missionNo.push_back(m); }
         }
     };
     struct Item { std::string label; int action; bool enabled = true; };
-    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AWinSize, AFullSize, AHdTex, AEnergyAnim, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, APad, AResetPad, AStickOn, ACheats, AInfHealth, AInfAmmo, AStick0 = 280, AKey0 = 300,
-           AArea0 = 100, AMission0 = 200, ALevels = 399, ALevel0 = 400 };
+    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AWinSize, AFullSize, AHdTex, AEnergyAnim, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, APad, AResetPad, AStickOn, ACheats, AInfHealth, AInfAmmo, AEnhanced, AEnhBarrier, AEnhWater, AEnhHostages, AEnhSky, AEnhSeams, ANetVehicle, AStick0 = 280, AKey0 = 300,
+           AArea0 = 100, AMission0 = 200, ALevels = 399, ALevel0 = 400, ANetMap0 = 420 };
+    static const char* kNetMaps[4] = {"ARCTIC", "CITY", "DUEL", "HIGHLAND"};   // DATA\\NETWORK\\<name>
     std::function<void()> confirmYes; Page confirmBack = Main; int confirmText = 53;
     // top ten (0xa1e58): a finished game enters its score; the name is typed in place
     std::vector<HiScore> top = profile::loadTop();
@@ -319,7 +328,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         std::vector<Item> v;
         if (page == Main) {
             v = {{gfx.get(1), ANew}, {gfx.get(2), ALoad}, {gfx.get(3), APilot}, {gfx.get(4), AOptions},
-                 {gfx.get(5), ATop}, {gfx.get(6), ANet, false}, {gfx.get(7), ACredits}, {gfx.get(8), AQuit}};
+                 {gfx.get(5), ATop}, {lang::tr("Network (free flight)"), ANet}, {gfx.get(7), ACredits}, {gfx.get(8), AQuit}};
             if (opt.settings.cheatMenu) v.insert(v.end() - 1, {lang::tr("Cheats"), ACheats});   // launcher: cheat menu on
         } else if (page == Areas) {
             bool any = false;
@@ -329,13 +338,22 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             }
             if (!any) v.push_back({gfx.get(194), ANone, false});
             v.push_back({gfx.get(16), ABack});
+        } else if (page == NetMaps) {                      // OpenAssault: network maps for free flight (no network play)
+            static const char* names[4] = {"Arctic", "City", "Duel", "Highland"};
+            v.push_back({lang::tr("Vehicle") + ": " + lang::tr(opt.settings.netTank ? "Tank" : "Helicopter"), ANetVehicle});
+            for (int k = 0; k < 4; k++) {
+                std::string d = std::string("DATA\\NETWORK\\") + kNetMaps[k];
+                v.push_back({lang::tr(names[k]), ANetMap0 + k, fs.resolve(d).has_value()});
+            }
+            v.push_back({gfx.get(16), ABack});
         } else if (page == Levels) {                       // TEMPORARY level chooser (Options > Level select): starts a level from its beginning
             for (int a = 1; a <= 6; a++) v.push_back({gfx.get(143 + a), ALevel0 + a});
             v.push_back({gfx.get(16), ABack});
         } else if (page == Missions) {
             for (size_t m = 0; m < missions.size(); m++) {
                 int n = missionNo[m];
-                std::string l = n <= 16 ? gfx.get(150 + n) : lang::tr("Mission") + " " + std::to_string(n);
+                // 1..16 are the named missions (GFX texts); 50..98 sub-missions; 99 the test mission
+                std::string l = n <= 16 ? gfx.get(150 + n) : n == 99 ? lang::tr("Test mission") : n >= 50 ? lang::tr("Sub-mission") + " " + std::to_string(n / 10) + "." + std::to_string(n % 10) : lang::tr("Mission") + " " + std::to_string(n);
                 v.push_back({l, AMission0 + int(m)});
             }
             v.push_back({gfx.get(16), ABack});
@@ -391,10 +409,21 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             v = {{trim(gfx.get(124)) + " " + gfx.get(127 + opt.settings.viewRange), AViewRange},
                  {lang::tr("View distance") + ": " + distanceBar(opt.settings.viewDistance), AViewDist},
                  {lang::tr("HD textures") + ": " + (!hdPack ? lang::tr("Not installed") : gfx.get(opt.settings.hdTextures ? 71 : 72)), AHdTex, hdPack},
-                 {lang::tr("Energy barrier animation") + ": " + gfx.get(opt.settings.energyAnim ? 71 : 72), AEnergyAnim},
+                 {lang::tr("Enhanced gameplay and visuals"), AEnhanced},
                  {lang::tr("Fullscreen") + ": " + gfx.get(opt.settings.fullscreen ? 71 : 72), AFullscreen},
                  {lang::tr("Window size") + ": " + std::to_string(opt.settings.windowW) + "x" + std::to_string(opt.settings.windowH), AWinSize},
                  {lang::tr("Fullscreen size") + ": " + (opt.settings.fullW > 0 ? std::to_string(opt.settings.fullW) + "x" + std::to_string(opt.settings.fullH) : lang::tr("Desktop")), AFullSize},
+                 {gfx.get(16), ABack}};
+        } else if (page == Enhanced) {                     // OpenAssault: what the Enhanced switch includes
+            auto on = [&](bool b) { return gfx.get(b ? 71 : 72); };
+            // the note row is disabled: shown in the dim style, never selectable
+            v = {{lang::tr("Experimental, not finished yet"), ABack, false},
+                 {lang::tr("Enhanced gameplay and visuals") + ": " + on(opt.settings.energyAnim), AEnergyAnim},
+                 {lang::tr("Energy barrier animation") + ": " + on(opt.settings.enhBarrier), AEnhBarrier, opt.settings.energyAnim},
+                 {lang::tr("Rippling water, not finished yet") + ": " + on(opt.settings.enhWater), AEnhWater, opt.settings.energyAnim},
+                 {lang::tr("Hostages run to the helicopter") + ": " + on(opt.settings.enhHostages), AEnhHostages, opt.settings.energyAnim},
+                 {lang::tr("Sky fades into the fog") + ": " + on(opt.settings.enhSky), AEnhSky, opt.settings.energyAnim},
+                 {lang::tr("Soften landscape texture seams") + ": " + on(opt.settings.enhSeams), AEnhSeams, opt.settings.energyAnim},
                  {gfx.get(16), ABack}};
         } else if (page == Sound) {
             auto trim = [](std::string s) { size_t a = s.find_first_not_of(' '); return a == std::string::npos ? s : s.substr(a); };
@@ -416,9 +445,11 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         case Levels: return lang::tr("Level select");
         case Sound: return gfx.get(86);
         case Detail: return gfx.get(123);
+        case Enhanced: return lang::tr("Enhanced gameplay and visuals");
         case Keys: return gfx.get(10);
         case Pad: return lang::tr("Controller setup");
         case Cheats: return lang::tr("Cheats");
+        case NetMaps: return lang::tr("Network maps");
         default: return std::string();
         }
     };
@@ -428,7 +459,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     };
     applyVolumes();
     auto newGameState = [&]() {
-        opt.level = 1; opt.mission = "MISS_01.SCR"; opt.carryScore = 0; opt.carryTicks = 0; opt.haveArms = false; opt.load = nullptr;
+        opt.netMap.clear(); opt.level = 1; opt.mission = "MISS_01.SCR"; opt.carryScore = 0; opt.carryTicks = 0; opt.haveArms = false; opt.load = nullptr;
     };
     // layout in the 640x480 picture: content panel x 130..620, y 20..465
     const float panelX0 = 140, panelX1 = 610;
@@ -486,6 +517,11 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             }
             if (a == AHdTex) { opt.settings.hdTextures = !opt.settings.hdTextures; profile::saveSettings(opt.settings); return; }
             if (a == AEnergyAnim) { opt.settings.energyAnim = !opt.settings.energyAnim; profile::saveSettings(opt.settings); return; }
+            if (a == ANetVehicle) { opt.settings.netTank = !opt.settings.netTank; profile::saveSettings(opt.settings); return; }
+            if (a >= AEnhBarrier && a <= AEnhSeams) {
+                bool& b = a == AEnhBarrier ? opt.settings.enhBarrier : a == AEnhWater ? opt.settings.enhWater : a == AEnhHostages ? opt.settings.enhHostages : a == AEnhSky ? opt.settings.enhSky : opt.settings.enhSeams;
+                b = !b; profile::saveSettings(opt.settings); return;
+            }
             if (a == ALanguage) {                     // OpenAssault: text language, the menu texts reload at once
                 auto v = lang::available();
                 auto it = std::find(v.begin(), v.end(), lang::code());
@@ -516,7 +552,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (opt.settings.fullscreen) applyVideo(win, opt.settings);
                 profile::saveSettings(opt.settings); return;
             }
-            if (a == AViewDist) { opt.settings.viewDistance = std::clamp(opt.settings.viewDistance + dir * 25, 50, 300); profile::saveSettings(opt.settings); return; }
+            if (a == AViewDist) { opt.settings.viewDistance = std::clamp(opt.settings.viewDistance + dir * 25, 50, 500); profile::saveSettings(opt.settings); return; }
             if (a == AViewRange) { opt.settings.viewRange = (opt.settings.viewRange + (dir > 0 ? 1 : 2)) % 3; profile::saveSettings(opt.settings); return; }
             if (a == AMusic) { opt.settings.music = !opt.settings.music; if (opt.settings.music) audio.playMusic(musicTrack(fs, "TITEL"), true); else audio.stopMusic(); }
             else if (a == AMusicVol) opt.settings.musicVolume = std::clamp(opt.settings.musicVolume + dir * 10, 0, 100);
@@ -552,6 +588,13 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 } else begin();
             }
             else if (a == ALevels) { page = Levels; sel = 0; }
+            else if (a == ANet) { page = NetMaps; sel = 0; }
+            else if (a == ANetVehicle) { opt.settings.netTank = !opt.settings.netTank; profile::saveSettings(opt.settings); }
+            else if (a >= ANetMap0 && a < ANetMap0 + 4) {          // free flight on a network map: no missions, no savegames
+                newGameState();
+                opt.difficulty = pilot; opt.netMap = kNetMaps[a - ANetMap0];
+                start = true;
+            }
             else if (a > ALevel0 && a <= ALevel0 + 6) {            // start the chosen level at its first mission with fresh equipment
                 newGameState();
                 opt.difficulty = pilot; opt.level = a - ALevel0; opt.mission = "MISS_01.SCR";
@@ -562,6 +605,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             else if (a == AOptions) { page = Options; sel = 0; }
             else if (a == ASound) { page = Sound; sel = 0; }
             else if (a == ADetail) { page = Detail; sel = 0; }
+            else if (a == AEnhanced) { page = Enhanced; sel = 0; }
             else if (a == AKeys) { page = Keys; sel = 0; capturing = -1; }
             else if (a == ACheats) { page = Cheats; sel = 0; }
             else if (a == AInfHealth) { opt.settings.infHealth = !opt.settings.infHealth; profile::saveSettings(opt.settings); }
@@ -578,8 +622,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             else if (a >= AKey0 && a < AKey0 + CControlCount) capturing = a - AKey0;
             else if (a >= AStick0 && a < AStick0 + SCount) capturingStick = a - AStick0;
             else if (a == AMusic || a == AMusicVol || a == ASfxVol || a == AViewRange || a == ABriefing) adjust(a, 1);
-            else if (a == AFullscreen || a == AHdTex || a == AEnergyAnim || a == ARumble || a == ALanguage || a == AWinSize || a == AFullSize) adjust(a, 1);
-            else if (a == AViewDist) adjust(a, opt.settings.viewDistance >= 300 ? -10 : 1);
+            else if (a == AFullscreen || a == AHdTex || a == AEnergyAnim || (a >= AEnhBarrier && a <= AEnhSeams) || a == ARumble || a == ALanguage || a == AWinSize || a == AFullSize) adjust(a, 1);
+            else if (a == AViewDist) adjust(a, opt.settings.viewDistance >= 500 ? -18 : 1);
             else if (a == ATop) { top = profile::loadTop(); page = TopTen; }
             else if (a == ACredits) page = Credits;
             else if (a == AQuit) quit = true;
@@ -589,6 +633,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 if (page == Missions) { page = Areas; sel = 0; }
                 else if (page == Levels) { page = Cheats; sel = 0; }
                 else if (page == Cheats) goMain(7);
+                else if (page == NetMaps) goMain(5);
+                else if (page == Enhanced) { page = Detail; sel = 3; }
                 else if (page == Sound || page == Detail || page == Keys || page == Pad) { sel = page == Detail ? 2 : page == Keys ? 3 : page == Pad ? 4 : 0; page = Options; }
                 else goMain(page == Options ? 3 : 1);
             }
@@ -870,7 +916,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
 enum { RunQuit = 0, RunMenu = 1, RunNextLevel = 2 };
 
 static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
-    char lv[32]; std::snprintf(lv, sizeof lv, "DATA\\LEVEL%02d", opt.level);
+    char lv[64]; std::snprintf(lv, sizeof lv, "DATA\\LEVEL%02d", opt.level);
+    if (!opt.netMap.empty()) std::snprintf(lv, sizeof lv, "DATA\\NETWORK\\%s", opt.netMap.c_str());   // free flight on a network map
     if (!fs.resolve(lv)) return fatal("Game data not found: %s", lv), RunQuit;
     int exitCode = RunQuit;
     TextureLib tex; ModelLib models; World world; TypeDB types; DefDB defs; SpriteLib sprites;
@@ -917,6 +964,40 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     { std::string h = opt.hide; for (auto& c : h) if (c == ',') c = ' '; std::istringstream is(h); std::string s; auto up = [](std::string x) { for (auto& c : x) c = char(std::toupper((unsigned char)c)); return x; };
       while (is >> s) { r.hiddenSets.insert(s); for (const auto& o : world.objects()) if (up(o.set) == up(s)) r.hiddenSets.insert(o.set); } }
 
+    // Network maps (free flight): a map file holds several landscape variants on top of each other (LEV11 highland,
+    // LEV12 arctic, LEV13 city...). Which sets belong to the map is the map's own SWITCH_START scape (applied like a
+    // mission's start scape); here only the river meshes (WATER, collision only, drawn grey) and the start markers stay hidden.
+    std::set<std::string> netHidden;             // network map sets kept hidden even when the scape lists them
+    std::set<std::string> netStartSets;          // the SWITCH_START scape's sets (upper case): where player 1 starts
+    if (!opt.netMap.empty()) {
+        auto upS = [](std::string x) { for (auto& ch : x) ch = char(std::toupper((unsigned char)ch)); return x; };
+        for (size_t ti = 0; const ObjectType* t = types.get(ti); ti++) if (t->name == "SWITCH_START") netStartSets.insert(t->scapeSets.begin(), t->scapeSets.end());
+        std::map<std::string, std::pair<int, int>> onlyColl;   // set -> (river mesh objects, all objects)
+        for (const auto& o : world.objects()) {
+            const ObjectType* ot = types.get(o.objClass); auto& c = onlyColl[o.set]; c.second++;
+            if (ot && ot->behavior == "WATER") c.first++;
+        }
+        for (const auto& [st, c] : onlyColl) if (c.first == c.second) {
+            netHidden.insert(st); r.hiddenSets.insert(st);
+            for (const auto& ws : world.sets) if (upS(ws) == upS(st)) { netHidden.insert(ws); r.hiddenSets.insert(ws); }   // the renderer keeps the WORLD.DIR spelling
+        }
+        // Sets of the other landscape variants that no scape of this map lists (e.g. ARCTIC carries the LEV11 highland
+        // trees and houses) are not managed by applyScape and would stay drawn, floating over this variant's ground.
+        if (!netStartSets.empty()) for (const auto& ws : world.sets)
+            if (!isTemplateSet(ws) && !netStartSets.count(upS(ws))) {
+                netHidden.insert(ws); r.hiddenSets.insert(ws);
+                if (std::getenv("XA_NETDBG")) std::printf("net hide set %s\n", ws.c_str());
+            }
+        for (size_t i = 0; i < world.objects().size(); i++) {   // network start markers (their model is a train, GZUG.3DI) are not drawn
+            const ObjectType* ot = types.get(world.objects()[i].objClass);
+            if (ot && ot->behavior.rfind("NET_START_PLAYER_", 0) == 0)
+                if (Renderer::Instance* in = r.instanceForWorldObject(int(i))) in->hidden = true;
+        }
+        if (std::getenv("XA_NETDBG")) for (size_t ti = 0; const ObjectType* t = types.get(ti); ti++) if (!t->scapeSets.empty()) {
+            std::printf("scape type %s (%s):", t->name.c_str(), t->behavior.c_str()); for (const auto& st : t->scapeSets) std::printf(" %s", st.c_str()); std::putchar(10); }
+        if (std::getenv("XA_NETDBG")) { std::printf("net start scape:"); for (const auto& st : netStartSets) std::printf(" %s", st.c_str()); std::putchar(10); }
+        std::printf("Network map %s: %zu start-scape sets\n", opt.netMap.c_str(), netStartSets.size());
+    }
     // Player helicopter = the placed object of type "ADV" (if the level has one).
     int playerWorld = -1;
     for (size_t i = 0; i < world.objects().size(); i++) {
@@ -947,6 +1028,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         if (!t) continue;
         if (t->behavior == "ADV_HELI" && heliTemplate < 0 && int(i) != playerWorld) heliTemplate = int(i);
         if (t->behavior == "ADV_TANK" && tankTemplate < 0 && int(i) != playerWorld) tankTemplate = int(i);
+        if (!opt.netMap.empty() && t->behavior == "NET_ADV_TANK_PLAYER_1" && tankTemplate < 0) tankTemplate = int(i);   // network maps: player 1's tank
         if (t->behavior == "TANK_BASE") tankBases.push_back(int(i));
         if (t->behavior == "HELI_BASE") heliBases.push_back(int(i));
     }
@@ -964,14 +1046,166 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     if (playerInst) {
         Uint64 t0 = SDL_GetPerformanceCounter();
         coll.build(world, models, types, r.unitScale, playerWorld);
+        if (!opt.netMap.empty() && !netStartSets.empty()) {   // network maps: objects shared by the landscape variants float or sink -> put them on the ground
+            auto upS = [](std::string x) { for (auto& ch : x) ch = char(std::toupper((unsigned char)ch)); return x; };
+            for (size_t i = 0; i < world.objects().size(); i++) if (!netStartSets.count(upS(world.objects()[i].set))) coll.setScapeHidden(int(i), true);
+            int moved = 0;
+            for (size_t i = 0; i < world.objects().size(); i++) {
+                const WorldObject& o = world.objects()[i]; const ObjectType* t = types.get(o.objClass);
+                if (!t || !netStartSets.count(upS(o.set))) continue;
+                const std::string& b = t->behavior;
+                if (b == "GROUND" || b == "SKY" || b == "WATER" || b == "GROUND_LAVA" || b == "GROUND_ONLY_TANK" || b == "GROUND_ONLY_HELI" || b == "NOTHING" ||
+                    b.rfind("ADV", 0) == 0 || b.rfind("NET_START_PLAYER_", 0) == 0 || b.rfind("NET_ADV", 0) == 0 || b.rfind("SCAPESWITCH", 0) == 0) continue;
+                Renderer::Instance* in = r.instanceForWorldObject(int(i));
+                if (!in) continue;
+                // first surface straight down (skipping the object itself): only the bare ground counts, a roof or bridge carries it
+                Vec3 a0 = in->pos + Vec3{0, 0, 30.f}, hp; int ow = -1; float gz = -1e9f; bool onGround = false;
+                for (int k = 0; k < 8 && coll.raycast(a0, in->pos + Vec3{0, 0, -400.f}, hp, ow); k++) {
+                    if (ow == int(i)) { a0 = hp + Vec3{0, 0, -0.05f}; continue; }
+                    if (hp.z > in->pos.z + 1.f && coll.isGround(ow)) { gz = hp.z; onGround = true; break; }   // sunk: ground above the base
+                    if (hp.z > in->pos.z + 1.f) { a0 = hp + Vec3{0, 0, -0.05f}; continue; }                      // something above it (e.g. its own roof part)
+                    gz = hp.z; onGround = coll.isGround(ow); break;
+                }
+                if (std::getenv("XA_NETDBG2")) { const ObjectType* ht = ow >= 0 ? types.get(world.objects()[size_t(ow)].objClass) : nullptr;
+                    std::printf("net probe %zu %s set %s z %.1f foot %.1f gz %.1f ground %d hit %d %s\n", i, t->name.c_str(), o.set.c_str(), in->pos.z,
+                                o.proto < models.models().size() ? float(models.models()[o.proto].bboxMin[2]) * r.unitScale : 0.f, gz, int(onGround), ow, ht ? ht->name.c_str() : "-"); }
+                if (!onGround || gz < -1e8f) continue;
+                const float bottom = o.proto < models.models().size() ? float(models.models()[o.proto].bboxMin[2]) * r.unitScale : 0.f;   // model foot below its origin
+                float dz = gz - (in->pos.z + bottom);
+                if (std::fabs(dz) < 2.f || std::fabs(dz) > 150.f) continue;
+                in->pos.z += dz; coll.moveOwner(int(i), {0, 0, dz}); moved++;
+                if (std::getenv("XA_NETDBG")) std::printf("net ground %zu %s dz %.1f\n", i, t->name.c_str(), dz);
+            }
+            std::printf("Network map: %d objects put on the ground\n", moved);
+        }
         std::printf("Collision: %zu triangles (%.0f ms)\n", coll.triangleCount(),
                     double(SDL_GetPerformanceCounter() - t0) * 1000.0 / double(SDL_GetPerformanceFrequency()));
+        if (const char* pd = std::getenv("XA_POLYDUMP")) {   // testing: XA_POLYDUMP=MODEL[,poly] prints polygons (vertices, uv, texture)
+            std::string mn = pd; int only = -1; if (size_t c = mn.find(','); c != std::string::npos) { only = std::atoi(mn.c_str() + c + 1); mn.resize(c); }
+            for (const auto& m : models.models()) if (m.name == mn) for (size_t pi = 0; pi < m.polys.size(); pi++) {
+                if (only >= 0 && int(pi) != only) continue;
+                const Polygon& pg = m.polys[pi]; std::printf("poly %zu kind %d tex %u n %zu:", pi, int(pg.kind), pg.texture, pg.idx.size());
+                for (size_t k = 0; k < pg.idx.size(); k++) std::printf(" [%d %d %d uv %u %u]", m.verts[pg.idx[k] * 3], m.verts[pg.idx[k] * 3 + 1], m.verts[pg.idx[k] * 3 + 2], k < pg.u.size() ? pg.u[k] : 0, k < pg.v.size() ? pg.v[k] : 0);
+                std::putchar(10);
+            }
+        }
+        if (!std::getenv("XA_NOWATER")) {   // water surfaces: the landscape pieces drawn where the WATER collision meshes lie (Enhanced gameplay: rippling water).
+            // A texture counts as water when most of its landscape polygons lie on such a mesh (same place, same height).
+            std::vector<CollisionWorld::Tri> wt;
+            coll.collectOwned([&](int o) { const ObjectType* ot = types.get(world.objects()[size_t(o)].objClass); return ot && ot->behavior == "WATER"; }, wt);
+            std::unordered_map<long long, std::vector<int>> wg; const float cs = 40.f;
+            auto cellOf = [&](float v) { return (long long)std::floor(v / cs); };
+            for (size_t k = 0; k < wt.size(); k++) {
+                const auto& q = wt[k];
+                for (long long cx = cellOf(std::min({q.a.x, q.b.x, q.c.x})); cx <= cellOf(std::max({q.a.x, q.b.x, q.c.x})); cx++)
+                    for (long long cy = cellOf(std::min({q.a.y, q.b.y, q.c.y})); cy <= cellOf(std::max({q.a.y, q.b.y, q.c.y})); cy++) wg[cx * 100003 + cy].push_back(int(k));
+            }
+            std::map<int, std::pair<int, int>> lay;   // texture layer -> (polygons on water, all polygons)
+            const bool dbg2 = std::getenv("XA_WATERDBG2") != nullptr; std::map<int, std::tuple<int, float, float, std::string>> zl;
+            std::map<int, int> tealPieces;             // texture layer -> landscape pieces with a water-coloured tile
+            std::vector<int> strong;                   // layers of models that are water by name alone
+            std::map<int, std::pair<int, int>> named; // texture layer -> (polygons of sea/river-named models, all polygons)
+            auto waterName = [](const std::string& n) {
+                static const char* pre[] = {"MEER", "ICESEE", "WASSER", "RIVER", "SEE0"};
+                for (const char* p : pre) if (n.compare(0, std::strlen(p), p) == 0) return true;
+                return false; };
+            for (const auto& o : world.objects()) {
+                const ObjectType* ot = types.get(o.objClass);
+                if (!ot || ot->behavior != "GROUND" || o.proto >= models.models().size()) continue;
+                int mi = int(o.proto); if (!models.models()[size_t(mi)].lods.empty()) mi = models.models()[size_t(mi)].lods[0];
+                if (mi < 0 || size_t(mi) >= models.models().size()) continue;
+                if (models.models()[size_t(mi)].aliasOf >= 0) mi = models.models()[size_t(mi)].aliasOf;
+                if (mi < 0 || size_t(mi) >= models.models().size()) continue;
+                const Model& gm = models.models()[size_t(mi)];
+                const bool isBridge = models.models()[size_t(o.proto)].name.compare(0, 6, "BRUGGE") == 0;   // bridges lie on the water mesh but are not water
+                const bool wn = waterName(models.models()[size_t(o.proto)].name) || waterName(gm.name);
+                // L2 sea (M10): flat pieces of CANYON7.034 at the lowest level; their texture layers are shared with a few other pieces at the same level
+                if (models.models()[size_t(o.proto)].name.compare(0, 11, "CANYON7.034") == 0)
+                    for (const Polygon& pg : gm.polys) if (pg.kind == Polygon::Textured && std::find(strong.begin(), strong.end(), int(pg.texture)) == strong.end()) strong.push_back(int(pg.texture));
+                const Mat4 xf = Mat4::translate({o.pos[0] * r.unitScale, o.pos[1] * r.unitScale, o.pos[2] * r.unitScale}) * worldObjectRotation(o.angle);
+                for (const Polygon& pg : gm.polys) {
+                    if (pg.idx.size() < 3) continue;
+                    Vec3 c{0, 0, 0};
+                    for (auto vi : pg.idx) c = c + xf.transformPoint({gm.verts[vi * 3] * r.unitScale, gm.verts[vi * 3 + 1] * r.unitScale, gm.verts[vi * 3 + 2] * r.unitScale});
+                    c = c * (1.f / float(pg.idx.size()));
+                    if (pg.kind != Polygon::Textured) {      // untextured pieces lying on a water mesh (debug tally)
+                        if (wt.empty() || !std::getenv("XA_WATERDBG")) continue;
+                        auto it = wg.find(cellOf(c.x) * 100003 + cellOf(c.y));
+                        if (it == wg.end()) continue;
+                        for (int k : it->second) {
+                            const auto& q = wt[size_t(k)];
+                            if (std::fabs(c.z - (q.a.z + q.b.z + q.c.z) / 3.f) > 6.f) continue;
+                            auto side = [](Vec3 p0, Vec3 p1, Vec3 p2) { return (p0.x - p2.x) * (p1.y - p2.y) - (p1.x - p2.x) * (p0.y - p2.y); };
+                            float d1 = side(c, q.a, q.b), d2 = side(c, q.b, q.c), d3 = side(c, q.c, q.a);
+                            if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) {
+                                static std::map<std::tuple<int, int, int>, int> tally; int& n = tally[{int(pg.kind), int(pg.drawType), int(pg.color)}];
+                                if (n++ == 0) std::printf("untextured on water: kind %d drawType %d color %04x model %s\n", int(pg.kind), int(pg.drawType), int(pg.color), models.models()[size_t(o.proto)].name.c_str());
+                                break; }
+                        }
+                        continue;
+                    }
+                    auto& nc = named[int(pg.texture)]; nc.second++; if (wn) nc.first++;
+                    if (!wt.empty() && pg.u.size() == pg.idx.size()) {   // landscape pieces whose own texture tile is water-coloured
+                        float tu = 0, tv = 0; for (size_t q = 0; q < pg.idx.size(); q++) { tu += pg.u[q] / 32768.f; tv += pg.v[q] / 32768.f; }
+                        if (r.tealAt(int(pg.texture), tu / float(pg.idx.size()), tv / float(pg.idx.size())) >= 0.35f && !isBridge) tealPieces[int(pg.texture)]++;
+                    }
+                    if (dbg2) {   // debug: per layer polygon count, lowest and highest centroid z, model names
+                        auto& e = zl[int(pg.texture)];
+                        if (std::get<0>(e)++ == 0) { std::get<1>(e) = c.z; std::get<2>(e) = c.z; }
+                        std::get<1>(e) = std::min(std::get<1>(e), c.z); std::get<2>(e) = std::max(std::get<2>(e), c.z);
+                        if (std::get<3>(e).size() < 90 && std::get<3>(e).find(models.models()[size_t(o.proto)].name) == std::string::npos) std::get<3>(e) += models.models()[size_t(o.proto)].name + ",";
+                    }
+                    if (wt.empty() || isBridge) continue;
+                    auto& cnt = lay[int(pg.texture)]; cnt.second++;
+                    auto it = wg.find(cellOf(c.x) * 100003 + cellOf(c.y));
+                    if (it == wg.end()) continue;
+                    for (int k : it->second) {
+                        const auto& q = wt[size_t(k)];
+                        if (std::fabs(c.z - (q.a.z + q.b.z + q.c.z) / 3.f) > 6.f) continue;
+                        auto side = [](Vec3 p0, Vec3 p1, Vec3 p2) { return (p0.x - p2.x) * (p1.y - p2.y) - (p1.x - p2.x) * (p0.y - p2.y); };
+                        float d1 = side(c, q.a, q.b), d2 = side(c, q.b, q.c), d3 = side(c, q.c, q.a);
+                        if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) { cnt.first++; break; }
+                    }
+                }
+            }
+            if (dbg2) for (const auto& m : models.models()) { int n2 = 0, np = 0; for (const Polygon& pg : m.polys) if (pg.kind == Polygon::Textured) { np++; if (pg.texture == 2 || pg.texture == 25) n2++; } if (n2) std::printf("tex2/25 in model %s: %d of %d polys\n", m.name.c_str(), n2, np); }
+            for (auto& [l, v] : zl) std::printf("zl L%d n%d z%.0f..%.0f %s\n", l, std::get<0>(v), std::get<1>(v), std::get<2>(v), std::get<3>(v).c_str());
+            if (opt.level == 1) for (int l : {64, 65, 75, 76}) if (std::find(r.waterLayers.begin(), r.waterLayers.end(), l) == r.waterLayers.end()) r.waterLayers.push_back(l);   // L1 river (NEWON2T.083 poly 7): the water meshes cover only parts of it
+            for (int l : strong) if (named[l].second <= 30) r.waterLayers.push_back(l);   // only layers used by few pieces (the sea), not the shared rock textures
+            for (const auto& [l, cnt] : lay) if (cnt.first >= 1 && r.waterLayers.size() < 32)   // any layer with a piece on the water: the shader only ripples its water-coloured texels
+                r.waterLayers.push_back(l);
+            for (const auto& [l, cnt] : named) if (cnt.first >= 1 && cnt.first * 2 >= cnt.second && r.waterLayers.size() < 32 &&
+                std::find(r.waterLayers.begin(), r.waterLayers.end(), l) == r.waterLayers.end()) r.waterLayers.push_back(l);
+            if (std::getenv("XA_WATERDBG")) { std::printf("teal pieces:"); for (const auto& [l, n] : tealPieces) std::printf(" %d x%d", l, n); std::putchar(10); }
+            // (tealPieces is only a debug tally: a colour-only choice picked far too many pages)
+            if (const char* wf = std::getenv("XA_WATERFORCE")) for (const char* q = wf; *q;) { r.waterLayers.push_back(std::atoi(q)); while (*q && *q != ',') q++; if (*q) q++; }   // testing
+            if (std::getenv("XA_DEBUG") || std::getenv("XA_WATERDBG")) {
+                if (const char* q = std::getenv("XA_WATERQ")) { int l = std::atoi(q); std::printf("layer %d: teal %.3f, ground polys %d\n", l, l >= 0 && size_t(l) < r.layerTeal.size() ? r.layerTeal[size_t(l)] : -1.f, named.count(l) ? named[l].second : -1); }
+                std::printf("water: %zu surface triangles, texture layers:", wt.size());
+                for (int l : r.waterLayers) std::printf(" %d (%d of %d; named %d of %d)", l, lay[l].first, lay[l].second, named[l].first, named[l].second);
+                std::printf("\n  candidates:");
+                for (const auto& [l, cnt] : lay) if (cnt.first >= 1) std::printf(" %d (%d of %d)", l, cnt.first, cnt.second);
+                std::printf("\n");
+            }
+        }
         const WorldObject& po = world.objects()[size_t(playerWorld)];
         configureVehicle(heli);
         heli.pos = playerInst->pos;
         heli.yaw = -po.angle[4] * 6.2831853f / 4096.f;                    // placement angles turn clockwise
         float g = coll.groundBelow(heli.pos + Vec3{0, 0, 5});
         if (g > -1e8f) heli.pos.z = g + heli.clearance;
+        if (!opt.netMap.empty()) {   // free flight: start where network player 1 starts
+            for (size_t i = 0; i < world.objects().size(); i++) {
+                const WorldObject& so = world.objects()[i]; const ObjectType* st = types.get(so.objClass);
+                std::string su = so.set; for (auto& ch : su) ch = char(std::toupper((unsigned char)ch));
+                if (!st || st->behavior != "NET_START_PLAYER_1" || (!netStartSets.empty() && !netStartSets.count(su))) continue;
+                heli.pos = {so.pos[0] * r.unitScale, so.pos[1] * r.unitScale, so.pos[2] * r.unitScale};
+                heli.yaw = -so.angle[4] * 6.2831853f / 4096.f;
+                heli.pos.z += heli.clearance + 6.f;   // the start objects stand on the ground
+                std::printf("Network start %zu at %.0f %.0f %.0f\n", i, heli.pos.x, heli.pos.y, heli.pos.z);
+                break;
+            }
+        }
     }
 
     Combat combat;
@@ -1112,6 +1346,9 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         for (size_t k = 0; k + 2 < gm.verts.size(); k += 3)
             v.push_back(xf.transformPoint({gm.verts[k] * r.unitScale, gm.verts[k + 1] * r.unitScale, gm.verts[k + 2] * r.unitScale}));
         for (size_t k = 2; k < v.size(); k++) { g.tri.push_back(v[0]); g.tri.push_back(v[k - 1]); g.tri.push_back(v[k]); }
+        if (std::getenv("XA_GATEDBG") && g.tri.size() >= 3) { Vec3 n = normalize(cross(g.tri[1] - g.tri[0], g.tri[2] - g.tri[0])); Vec3 lo = g.tri[0], hi = g.tri[0];
+            for (const Vec3& q : g.tri) { lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)}; hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)}; }
+            std::printf("gate %d %s normal %.2f %.2f %.2f box %.0f..%.0f %.0f..%.0f %.0f..%.0f\n", g.wi, t->name.c_str(), n.x, n.y, n.z, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z); }
         gates.push_back(g);
         noCollide[i] = 1;
         coll.setOwnerEnabled(int(i), false);
@@ -1119,6 +1356,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     }
     float ceilingZ = 1e9f;
     std::string currentScape;
+    bool settlePending = true;                   // once per mission start / load: barriers whose trigger is already destroyed are gone at once
     int viewRange = opt.settings.viewRange;            // 0 low, 1 medium, 2 high (INIT.CFG DETAILSIGHT)
     auto applyScape = [&](int typeIndex) {
         const ObjectType* t = types.get(size_t(typeIndex));
@@ -1135,7 +1373,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             bool vis = on.count(u) > 0;
             // collision-only meshes (*COL.3DW, e.g. RIVERCOL) are listed too: solid, but never drawn
             const bool colOnly = u.find("COL.3DW") != std::string::npos;
-            if (!done.count(sn)) { done.insert(sn); if (vis && !colOnly) r.hiddenSets.erase(sn); else r.hiddenSets.insert(sn); }
+            if (!done.count(sn)) { done.insert(sn); if (vis && !colOnly && !netHidden.count(sn)) r.hiddenSets.erase(sn); else r.hiddenSets.insert(sn); }
             if (noCollide[i] || combat.isPickupObject(int(i))) continue;
             const Combat::Target* tg = combat.target(int(i));
             coll.setOwnerEnabled(int(i), !(tg && tg->isTarget && !tg->alive));
@@ -1198,6 +1436,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     auto applyMission = [&](std::string name, bool restart) {
         if (!mission.load(fs, lv, name, opt.difficulty)) { std::printf("Mission %s not found\n", name.c_str()); return false; }
         for (auto& g : gates) g.armed = false;                // the destroyed-TYP gates re-arm per mission
+        settlePending = true;
         for (int v = 0; v < 3; v++) for (int k = 0; k < 4; k++) if (mission.scaleSpeed[v][k] > 0) speedScale[v][k] = mission.scaleSpeed[v][k];
         std::set<std::string> want(mission.enemySets.begin(), mission.enemySets.end());
         const auto& objs = world.objects();
@@ -1377,6 +1616,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             heli.pos = sv.heliPos; heli.yaw = sv.heliYaw; heli.vel = {};
             missionStartPos = heli.pos; missionStartYaw = heli.yaw;
             if (!sv.scape.empty()) applyScapeByName(sv.scape);
+            settlePending = true;   // the saved barrier states are checked against their triggers again
         }
         if (shieldDown.size() != world.objects().size()) shieldDown.resize(world.objects().size(), 0);
         for (size_t i = 0; i < world.objects().size(); i++)
@@ -1438,11 +1678,13 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         int cls = typeIndexByName(typ);
         if (cls < 0) return true;
         const std::set<int>& cset = classesOf(cls);
+        bool inInactive = false, inActive = false;   // objects of the TYP in sets of other missions / of this mission
         for (size_t i = 0; i < world.objects().size(); i++) {
             const WorldObject& o = world.objects()[i];
             if (!cset.count(int(o.objClass)) || isTemplateSet(o.set)) continue;
             std::string set = upperS(o.set);
-            if (enemySets.count(set) && !activeSets.count(set)) continue;
+            if (enemySets.count(set) && !activeSets.count(set)) { inInactive = true; continue; }
+            inActive = true;
             const ObjectType* et = types.get(o.objClass);
             int kind = et && !et->whenDestroyed.empty() ? et->whenDestroyed.back().kind : -1;
             if (i < shieldDown.size() && shieldDown[i] == 1 && kind != 4) continue;      // removed
@@ -1451,7 +1693,9 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (combat.pickupTaken(int(i))) continue;                                        // collected extras / hostages
             return false;
         }
-        return true;
+        // a TYP that only another mission places (L1 MISS_55: SHIELD of the end cave waits for t-gener-56-1 of MISS_56) has not
+        // been destroyed, it is not there yet: the barrier must not drop (the save then kept it gone in MISS_56)
+        return inActive || !inInactive;
     };
     enemies.typePresent = [&](const std::string& typ) { return !typeGone(typ); };   // ACTIVATION_WHEN_DESTROYED (0x59d1c)
     Briefing briefing;
@@ -1678,7 +1922,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         }
         return false;
     };
-    int forceVehicle = 0;                       // cheat: 1 helicopter, 2 tank
+    int forceVehicle = (!opt.netMap.empty() && (opt.settings.netTank || std::getenv("XA_NETTANK"))) ? 2 : 0;   // cheat: 1 helicopter, 2 tank (network free flight: the chosen vehicle)
     float scripted = opt.flySeconds;           // --fly: run the simulation with fixed input first
     float titleTimer = 0;
     bool askQuit = false;                        // Esc in a menu-started game: TERMINATE MISSION? (Y/N)
@@ -1717,7 +1961,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (pressed(CChangeWeapon, e)) { for (int q = 1; q <= 3; q++) { int nw = (combat.arms.sel + q) % 3; if (nw < 2 || combat.arms.weapon3) { combat.selectWeapon(nw); break; } } }
             if (e.type == SDL_MOUSEWHEEL && flying) { int d = e.wheel.y > 0 ? 2 : 1; for (int q = 0; q < 3; q++) { int nw = (combat.arms.sel + d * (q + 1)) % 3; if (nw < 2 || combat.arms.weapon3) { combat.selectWeapon(nw); break; } } }
             if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_F7 || e.key.keysym.sym == SDLK_F8) && playerInst) {   // viewing distance -/+
-                opt.settings.viewDistance = std::clamp(opt.settings.viewDistance + (e.key.keysym.sym == SDLK_F8 ? 25 : -25), 50, 300); profile::saveSettings(opt.settings);
+                opt.settings.viewDistance = std::clamp(opt.settings.viewDistance + (e.key.keysym.sym == SDLK_F8 ? 25 : -25), 50, 500); profile::saveSettings(opt.settings);
                 std::string sc = currentScape; currentScape.clear(); if (!sc.empty()) applyScapeByName(sc);
                 pickupMsg = {"VIEW DISTANCE " + std::to_string(opt.settings.viewDistance) + "%", 2.f, false};
             }
@@ -1788,11 +2032,45 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (!b && (wasBriefing || currentMusic.empty()) && !mission.music.empty() && deathTimer <= 0) playMusic(mission.music, true);
             wasBriefing = b;
         }
+        if (std::getenv("XA_SKIPBRIEF") && briefing.active()) briefing.skip();   // testing: skip the briefing like the Space key
         if (briefing.heliArrived) {                 // HELIMOTION finished (or skipped): continue from its end point
             briefing.heliArrived = false;
             heli.pos = briefing.heliPos; heli.yaw = briefing.heliYaw; heli.vel = {}; heli.landed = false;
             missionStartPos = heli.pos; missionStartYaw = heli.yaw;
+            // a skipped briefing still flew its helicopter path: the scape gates on it fire in order (L1 MISS_56: the cave
+            // landscape switches on at the gates; skipping left the level undrawn, white void)
+            if (!std::getenv("XA_NOSKIPGATES"))   // testing: the old behaviour
+                for (size_t k = 0; k + 1 < briefing.skippedPath.size(); k++) checkGates(briefing.skippedPath[k], briefing.skippedPath[k + 1]);
+            briefing.skippedPath.clear();
             lastGatePos = {1e9f, 0, 0};             // a placement is not a flight: it must not fire the switch gates it jumps over
+        }
+        combat.hostagesRun = opt.settings.energyAnim && opt.settings.enhHostages;   // OpenAssault extra: hostages run to the landed helicopter
+        if (settlePending && playerInst) {          // a barrier whose trigger TYP is already destroyed (shot in the previous mission,
+            settlePending = false;                  // or a save) is gone from the start, not flickering out after the briefing
+            if (shieldDown.size() != world.objects().size()) shieldDown.assign(world.objects().size(), 0);
+            if (eventStage.size() != world.objects().size()) eventStage.assign(world.objects().size(), 0);
+            for (size_t i = 0; i < world.objects().size(); i++) {
+                const ObjectType* st = types.get(world.objects()[i].objClass);
+                if (std::getenv("XA_SETTLEDBG") && st && !st->whenDestroyed.empty()) std::printf("settle? %zu %s sd %d n %zu gone %d\n", i, st->name.c_str(), int(shieldDown[i]), st->whenDestroyed.size(), int(typeGone(st->whenDestroyed[0].trigger)));
+                if (!st || st->whenDestroyed.size() != 1 || shieldDown[i] > 1 || isTemplateSet(world.objects()[i].set)) continue;
+                const std::string set = upperS(world.objects()[i].set);
+                if (enemySets.count(set) && !activeSets.count(set)) continue;
+                const auto& ev = st->whenDestroyed[0];
+                if (ev.kind != 0 && ev.kind != 3) continue;
+                if (shieldDown[i] == 1) {           // dropped in an earlier run although its trigger TYP is still alive (old saves): back up
+                    if (typeGone(ev.trigger)) continue;
+                    shieldDown[i] = 0; eventStage[i] = 0;
+                    coll.setOwnerEnabled(int(i), true); combat.setActive(int(i), true); enemies.setActive(int(i), true);
+                    if (Renderer::Instance* in = r.instanceForWorldObject(int(i))) in->hidden = false;
+                    if (std::getenv("XA_DEBUG")) std::printf("settle: %zu (%s) restored (%s still alive)\n", i, st->name.c_str(), ev.trigger.c_str());
+                    continue;
+                }
+                if (!typeGone(ev.trigger)) continue;
+                shieldDown[i] = 1; eventStage[i] = 1;
+                coll.setOwnerEnabled(int(i), false); combat.setActive(int(i), false); enemies.setActive(int(i), false);
+                if (Renderer::Instance* in = r.instanceForWorldObject(int(i))) in->hidden = true;
+                if (std::getenv("XA_DEBUG")) std::printf("settle: %zu (%s) already gone (%s destroyed)\n", i, st->name.c_str(), ev.trigger.c_str());
+            }
         }
         if (playerInst) { checkGates(lastGatePos, heli.pos); lastGatePos = heli.pos; }
         bool fastForward = false;
@@ -2218,6 +2496,10 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                                             o.proto < models.models().size() ? models.models()[o.proto].name.c_str() : "?", hp.x, hp.y, hp.z, std::sqrt(dot(hp - heli.pos, hp - heli.pos)));
                                 a0 = hp + dir * 0.05f;
                             }
+                            if (const char* pw = std::getenv("XA_PICKWI")) if (Renderer::Instance* pi = r.instanceForWorldObject(std::atoi(pw)))   // testing: state of one instance
+                                { std::printf("pickwi %s: coll flags %d tris %zu\n", pw, coll.ownerFlags(std::atoi(pw)), coll.ownerTriCount(std::atoi(pw)));
+                                { Vec3 lo, hi; if (coll.ownerBounds(std::atoi(pw), lo, hi)) std::printf("pickwi %s: coll box %.1f %.1f %.1f .. %.1f %.1f %.1f\n", pw, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z); }
+std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1f radius %.1f\n", pw, models.models()[size_t(pi->model)].name.c_str(), pi->set.c_str(), int(pi->hidden), int(r.hiddenSets.count(pi->set)), pi->pos.x * 1000, pi->pos.y * 1000, pi->pos.z * 1000, pi->radius * 1000); }
                             // render-side: every drawn polygon on the aim line (XA_PICK=dz tilts the ray up/down)
                             Vec3 rd = normalize(dir + Vec3{0, 0, float(std::atof(std::getenv("XA_PICK"))) - 1.f});
                             struct Hit { float t; std::string s; };
@@ -2248,8 +2530,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         }
                     }
                     if (static const char* kl = std::getenv("XA_KILL"); kl && !briefing.active() && !endScreen) {   // testing: XA_KILL=wi,wi,... destroys those objects once
-                        static bool done = false;
-                        if (!done) { done = true; std::string rest = kl; size_t p = 0;
+                        static bool done = false; static float waited = 0; waited += step;   // XA_KILLDELAY=<s>: kill later (targets wake up first)
+                        if (!done && waited >= float(std::atof(std::getenv("XA_KILLDELAY") ? std::getenv("XA_KILLDELAY") : "0"))) { done = true; std::string rest = kl; size_t p = 0;
                             while (p < rest.size()) { int wi = std::atoi(rest.c_str() + p); Renderer::Instance* in = r.instanceForWorldObject(wi); combat.kill(wi, in ? in->pos : heli.pos);
                                 size_t q = rest.find(',', p); if (q == std::string::npos) break; p = q + 1; } }
                     }
@@ -2611,7 +2893,10 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 k++;
             }
         }
-        r.barrierAnim = opt.settings.energyAnim;
+        r.barrierAnim = opt.settings.energyAnim && opt.settings.enhBarrier;   // OpenAssault extra (not in the original): energy barrier shimmer
+        r.skyHorizonFog = opt.settings.energyAnim && opt.settings.enhSky;   // and the sky fading into the fog at the horizon
+        r.waterAnim = opt.settings.energyAnim && opt.settings.enhWater;
+        r.seamBlend = opt.settings.energyAnim && opt.settings.enhSeams;   // and softened landscape page borders   // and rippling water
         r.draw(proj, view, camPos, w, h, t, &extras, &combat.sprites);
         if (inside) r.drawOverlay(projCockpit, view, camPos, w, h, t, {{cockpitModel, typeIndexByName("ADV_COCKPIT"), heli.pos, heli.rotation()}});
         audio.setListener(camPos, {view.m[0], view.m[4], view.m[8]});
@@ -2765,6 +3050,9 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 std::vector<Vec3> fr; std::vector<int> fid; enemies.friends(fr, fid);
                 for (size_t i = 0; i < fr.size(); i++) {
                     Vec3 d = fr[i] - heli.pos; float sx, sy;
+                    { float rx = dot(d, right2) / radarRange, ry = dot(d, fwd2) / radarRange, l = std::sqrt(rx * rx + ry * ry);
+                      if (l > 1.f) { rx /= l; ry /= l; }
+                      hs.radar.push_back({rx, ry, false, false, true}); }
                     if (dot(d, d) < 700.f * 700.f && project(fr[i], sx, sy))
                         hs.marks.push_back({sx, sy, false, markRadius(fr[i], fid[i], sx, sy), Hud::MFriend, energyOf(fid[i])});
                 }
@@ -3171,7 +3459,7 @@ int main(int argc, char** argv) {
         if (opt.menu && !nextLevel) {
             opt.load = nullptr;
             if (!runMenu(opt, fs, win, audio, loaded)) break;  // sets level/mission/pilot, arms and score (new or loaded game)
-            opt.saving = true;
+            opt.saving = opt.netMap.empty();             // free flight on a network map writes no savegames
         }
         nextLevel = false;
         int rc = runGame(opt, fs, win, audio);

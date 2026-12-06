@@ -178,6 +178,14 @@ void Combat::setActive(int wi, bool active) {
     targets_[size_t(wi)].active = active;
 }
 
+void Combat::removeQuietly(int wi) {
+    if (wi < 0 || size_t(wi) >= targets_.size()) return;
+    Target& t = targets_[size_t(wi)];
+    t.alive = false; t.active = false;
+    if (Renderer::Instance* in = renderer_->instanceForWorldObject(wi)) in->hidden = true;
+    coll_->setOwnerEnabled(wi, false);
+}
+
 void Combat::resetTarget(int wi) {
     if (wi < 0 || size_t(wi) >= targets_.size()) return;
     Target& t = targets_[size_t(wi)];
@@ -647,25 +655,43 @@ void Combat::update(float dt) {
                 if (in->hidden) continue;
             }
             if (in->hidden) continue;
-            if (p.extra == XHostage && playerAlive_ && playerLanded) {      // hostages run to the landed helicopter
+            if (p.extra == XHostage && std::getenv("XA_HOSTDBG")) { if (std::fmod(p.age, 1.f) < dt) { Vec3 d = playerPos_ - in->pos; d.z = 0;
+                std::printf("hostage %d run %d alive %d landed %d dist %.1f g0 %.1f pos %.1f %.1f %.1f\n", p.world, int(hostagesRun), int(playerAlive_), int(playerLanded), std::sqrt(dot(d, d)), coll_->groundBelow(in->pos + Vec3{0, 0, 2.5f}), in->pos.x, in->pos.y, in->pos.z); if (lib_ && in->model >= 0) { const Model& hm = lib_->models()[size_t(in->model)]; int32_t mn = INT32_MAX, mx = INT32_MIN; for (size_t k = 2; k < hm.verts.size(); k += 3) { mn = std::min(mn, hm.verts[k]); mx = std::max(mx, hm.verts[k]); } std::printf("   model %s z %d..%d lods %zu alias %d\n", hm.name.c_str(), mn, mx, hm.lods.size(), hm.aliasOf); } } }
+            if (p.extra == XHostage && hostagesRun && playerAlive_ && playerLanded) {   // OpenAssault extra: hostages run to the landed helicopter
                 Vec3 d = playerPos_ - in->pos; d.z = 0;
                 float l = std::sqrt(dot(d, d));
                 if (l < 60.f && l > 1.f) {
+                    // the feet are the model's lowest point (GEISEL: origin at the middle, feet 1.63 below). The ground is probed
+                    // from 2.5 above the feet (the original sinks some 1-2 into the floor) and the feet are put on it. A probe from the origin or from head height found an
+                    // invisible collision layer 3 above the L2 cave floor (or roofs and cage tops) and the hostage sank to the
+                    // top of its head. A step up of 3 or more is not taken (a wall; L2 M2 cave: the hostages stand in a dip 2.4 deep), down they jump up to 8 (a ledge).
+                    if (p.footOff > 1e8f) {
+                        p.footOff = 1.f;
+                        if (lib_ && in->model >= 0 && size_t(in->model) < lib_->models().size()) {
+                            const Model& hm = lib_->models()[size_t(in->model)];
+                            int32_t mn = INT32_MAX;
+                            for (size_t k = 2; k < hm.verts.size(); k += 3) mn = std::min(mn, hm.verts[k]);
+                            if (mn != INT32_MAX) p.footOff = -float(mn) * renderer_->unitScale;
+                        }
+                    }
                     Vec3 np = in->pos + d * (std::min(l, 6.f * dt) / l);
-                    float g = coll_->groundBelow(np + Vec3{0, 0, 3});
-                    if (g > -1e8f) np.z = g + (in->pos.z - coll_->groundBelow(in->pos + Vec3{0, 0, 3}));
-                    in->pos = np;
+                    const float g0 = coll_->groundBelow(in->pos + Vec3{0, 0, 2.5f - p.footOff}), g1 = coll_->groundBelow(np + Vec3{0, 0, 2.5f - p.footOff});
+                    if (std::getenv("XA_HOSTDBG") && std::fmod(p.age, 1.f) < dt) std::printf("   step %d foot %.2f g0 %.2f g1 %.2f\n", p.world, p.footOff, g0, g1);
+                    if (g0 > -1e8f && g1 > -1e8f && g1 - g0 < 3.f && g1 - g0 > -8.f) {
+                        np.z = g1 + p.footOff;
+                        in->pos = np;
+                    }
                     in->rot = Mat4::rotZ(std::atan2(-d.x, d.y));
                 }
             }
             p.pos = in->pos;
-            if (p.extra == XHostage && playerAlive_ && playerLanded) {          // released hostages run to the helicopter too
+            if (p.extra == XHostage && hostagesRun && playerAlive_ && playerLanded) {   // released hostages run to the helicopter too
             Vec3 d = playerPos_ - p.pos; d.z = 0;
             float l = std::sqrt(dot(d, d));
             if (l < 60.f && l > 1.f) {
-                p.pos = p.pos + d * (std::min(l, 6.f * dt) / l);
-                float g = coll_->groundBelow(p.pos + Vec3{0, 0, 3});
-                if (g > -1e8f) p.pos.z = g + 1.f;
+                Vec3 np = p.pos + d * (std::min(l, 6.f * dt) / l);
+                const float g0 = coll_->groundBelow(p.pos + Vec3{0, 0, 2.5f}), g1 = coll_->groundBelow(np + Vec3{0, 0, 2.5f});
+                if (g0 > -1e8f && g1 > -1e8f && g1 - g0 < 3.f && g1 - g0 > -8.f) { np.z = p.pos.z + (g1 - g0); p.pos = np; }
             }
         }
         if (playerAlive_) { Vec3 d = p.pos - playerPos_; if (touch(p, d) && (pickupClass_ = p.cls, collect(p.extra))) { in->hidden = true; if (p.extra == XHostage) rescued[p.cls]++; p.taken = p.extra; p.extra = -1; } }

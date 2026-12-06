@@ -6,7 +6,31 @@ játékmenet-szabályt az eredeti `XA_3DFX.EXE` visszafejtéséből veszünk, ne
 játékadatokat (DATA, DATA.SFX, MUSIC) futásidőben olvassuk; a program nem tartalmaz eredeti adatot.
 
 Hatókör: csak az egyjátékos rész. A hálózati játék (DATA\NETWORK: ARCTIC, CITY, DUEL, HIGHLAND; NET_* típusok) a
-felhasználó döntése szerint **nem kell**, ne valósítsd meg.
+felhasználó döntése szerint **nem kell**, ne valósítsd meg. 2026-12-06 óta a hálózati pályákon szabadon lehet repülni
+(Főmenü > „Hálózati pályák (szabad repülés)”, `Page::NetMaps`, XA_MENUPAGE=18, `--net ARCTIC`): küldetés, ellenfél és
+mentés nélkül. Egy pályafájlban több tájváltozat van egymáson (LEV11 hegyvidék, LEV12 sarkvidék, LEV13 város); hogy
+melyik látszik, azt a pálya saját SWITCH_START tájbeállítása (a TYP `scapeSets`-je) dönti el, ugyanúgy, mint a
+küldetések indulásakor. A gép az első, e készletekben lévő NET_START_PLAYER_1 helyén, annak irányában indul. Rejtve
+marad (`netHidden`, a tájváltó sem kapcsolja vissza): a csak WATER objektumokból álló folyóhálók (pl. `LEV11RC`, a
+szürke folt) és a NET_START_PLAYER_* jelölők (modelljük egy vonat, `GZUG.3DI`: „repülő vonatok”). A renderer a
+WORLD.DIR szerinti (kisbetűs) készletnevet használja. A `*TNKCOLO` falak látszanak (a felhasználó szerint a pálya
+része, ARCTIC labirintus). `XA_NETDBG=1` kiírja a SWITCH_START készleteit. A változatok közös objektumai (fák, házak, extrák) a másik
+  táj magasságán állnak: betöltéskor a modell alja lefelé sugárral a talajra kerül (ha a sugár előbb épületet/hidat ér,
+  marad; 2–150 egység eltérésnél; az ütközés `moveOwner`-rel együtt mozog). Nincs visszafejtve, hogy az eredeti így
+  tett-e. `XA_NETDBG2=1` objektumonként kiírja a mérést.
+  2026-12-06: a „lebegő fák és házak” fő oka az volt, hogy a pályafájl más változatainak készletei (ARCTIC-on a
+  LEV11 hegyvidék fái/házai, CITY-n a teljes sarkvidéki réteg: LEV12OB, NOHELI, 3TNKCOLO...) egyetlen tájbeállításban
+  sem szerepelnek, így az `applyScape` nem kezeli őket, és látszottak. Most minden nem-sablon készlet, ami nincs a
+  SWITCH_START-ban, rejtve marad (`netHidden`; `XA_NETDBG=1` kiírja: `net hide set`). A pálya tájbeállításai között
+  nincs tank- vagy helikopter-specifikus (a SWITCH_START és a SWITCH_TO_START ugyanazt a listát adja), tehát a
+  láthatóság nem függ a járműtől. A NOHELI készlet a színes lapok és az áthúzott helikopteres táblák: a csak tanknak
+  szánt zónák jelölése (a `*TNKCOLO` falak viselkedése GROUND_ONLY_TANK). Az eredetiben a helikopter ott valószínűleg
+  nem ütközik ezekkel; ezt nem fejtettük vissza.
+  Jármű: Hálózati pályák > „Jármű: Helikopter/Tank” (`NETTANK` a profilban, tesztre `XA_NETTANK=1`); a tank sablonja
+  a `NET_ADV_TANK_PLAYER_1` objektum, induláskor a meglévő járműcsere-úton vált (`forceVehicle`).
+- Tank egérrel fordulása (2026-12-06, a felhasználó jelezte, hogy túl gyors): az egér elmozdulása korábban közvetlenül
+  a tank irányszögéhez adódott. Most a helikopterhez hasonlóan a fordulási bemeneten megy át (`Heli::updateTank`,
+  legfeljebb a billentyűs teljes fordulási sebesség, simítással). Ez a küldetések tankjára is érvényes.
 
 A felhasználó magyar; a válaszok, a riportok és a `docs/FORMATS.md` jegyzetei magyarul, a kódkommentek angolul.
 
@@ -213,12 +237,59 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
     a látósugár mentén a kamera felé csúsznak (0,15 + 0,4 % · távolság), így nem villognak a talajjal.
   - Az árnyéklapok a renderer „ground” tartományában vannak, 5-ös módban.
   - Az eredeti rajzolási módja nincs visszafejtve. Játékban, repülés közben még nincs ellenőrizve.
-- Energiafal-animáció (2026-12-04, a felhasználó kérésére): Beállítások > Részletek > „Energiafal-animáció” (alapból ki,
-  `ENERGYANIM` a profilban). Bekapcsolva az energiafalak textúrázott lapjain fényes sávok haladnak fölfelé (a fragment
+- Bővített játékmenet és grafika (2026-12-05, a felhasználó kérésére; angolul „Enhanced gameplay and visuals”):
+  Beállítások > Részletek, alapból ki, `ENERGYANIM` a profilban. Nem eredeti kiegészítéseket kapcsol: az energiafal-
+  animációt (lent; 2026-12-05 óta a textúra nélküli kék, áttetsző pajzsfalakra is, sávok + lassú pulzálás), a túszok
+  futását a leszállt helikopterhez (`Combat::hostagesRun`), és az égbolt alsó részének átmenetét a köd színébe
+  (`Renderer::skyHorizonFog`, `uSkyFog`: a láthatártól 0,7-es emelkedésig; L2 M10-ben a ködbe vesző kanyonfal így nem
+  áll szürke lapként a tiszta ég előtt). Az eredetiben a túszok állnak:
+  az extrák pozícióját csak a létrehozás írja (0x73507; a 0x19b780-as lista a hálózati újramegjelenés, nem animáció).
+  Futáskor a talp (a modell legalsó pontja; GEISEL: az origó alatt 1,63) kerül a talajra, a talajt a talp fölött 2,5
+  egységről méri (az eredeti 1–2 egységgel a padlóba süllyesztve helyezi el őket). Korábban az origóhoz igazított
+  mérés az L2 barlangban a padló fölötti, 3 egységgel magasabb láthatatlan ütközési réteget találta, és a túsz a
+  feje búbjáig süllyedt (a felhasználó képe). Fölfelé 3-nál nagyobb lépést nem tesz (fal; a barlangi túszok egy 2,4
+  mély mélyedésben állnak), lefelé 8-ig leugrik. A kapcsolót a szimuláció kapja (korábban csak a rajzolás, így a
+  tesztmódban nem élt). Teszt: L2 M2, XA_HELIPOS=-3004,-1428,-250,0,-0.2,0, --fly 0,0,-0.3,0,12, XA_HOSTDBG=1
+  (a három túsz odafut és felkerül).
+- Enhanced almenü (2026-12-05, a felhasználó kérésére): Beállítások > Részletek > „Bővített játékmenet és grafika” egy külön
+  oldalt nyit (`Page::Enhanced`, XA_MENUPAGE=17): főkapcsoló (`ENERGYANIM`) + külön kapcsolók: energiafal-animáció
+  (`ENH_BARRIER`), hullámzó víz (`ENH_WATER`), túszok futása (`ENH_HOSTAGES`), az ég a ködbe olvad (`ENH_SKY`); a felhasználó kérésére (2026-12-06) mind alapból KI,
+  és csak bekapcsolt főkapcsolónál élnek (kikapcsolva a sorok szürkék). A lánctesztnek a CFG-ben `ENERGYANIM=1` és `ENH_HOSTAGES=1` kell.
+- Víz-effekt (2026-12-05, a felhasználó kérésére, a „Bővített” kapcsoló része): a patakok és tengerek textúráján
+  hullámzó UV-eltolás és csillogás (fragment shader, `uWater` = idő, `uWaterL[16]` = a víz textúra-rétegei). A rétegeket
+  a `main.cpp` az ütközés felépítése után választja ki: egy GROUND-modell textúrázott lapja vízé, ha a középpontja egy
+  WATER viselkedésű ütközőháló háromszögére esik (xy-ban, |dz| < 6; L1 folyó), vagy a modell neve MEER/ICESEE/WASSER/RIVER/SEE0
+  (L3, L4 MEER02, L6 ICESEE); egy réteg akkor víz, ha a lapjainak legalább fele ilyen. L2 és L5 pályán nincs víz-modell
+  (csak WATERHOL.3DI), ott nincs effekt; az L2 M10 tengere a `CANYON7.034` modell 3-as és 4-es rétege (név szerint felvéve; a fedélzet `FLGZGTRG` NEM víz). L1 folyó: a 64, 65, 75, 76-os lap kézi listán (nem mind fekszik vízhálón), a híd (`BRUGGE`) kizárva. A shader csak a vízszínű (kék > piros, nem sötét zöld), lapos texeleket hullámoztatja, így a lapokon lévő fű és út áll; a textúrázatlan lapokra is érvényes. Kiírás: `XA_WATERDBG=1`; `XA_NOWATER=1` kihagyja a felismerést.
+  A láncteszt (XA_AUTOGOAL) a túszokhoz a futó túszokat feltételezi: `OPENASSAULT.CFG`-ben `ENERGYANIM=1` és `ENH_HOSTAGES=1` kell
+  (a `XA_SAVEDIR` mappába), különben L1/L2/L5 a túszoknál megáll (a teszt 9 egységre teszi le a gépet).
+- Textúra-csúszás a folyóparton (2026-12-06, a felhasználó jelezte, L1 M3, `NEWON2T.077` / `.079`): a tájdarabok uv-je
+  felülről vetített (u = a + 0,0274·x, v = b − 0,0274·y, darabonként egy egész lap), így a legyezős rajzolás pontos. A
+  törés két szomszédos darab (más-más lap: 65, 75) határán van: a lapok képe a szélükön nem illeszkedik. Adathiba, a
+  rácsos újrarajzolás nem segített (visszavéve). Tesztkapcsolók: `XA_POLYDUMP=MODELL[,lap]`, `XA_DUMPLAYER=65,75`
+  (a lapokat layerNN.ppm-be írja az aktuális mappába).
+  HD-vel sokkal feltűnőbb (a csomag lapjait külön nagyította fel). Kerülőmegoldás (a felhasználó kérésére): Enhanced >
+  „Tájtextúrák határának összemosása” (`ENH_SEAMS`, alapból ki): a GROUND objektumok lapjain a lapszél 6 %-os sávjában
+  erősen elmosott (mip-bias 3) mintát kever be (`uLand`, `Renderer::seamBlend`, `Item::land`).
+- 2026-12-06: az `ENH_*` kulcsokat a `saveSettings` addig nem írta ki (csak olvasta), így a menüben átállított
+  alkapcsolók kilépéskor elvesztek. Javítva.
+- Energiafal-animáció (2026-12-04, a felhasználó kérésére): a fenti kapcsoló része. Bekapcsolva az energiafalak textúrázott lapjain fényes sávok haladnak fölfelé (a fragment
   shaderben, `uScroll` = idő; a világ z koordinátája szerinti szinusz). UV-eltolás nem jó, mert a textúrák közös
   256x256-os lapon vannak, átcsúszna a szomszédba. Melyik objektum: STATIC_SHIELD / SHIELD_ENEMY viselkedés, vagy
   SHLD / SHIELD a típus- vagy modellnévben (L2 HANGAR UM-1 kapu: T-SHLD-04-1, BLOCK_ENEMY, modell L2GESHLD).
   Ez nem az eredeti: az eredetiben a kapu áll (a felhasználó videó alapján ellenőrizte). Képen ellenőrizve, játékban még nem.
+- Kihagyott eligazítás és tájváltó kapuk (2026-12-05, GitHub issue 2): az eligazítás helikopter-útvonala (HELIMOTION /
+  HELISUBMOTION) átrepül a SCAPESWITCH_TO kapukon, és ott kapcsol a táj (L1 MISS_56: a barlang `SWITCH_TO_BLACK`). A
+  Szóköz/Esc/Enter az útvonal végére ugrik (`Briefing::skip`), és a helyezés szándékosan nem süt el kaput, így a pálya
+  fehér üres síkként maradt (a `seg2` táj a barlang helyén). Most `Briefing::skippedPath` útvonalán sorban elsülnek a
+  kapuk. Tesztkapcsolók: `XA_SKIPBRIEF=1` (átugorja az eligazítást), `XA_NOSKIPGATES=1` (a régi viselkedés),
+  `XA_PICKWI=<világindex>` (egy példány állapota az XA_PICK-kel). Radar: a barátok kék pontok (`Blip::friendly`).
+- Mozgó falak ajtói (2026-12-05, a felhasználó jelezte: L2 M6 `t-tuer-06-*`, BLOCK_ENEMY): az ütközésük a rajzolt ajtó
+  kétszeresének helyén állt, át lehetett repülni rajtuk. Ok: `EnemySystem::setActive` a `home - pos` értékkel tolta
+  vissza az ütközést, de a `pos` az első frissítésig nulla (a `home` már be van állítva), így `home`-mal tolta el. Most
+  az `Enemy::collShift` követi, mennyit mozdult az ütközés az építés óta. Tesztkapcsolók: `XA_PICKWI=<világindex>` az
+  ütközés zászlóit, háromszögszámát és határait is kiírja (`CollisionWorld::ownerFlags/ownerTriCount/ownerBounds`).
+  Más BLOCK_ENEMY / MOVINGWALL objektumokra (felvonók, kapuk) is érvényes volt; játékban nincs végigpróbálva.
 - Egy síkban fekvő modell-lapok (`coplanarStacks`, renderer.cpp):
   - Az azonos irányú, egymást átfedő lapok közül a listában később következő kerül előre (eltolás a látósugár mentén).
     Ilyen például a rom padlója.
@@ -307,6 +378,11 @@ ne írd felül), és utána töröld őket.
   wall normals with n.y = n.z = 0 keep a0 (atan2(-0,-0) gave 180 deg), and the current plane is kept unless another
   is 0.5 nearer (big spiders feel side walls). Test: L2 M3, XA_HELIPOS=-1651.8,-290.4,-206.8,-1.402, XA_TRACE=456.
   Not yet confirmed in game.
+  (5) 2026-12-05 (GitHub issue 2): the turret stayed standing where the spider died. Original 0x70b12 / 0x70d45: every
+  frame a child looks for an object of its parent TYP in the object list; when there is none it leaves the list too,
+  without a burst. The port removes the carrier at its death, so its turrets go at once (`Combat::removeQuietly`).
+  Not done: with several carriers of one TYP the original re-links the child to the first one left. Test: L2 M3,
+  XA_HELIPOS=-1651.8,-290.4,-206.8,-1.402, XA_KILL=456, XA_KILLDELAY=2 (new: delays XA_KILL), XA_DRIVEDBG=1.
 - *_WHEN_DESTROYED (Dec 2026): a TYP may list several events; they now run one after the other (eventStage). L2
   t-dummytuer-02-1 (hostage-cave grate): APPEAR_WHEN_DESTROYED GEISELEGG, then TIME_EXPLODE_WHEN_DESTROYED GEISELEGG
   3600. A destroyed object does not APPEAR again (the grate shot in MISS_02 came back for good in the MISS_03 save and

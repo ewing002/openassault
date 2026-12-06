@@ -185,13 +185,19 @@ Settings loadSettings() {
         else if (k == "FULLSCREEN") s.fullscreen = v != 0;
         else if (k == "HDTEXTURES") s.hdTextures = v != 0;
         else if (k == "ENERGYANIM") s.energyAnim = v != 0;
+        else if (k == "ENH_BARRIER") s.enhBarrier = v != 0;
+        else if (k == "ENH_WATER") s.enhWater = v != 0;
+        else if (k == "ENH_HOSTAGES") s.enhHostages = v != 0;
+        else if (k == "ENH_SKY") s.enhSky = v != 0;
+        else if (k == "ENH_SEAMS") s.enhSeams = v != 0;
+        else if (k == "NETTANK") s.netTank = v != 0;
         else if (k == "CHEATMENU") s.cheatMenu = v != 0;
         else if (k == "INFHEALTH") s.infHealth = v != 0;
         else if (k == "INFAMMO") s.infAmmo = v != 0;
         else if (k == "WINDOWSIZE") { int w = 0, h = 0; if (std::sscanf(line.c_str() + eq + 1, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 200) { s.windowW = w; s.windowH = h; } }
         else if (k == "FULLSCREENSIZE") { int w = 0, h = 0; if (std::sscanf(line.c_str() + eq + 1, "%dx%d", &w, &h) == 2) { s.fullW = w >= 320 ? w : 0; s.fullH = w >= 320 ? h : 0; } }
         else if (k == "RUMBLE") s.rumble = std::clamp(v, 0, 2);
-        else if (k == "VIEWDISTANCE") s.viewDistance = std::clamp(v, 50, 300);
+        else if (k == "VIEWDISTANCE") s.viewDistance = std::clamp(v, 50, 500);
         else if (k == "LANGUAGE") { std::string l = line.substr(eq + 1); while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); if (!l.empty()) s.language = l; }
         else if (k.rfind("STICK", 0) == 0) { int id = std::atoi(k.c_str() + 5); if (id >= 0 && id < SCount) s.stick[id] = std::clamp(v, -1, 7); }
         else if (k.rfind("PAD", 0) == 0) { int id = std::atoi(k.c_str() + 3); if (id >= 0 && id < CControlCount) s.pad[id] = v; }
@@ -206,7 +212,7 @@ Settings loadSettings() {
 void saveSettings(const Settings& s) {
     std::ofstream f(folder() + "OPENASSAULT.CFG", std::ios::trunc);
     f << "PILOT=" << s.pilot << "\nMUSICVOLUME=" << s.musicVolume << "\nSFXVOLUME=" << s.sfxVolume << "\nMUSIC=" << int(s.music)
-      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nWINDOWSIZE=" << s.windowW << "x" << s.windowH << "\nFULLSCREENSIZE=" << s.fullW << "x" << s.fullH << "\nHDTEXTURES=" << int(s.hdTextures) << "\nENERGYANIM=" << int(s.energyAnim) << "\nCHEATMENU=" << int(s.cheatMenu) << "\nINFHEALTH=" << int(s.infHealth) << "\nINFAMMO=" << int(s.infAmmo) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
+      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nWINDOWSIZE=" << s.windowW << "x" << s.windowH << "\nFULLSCREENSIZE=" << s.fullW << "x" << s.fullH << "\nHDTEXTURES=" << int(s.hdTextures) << "\nENERGYANIM=" << int(s.energyAnim) << "\nENH_BARRIER=" << int(s.enhBarrier) << "\nENH_WATER=" << int(s.enhWater) << "\nENH_HOSTAGES=" << int(s.enhHostages) << "\nENH_SKY=" << int(s.enhSky) << "\nENH_SEAMS=" << int(s.enhSeams) << "\nNETTANK=" << int(s.netTank) << "\nCHEATMENU=" << int(s.cheatMenu) << "\nINFHEALTH=" << int(s.infHealth) << "\nINFAMMO=" << int(s.infAmmo) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
     for (int i = 0; i < CControlCount; i++) f << "KEY" << i << "=" << s.keys[i][0] << "," << s.keys[i][1] << "\n";
     for (int i = 0; i < CControlCount; i++) f << "PAD" << i << "=" << s.pad[i] << "\n";
     for (int i = 0; i < SCount; i++) f << "STICK" << i << "=" << s.stick[i] << "\n";

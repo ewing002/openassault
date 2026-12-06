@@ -52,6 +52,7 @@ public:
     static const char* extraName(int x);
     std::map<int, int> rescued;
     bool playerLanded = false;          // hostages walk to a landed helicopter
+    bool hostagesRun = false;           // OpenAssault extra (Enhanced gameplay): the original's hostages stand still (no extra moves after creation)
     void missionStarted();             // world extras collected from now on come back on a restart
     void missionRestarted();                       // collected hostages per object class (mission goals)
     bool nearestPickup(Vec3 from, Vec3& out) const;
@@ -73,6 +74,7 @@ public:
     void damagePlayer(float amount) { if (arms.immortal <= 0) playerDamage_ += amount; }   // kamikaze hit: damages the player, destroys the unit
     // Mission control: (de)activate objects of a set, restore destroyed ones.
     void setActive(int worldIndex, bool active);
+    void removeQuietly(int worldIndex);   // leaves the object lists without burst or score (0x70d45: a turret whose carrier is gone)
     void resetTarget(int worldIndex);
     std::vector<int> hostageReleasers() const { std::vector<int> v; for (size_t i = 0; i < releaseOf_.size() && i < targets_.size(); i++) if (releaseOf_[i] == 100 + 18 && targets_[i].alive && targets_[i].active) v.push_back(int(i)); return v; }   // testing
     void kill(int worldIndex, Vec3 at) { if (worldIndex >= 0 && size_t(worldIndex) < targets_.size() && targets_[size_t(worldIndex)].alive) damage(worldIndex, 1e9f, at); }   // testing
@@ -101,7 +103,7 @@ public:
     }
 private:
     struct Projectile { int kind; Vec3 pos, vel; float life; float damage = 0; int model = -1, cls = -1; int target = -1; float splash = 0; };
-    struct Pickup { int extra; Vec3 pos; int model, cls; int world = -1; float age = 0; bool pooled = false; float radius = 4; int taken = -1; float life = -1; };
+    struct Pickup { int extra; Vec3 pos; int model, cls; int world = -1; float age = 0; bool pooled = false; float radius = 4; int taken = -1; float life = -1; float footOff = 1e9f; };   // footOff: origin above the ground (running hostages)
     void dropExtra(int worldIndex, Vec3 at);
     void spawnExtra(int extra, Vec3 at);
     bool collect(int extra);

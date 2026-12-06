@@ -201,9 +201,10 @@ void Hud::build(std::vector<Renderer::HudQuad>& out, const State& st, int w, int
         }
         for (const auto& b : st.radar) {
             float px = cx + b.x * rad, py = cy - b.y * rad;
-            float r = (b.enemy || b.hostage ? 2.2f : 1.6f) * s;
+            float r = (b.enemy || b.hostage || b.friendly ? 2.2f : 1.6f) * s;
             uint8_t c[4] = {uint8_t(b.enemy ? 255 : 120), uint8_t(b.enemy ? 60 : 255), uint8_t(b.enemy ? 40 : 120), 255};
             if (b.hostage) { c[0] = 255; c[1] = 230; c[2] = 60; }     // hostages: yellow
+            if (b.friendly) { c[0] = 70; c[1] = 140; c[2] = 255; }    // OpenAssault: friendly units: blue (the original's radar is not checked)
             out.push_back({px - r, py - r, px + r, py + r, {c[0], c[1], c[2], c[3]}});
         }
     }

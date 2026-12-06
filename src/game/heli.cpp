@@ -16,7 +16,10 @@ inline float toAxis(float v) { return std::clamp(v * 12.f, -12.f, 12.f); }
 void Heli::updateTank(const HeliInput& in, float dt, const CollisionWorld* world) {
     rotorSpeed = 1; landed = true;
     const float S = toAxis(in.strafe), F = toAxis(in.forward);
-    const float R = std::clamp(in.yawRate / (12.f * 140.f / 8.f * kAngle * 60.f) * 12.f, -12.f, 12.f);
+    // mouse turning goes through the turn input like the stick (limited and smoothed, as on the helicopter);
+    // applied directly it spun the tank far faster than the keys
+    const float turnRate = std::clamp(in.yawRate + in.mouseYaw / dt, -1.6f, 1.6f);
+    const float R = std::clamp(turnRate / (12.f * 140.f / 8.f * kAngle * 60.f) * 12.f, -12.f, 12.f);
     // 0x33b05: slide (target 18/step, 1/16 filter, smoothed 6/tick; released: 1/8 decay, 8/tick)
     if (S != 0) { slideV += (S * 18.f - slideV) / 16.f; slideSm = approach(slideSm, slideV, 6.f); }
     else { slideV -= slideV / 8.f; if (std::fabs(slideV) < 8.f) slideV = 0; slideSm = approach(slideSm, slideV, 8.f); }
@@ -28,7 +31,7 @@ void Heli::updateTank(const HeliInput& in, float dt, const CollisionWorld* world
     // rotation 140/step (1/32 filter, 35/tick); released: 1/16 decay, 70/tick
     if (R != 0) { rotV += (R * 140.f - rotV) / 32.f; rotSm = approach(rotSm, rotV, 35.f); }
     else { rotV -= rotV / 16.f; rotSm = approach(rotSm, rotV, 70.f); if (std::fabs(rotV) < 32.f) rotV = 0; }
-    yaw += rotSm * scale[1] / 8.f * kAngle + in.mouseYaw;
+    yaw += rotSm * scale[1] / 8.f * kAngle;
     Vec3 move = (forwardDir() * (fwdSm * scale[0]) + rightDir() * (slideSm * scale[2])) * unitScale;
     vel.x = move.x / dt; vel.y = move.y / dt;
     vel.z -= 40.f * dt;
