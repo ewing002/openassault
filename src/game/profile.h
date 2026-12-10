@@ -65,7 +65,14 @@ struct Settings {
     std::string language = "HU";                // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original
     bool energyAnim = false;                    // OpenAssault: "Enhanced gameplay and visuals" (Options > Detail): energy barrier shimmer, hostages run to the heli
     bool netTank = false;                       // OpenAssault: network free flight in the tank (else the helicopter)
-    bool enhBarrier = false, enhWater = false, enhHostages = false, enhSky = false, enhSeams = false;   // OpenAssault: what the Enhanced switch does (Options > Detail > Enhanced)
+    int netBots = 0;                            // OpenAssault: network practice opponents (0 = free flight)
+    int netObjective = 1;                       // 1..3 = 5/10/15 kills, 4..6 = 5/10/15 minutes, 7 = unlimited
+    int netSkill = 1;                           // bots: 0 easy, 1 normal, 2 hard
+    int netBotVehicle = 0;                      // network practice: the bots' vehicle, 0 helicopter, 1 tank, 2 mixed
+    int netExtras = 2;                          // network game: 0 no extras, 1 without the energy extras, 2 all (0x2e17d4)
+    bool netCollide = true;                     // network game: the vehicles collide with each other (0x2e17d5)
+    bool netCeiling = true;                     // network maps: the landscape's height limit applies to every vehicle
+    bool enhBarrier = false, enhWater = false, enhHostages = false, enhSky = false, enhSeams = false, enhSaveAll = false, enhNoExtraLock = false;   // OpenAssault: what the Enhanced switch does (Options > Detail > Enhanced)
     bool hdTextures = true;                     // OpenAssault: HD texture pack (HDTEX) / 2x textures
     bool fullscreen = false;                    // OpenAssault: Options > Graphic Detail, Alt+Enter
     int windowW = 1280, windowH = 720;          // OpenAssault: window size (WINDOWSIZE=WxH)

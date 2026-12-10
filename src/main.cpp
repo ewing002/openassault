@@ -17,6 +17,11 @@
 #include "game/briefing.h"
 #include "game/profile.h"
 #include "game/pad.h"
+#include "game/netgame.h"
+#include "net/udp.h"
+#include "net/protocol.h"
+#include "net/session.h"
+#include "game/bot.h"
 #include "assets/hdtex.h"
 #include "assets/font.h"
 #include "ui/text.h"
@@ -45,6 +50,8 @@
 
 using namespace xa;
 
+static net::Session gNet;                 // network game session (--host / --join); inactive in practice mode
+
 struct Options {
     std::string game = ".";
     int level = 1;
@@ -66,6 +73,15 @@ struct Options {
     bool mute = false;
     std::string mission = "MISS_01.SCR";
     std::string netMap;          // DATA\\NETWORK\\<name>: free flight on a network map (no missions, no network play)
+    int netBots = 0;             // network game practice: computer opponents (0 = free flight); --netgame MAP --bots N
+    int netObjective = 1;        // 0x2e17d2: 1..3 = 5/10/15 kills, 4..6 = 5/10/15 minutes, 7 = unlimited
+    int netSkill = 1;            // bots: 0 easy, 1 normal, 2 hard
+    std::string netJoin;         // --join IP[:port]: play on another machine's game
+    bool netHost = false;        // --host MAP: open a game for other machines
+    int netPort = 27515;         // --port N (host: listen port; client: the host's default port)
+    int netPlayers = 2;          // --players N: the host waits for this many people (itself included) before the start
+    int netExtrasArg = -1, netCollideArg = -1;   // --extras 0..2, --collision 0|1 (override the profile)
+    int netBotVehArg = -1;                       // --botvehicle 0 helicopter, 1 tank, 2 mixed
     bool autoAim = false;
     bool cockpit = true;         // start in the cockpit view (like the original); --chase starts outside
     float crashShot = -1;        // testing: --crashshot s: screenshot s seconds after the first enemy starts falling
@@ -104,6 +120,17 @@ static bool parseArgs(int argc, char** argv, Options& o) {
         if (a == "--game") o.game = next();
         else if (a == "--level") o.level = std::atoi(next().c_str());
         else if (a == "--net") o.netMap = next();
+        else if (a == "--netgame") { o.netMap = next(); if (o.netBots <= 0) o.netBots = 3; }
+        else if (a == "--bots") o.netBots = std::clamp(std::atoi(next().c_str()), 0, 3);
+        else if (a == "--objective") o.netObjective = std::clamp(std::atoi(next().c_str()), 1, 7);
+        else if (a == "--botskill") o.netSkill = std::clamp(std::atoi(next().c_str()), 0, 2);
+        else if (a == "--host") { o.netMap = next(); o.netHost = true; }
+        else if (a == "--join") o.netJoin = next();
+        else if (a == "--port") o.netPort = std::clamp(std::atoi(next().c_str()), 1, 65535);
+        else if (a == "--players") o.netPlayers = std::clamp(std::atoi(next().c_str()), 1, 4);
+        else if (a == "--extras") o.netExtrasArg = std::clamp(std::atoi(next().c_str()), 0, 2);
+        else if (a == "--botvehicle") o.netBotVehArg = std::clamp(std::atoi(next().c_str()), 0, 2);
+        else if (a == "--collision") o.netCollideArg = std::atoi(next().c_str()) != 0;
         else if (a == "--shot") o.shot = next();
         else if (a == "--hide") o.hide = next();
         else if (a == "--extract") o.extract = next();
@@ -141,7 +168,7 @@ static int fatal(const char* fmt, ...) {
     va_list ap; va_start(ap, fmt); std::vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
     std::fprintf(stderr, "%s\n", buf);
     if (FILE* f = std::fopen("openassault.log", "a")) { std::fprintf(f, "%s\n", buf); std::fclose(f); }
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenAssault", buf, nullptr);
+    if (!std::getenv("XA_NOBOX")) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenAssault", buf, nullptr);
     return 1;
 }
 
@@ -304,7 +331,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         }
     };
     struct Item { std::string label; int action; bool enabled = true; };
-    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AWinSize, AFullSize, AHdTex, AEnergyAnim, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, APad, AResetPad, AStickOn, ACheats, AInfHealth, AInfAmmo, AEnhanced, AEnhBarrier, AEnhWater, AEnhHostages, AEnhSky, AEnhSeams, ANetVehicle, AStick0 = 280, AKey0 = 300,
+    enum { ANone, ANew, ALoad, APilot, AOptions, ATop, ANet, ACredits, AQuit, ABack, AYes, ANo, ASound, AMusic, AMusicVol, ASfxVol, ADetail, AViewRange, AViewDist, AFullscreen, AWinSize, AFullSize, AHdTex, AEnergyAnim, ARumble, ALanguage, ABriefing, AKeys, AResetKeys, APad, AResetPad, AStickOn, ACheats, AInfHealth, AInfAmmo, AEnhanced, AEnhBarrier, AEnhWater, AEnhHostages, AEnhSky, AEnhSeams, AEnhSaveAll, AEnhNoExtraLock, ANetVehicle, ANetBots, ANetObjective, ANetSkill, ANetCeiling, ANetExtras, ANetCollide, ANetBotVeh, AStick0 = 280, AKey0 = 300,
            AArea0 = 100, AMission0 = 200, ALevels = 399, ALevel0 = 400, ANetMap0 = 420 };
     static const char* kNetMaps[4] = {"ARCTIC", "CITY", "DUEL", "HIGHLAND"};   // DATA\\NETWORK\\<name>
     std::function<void()> confirmYes; Page confirmBack = Main; int confirmText = 53;
@@ -328,7 +355,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         std::vector<Item> v;
         if (page == Main) {
             v = {{gfx.get(1), ANew}, {gfx.get(2), ALoad}, {gfx.get(3), APilot}, {gfx.get(4), AOptions},
-                 {gfx.get(5), ATop}, {lang::tr("Network (free flight)"), ANet}, {gfx.get(7), ACredits}, {gfx.get(8), AQuit}};
+                 {gfx.get(5), ATop}, {lang::tr("Network maps and practice"), ANet}, {gfx.get(7), ACredits}, {gfx.get(8), AQuit}};
             if (opt.settings.cheatMenu) v.insert(v.end() - 1, {lang::tr("Cheats"), ACheats});   // launcher: cheat menu on
         } else if (page == Areas) {
             bool any = false;
@@ -341,6 +368,22 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
         } else if (page == NetMaps) {                      // OpenAssault: network maps for free flight (no network play)
             static const char* names[4] = {"Arctic", "City", "Duel", "Highland"};
             v.push_back({lang::tr("Vehicle") + ": " + lang::tr(opt.settings.netTank ? "Tank" : "Helicopter"), ANetVehicle});
+            // practice against computer opponents (the network game's rules); none = free flight
+            const bool bots = opt.settings.netBots > 0;
+            v.push_back({lang::tr("Opponents") + ": " + (bots ? std::to_string(opt.settings.netBots) : lang::tr("None (free flight)")), ANetBots});
+            {
+                const int ob = opt.settings.netObjective;
+                char buf[64];
+                if (ob <= 3) std::snprintf(buf, sizeof buf, lang::tr("%d kills").c_str(), ob * 5);
+                else if (ob <= 6) std::snprintf(buf, sizeof buf, lang::tr("%d minutes").c_str(), (ob - 3) * 5);
+                else std::snprintf(buf, sizeof buf, "%s", lang::tr("Unlimited").c_str());
+                v.push_back({lang::tr("Objective") + ": " + buf, ANetObjective, bots});
+            }
+            v.push_back({lang::tr("Opponent skill") + ": " + gfx.get(188 + std::clamp(opt.settings.netSkill, 0, 2)), ANetSkill, bots});
+            v.push_back({lang::tr("Opponents' vehicle") + ": " + lang::tr(opt.settings.netBotVehicle == 1 ? "Tank" : opt.settings.netBotVehicle == 2 ? "Mixed" : "Helicopter"), ANetBotVeh, bots});
+            v.push_back({lang::tr("Height limit") + ": " + gfx.get(opt.settings.netCeiling ? 71 : 72), ANetCeiling});
+            v.push_back({lang::tr("Extras") + ": " + gfx.get(opt.settings.netExtras == 0 ? 259 : opt.settings.netExtras == 1 ? 292 : 293), ANetExtras, bots});
+            v.push_back({lang::tr("Collision") + ": " + gfx.get(opt.settings.netCollide ? 71 : 72), ANetCollide, bots});
             for (int k = 0; k < 4; k++) {
                 std::string d = std::string("DATA\\NETWORK\\") + kNetMaps[k];
                 v.push_back({lang::tr(names[k]), ANetMap0 + k, fs.resolve(d).has_value()});
@@ -363,6 +406,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             v = {{gfx.get(56), ASound}, {gfx.get(57), ANone, false}, {gfx.get(58), ADetail}, {gfx.get(59), AKeys}, {lang::tr("Controller setup"), APad},
                  {lang::tr("Rumble") + ": " + gfx.get(opt.settings.rumble == 0 ? 72 : opt.settings.rumble == 1 ? 127 : 129), ARumble},
                  {lang::tr("Language") + ": " + lang::displayName(lang::code()), ALanguage},
+                 {lang::tr("Enhanced gameplay and visuals"), AEnhanced},
                  {gfx.get(16), ABack}};
         } else if (page == Keys) {
             auto keyName = [&](int v) -> std::string {
@@ -409,7 +453,6 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             v = {{trim(gfx.get(124)) + " " + gfx.get(127 + opt.settings.viewRange), AViewRange},
                  {lang::tr("View distance") + ": " + distanceBar(opt.settings.viewDistance), AViewDist},
                  {lang::tr("HD textures") + ": " + (!hdPack ? lang::tr("Not installed") : gfx.get(opt.settings.hdTextures ? 71 : 72)), AHdTex, hdPack},
-                 {lang::tr("Enhanced gameplay and visuals"), AEnhanced},
                  {lang::tr("Fullscreen") + ": " + gfx.get(opt.settings.fullscreen ? 71 : 72), AFullscreen},
                  {lang::tr("Window size") + ": " + std::to_string(opt.settings.windowW) + "x" + std::to_string(opt.settings.windowH), AWinSize},
                  {lang::tr("Fullscreen size") + ": " + (opt.settings.fullW > 0 ? std::to_string(opt.settings.fullW) + "x" + std::to_string(opt.settings.fullH) : lang::tr("Desktop")), AFullSize},
@@ -424,6 +467,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                  {lang::tr("Hostages run to the helicopter") + ": " + on(opt.settings.enhHostages), AEnhHostages, opt.settings.energyAnim},
                  {lang::tr("Sky fades into the fog") + ": " + on(opt.settings.enhSky), AEnhSky, opt.settings.energyAnim},
                  {lang::tr("Soften landscape texture seams") + ": " + on(opt.settings.enhSeams), AEnhSeams, opt.settings.energyAnim},
+                 {lang::tr("Save at missions that do not save") + ": " + on(opt.settings.enhSaveAll), AEnhSaveAll, opt.settings.energyAnim},
+                 {lang::tr("Extras cannot be locked onto") + ": " + on(opt.settings.enhNoExtraLock), AEnhNoExtraLock, opt.settings.energyAnim},
                  {gfx.get(16), ABack}};
         } else if (page == Sound) {
             auto trim = [](std::string s) { size_t a = s.find_first_not_of(' '); return a == std::string::npos ? s : s.substr(a); };
@@ -459,7 +504,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     };
     applyVolumes();
     auto newGameState = [&]() {
-        opt.netMap.clear(); opt.level = 1; opt.mission = "MISS_01.SCR"; opt.carryScore = 0; opt.carryTicks = 0; opt.haveArms = false; opt.load = nullptr;
+        opt.netMap.clear(); opt.netBots = 0; opt.level = 1; opt.mission = "MISS_01.SCR"; opt.carryScore = 0; opt.carryTicks = 0; opt.haveArms = false; opt.load = nullptr;
     };
     // layout in the 640x480 picture: content panel x 130..620, y 20..465
     const float panelX0 = 140, panelX1 = 610;
@@ -518,8 +563,15 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             if (a == AHdTex) { opt.settings.hdTextures = !opt.settings.hdTextures; profile::saveSettings(opt.settings); return; }
             if (a == AEnergyAnim) { opt.settings.energyAnim = !opt.settings.energyAnim; profile::saveSettings(opt.settings); return; }
             if (a == ANetVehicle) { opt.settings.netTank = !opt.settings.netTank; profile::saveSettings(opt.settings); return; }
-            if (a >= AEnhBarrier && a <= AEnhSeams) {
-                bool& b = a == AEnhBarrier ? opt.settings.enhBarrier : a == AEnhWater ? opt.settings.enhWater : a == AEnhHostages ? opt.settings.enhHostages : a == AEnhSky ? opt.settings.enhSky : opt.settings.enhSeams;
+            if (a == ANetBots) { opt.settings.netBots = (opt.settings.netBots + (dir > 0 ? 1 : 3)) % 4; profile::saveSettings(opt.settings); return; }
+            if (a == ANetObjective) { opt.settings.netObjective = (opt.settings.netObjective - 1 + (dir > 0 ? 1 : 6)) % 7 + 1; profile::saveSettings(opt.settings); return; }
+            if (a == ANetSkill) { opt.settings.netSkill = (opt.settings.netSkill + (dir > 0 ? 1 : 2)) % 3; profile::saveSettings(opt.settings); return; }
+            if (a == ANetCeiling) { opt.settings.netCeiling = !opt.settings.netCeiling; profile::saveSettings(opt.settings); return; }
+            if (a == ANetBotVeh) { opt.settings.netBotVehicle = (opt.settings.netBotVehicle + (dir > 0 ? 1 : 2)) % 3; profile::saveSettings(opt.settings); return; }
+            if (a == ANetExtras) { opt.settings.netExtras = (opt.settings.netExtras + (dir > 0 ? 1 : 2)) % 3; profile::saveSettings(opt.settings); return; }
+            if (a == ANetCollide) { opt.settings.netCollide = !opt.settings.netCollide; profile::saveSettings(opt.settings); return; }
+            if (a >= AEnhBarrier && a <= AEnhNoExtraLock) {
+                bool& b = a == AEnhBarrier ? opt.settings.enhBarrier : a == AEnhWater ? opt.settings.enhWater : a == AEnhHostages ? opt.settings.enhHostages : a == AEnhSky ? opt.settings.enhSky : a == AEnhSeams ? opt.settings.enhSeams : a == AEnhSaveAll ? opt.settings.enhSaveAll : opt.settings.enhNoExtraLock;
                 b = !b; profile::saveSettings(opt.settings); return;
             }
             if (a == ALanguage) {                     // OpenAssault: text language, the menu texts reload at once
@@ -590,9 +642,17 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             else if (a == ALevels) { page = Levels; sel = 0; }
             else if (a == ANet) { page = NetMaps; sel = 0; }
             else if (a == ANetVehicle) { opt.settings.netTank = !opt.settings.netTank; profile::saveSettings(opt.settings); }
+            else if (a == ANetBots) { opt.settings.netBots = (opt.settings.netBots + 1) % 4; profile::saveSettings(opt.settings); }
+            else if (a == ANetObjective) { opt.settings.netObjective = opt.settings.netObjective % 7 + 1; profile::saveSettings(opt.settings); }
+            else if (a == ANetSkill) { opt.settings.netSkill = (opt.settings.netSkill + 1) % 3; profile::saveSettings(opt.settings); }
+            else if (a == ANetCeiling) { opt.settings.netCeiling = !opt.settings.netCeiling; profile::saveSettings(opt.settings); }
+            else if (a == ANetBotVeh) { opt.settings.netBotVehicle = (opt.settings.netBotVehicle + 1) % 3; profile::saveSettings(opt.settings); }
+            else if (a == ANetExtras) { opt.settings.netExtras = (opt.settings.netExtras + 1) % 3; profile::saveSettings(opt.settings); }
+            else if (a == ANetCollide) { opt.settings.netCollide = !opt.settings.netCollide; profile::saveSettings(opt.settings); }
             else if (a >= ANetMap0 && a < ANetMap0 + 4) {          // free flight on a network map: no missions, no savegames
                 newGameState();
                 opt.difficulty = pilot; opt.netMap = kNetMaps[a - ANetMap0];
+                opt.netBots = opt.settings.netBots; opt.netObjective = opt.settings.netObjective; opt.netSkill = opt.settings.netSkill;
                 start = true;
             }
             else if (a > ALevel0 && a <= ALevel0 + 6) {            // start the chosen level at its first mission with fresh equipment
@@ -622,7 +682,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             else if (a >= AKey0 && a < AKey0 + CControlCount) capturing = a - AKey0;
             else if (a >= AStick0 && a < AStick0 + SCount) capturingStick = a - AStick0;
             else if (a == AMusic || a == AMusicVol || a == ASfxVol || a == AViewRange || a == ABriefing) adjust(a, 1);
-            else if (a == AFullscreen || a == AHdTex || a == AEnergyAnim || (a >= AEnhBarrier && a <= AEnhSeams) || a == ARumble || a == ALanguage || a == AWinSize || a == AFullSize) adjust(a, 1);
+            else if (a == AFullscreen || a == AHdTex || a == AEnergyAnim || (a >= AEnhBarrier && a <= AEnhNoExtraLock) || a == ARumble || a == ALanguage || a == AWinSize || a == AFullSize) adjust(a, 1);
             else if (a == AViewDist) adjust(a, opt.settings.viewDistance >= 500 ? -18 : 1);
             else if (a == ATop) { top = profile::loadTop(); page = TopTen; }
             else if (a == ACredits) page = Credits;
@@ -634,7 +694,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 else if (page == Levels) { page = Cheats; sel = 0; }
                 else if (page == Cheats) goMain(7);
                 else if (page == NetMaps) goMain(5);
-                else if (page == Enhanced) { page = Detail; sel = 3; }
+                else if (page == Enhanced) { page = Options; sel = 7; }
                 else if (page == Sound || page == Detail || page == Keys || page == Pad) { sel = page == Detail ? 2 : page == Keys ? 3 : page == Pad ? 4 : 0; page = Options; }
                 else goMain(page == Options ? 3 : 1);
             }
@@ -915,6 +975,92 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
 
 enum { RunQuit = 0, RunMenu = 1, RunNextLevel = 2 };
 
+// The pilot's nickname for the network game: GFX 184..187 (Kevin "Hotshot" Rodgers ...) -> Hotshot
+static std::string pilotNick(GameFS& fs, int pilot) {
+    static const char* const kNick[4] = {"Hotshot", "Vampire", "Piecemaker", "Viper"};
+    TextDB gfxText;
+    gfxText.load(fs, "DATA\\MENU\\TEXT\\GFX.CHR");
+    std::string n = gfxText.get(184 + (pilot & 3));
+    size_t a = n.find('"'), b = n.rfind('"');
+    return a != std::string::npos && b > a + 1 ? n.substr(a + 1, b - a - 1) : std::string(kNick[pilot & 3]);
+}
+
+// The network game's lobby (docs/NETWORK_PLAN.md, milestone 3), before the game: the host waits for the players,
+// a client asks for a slot and waits for the start. Returns false if the game cannot go on (message shown).
+static bool netLobby(Options& opt, GameFS& fs) {
+    auto now = [] { return double(SDL_GetTicks()) / 1000.0; };
+    auto pump = [] { SDL_Event e; while (SDL_PollEvent(&e)) if (e.type == SDL_QUIT) return false; return true; };
+    const int pilot = std::clamp(opt.difficulty, 0, 3);
+    const std::string myName = pilotNick(fs, pilot);
+    const bool tank = opt.settings.netTank || std::getenv("XA_NETTANK");
+    std::string err;
+    const double t0 = now();
+    if (opt.netHost) {
+        if (!gNet.host(uint16_t(opt.netPort), myName, tank, err)) { fatal("Could not open the network game on port %d: %s", opt.netPort, err.c_str()); return false; }
+        gNet.info.map = opt.netMap; gNet.info.objective = opt.netObjective; gNet.info.ceiling = opt.settings.netCeiling;
+        gNet.info.extras = opt.settings.netExtras; gNet.info.collision = opt.settings.netCollide;
+        std::printf("Net host: %s on port %u, waiting for %d players\n", opt.netMap.c_str(), unsigned(gNet.localPort()), opt.netPlayers);
+        const char* ws = std::getenv("XA_NETWAIT");                  // seconds to wait for the players (default 120)
+        const double wait = ws ? std::atof(ws) : 120.0;
+        int humans = 1;
+        while (now() - t0 < wait) {
+            gNet.poll(now());
+            int n = 0;
+            for (const auto& sl : gNet.info.slots) if (sl.used && !sl.bot) n++;
+            if (n != humans) {
+                humans = n;
+                std::printf("Net lobby:");
+                for (int k = 0; k < net::kSlots; k++) if (gNet.info.slots[k].used) std::printf(" %d=%s", k, gNet.info.slots[k].name.c_str());
+                std::printf("\n");
+            }
+            if (n >= opt.netPlayers) break;
+            if (!pump()) return false;
+            SDL_Delay(10);
+        }
+        // bot names: the pilots' nicknames not used by a player who has joined (two players with one name are confusing)
+        std::vector<std::string> botNames;
+        for (int k = 1; k <= 3; k++) {
+            const std::string nm = pilotNick(fs, (pilot + k) % 4);
+            bool taken = false;
+            for (const auto& sl : gNet.info.slots) if (sl.used && !sl.bot && sl.name == nm) taken = true;
+            if (!taken) botNames.push_back(nm);
+        }
+        for (int k = 0; botNames.size() < 3 && k < 4; k++) {   // all taken: any others that no player uses
+            const std::string nm = pilotNick(fs, k);
+            bool taken = false;
+            for (const auto& sl : gNet.info.slots) if (sl.used && sl.name == nm) taken = true;
+            if (!taken) botNames.push_back(nm);
+        }
+        while (botNames.size() < 3) botNames.push_back("BOT" + std::to_string(botNames.size() + 1));
+        gNet.reserveBots(opt.netBots, botNames);
+        for (int k = 0; k < net::kSlots; k++)
+            if (gNet.info.slots[k].bot) gNet.info.slots[k].tank = opt.settings.netBotVehicle == 1 || (opt.settings.netBotVehicle == 2 && k % 2 == 1);
+        gNet.startGame();
+        std::printf("Net start: %d players, %d bots\n", humans, opt.netBots);
+    } else {
+        net::Address ha;
+        if (!net::parseAddress(opt.netJoin, uint16_t(opt.netPort), ha)) { fatal("Not a network address: %s", opt.netJoin.c_str()); return false; }
+        if (!gNet.join(ha, myName, tank, err)) { fatal("Could not open a network socket: %s", err.c_str()); return false; }
+        std::printf("Net join: asking %s for a slot\n", net::formatAddress(ha).c_str());
+        bool said = false;
+        while (!(gNet.welcomed() && gNet.info.started)) {
+            gNet.poll(now());
+            if (!gNet.rejected().empty()) { fatal("The network game refused to let us in: %s", gNet.rejected().c_str()); return false; }
+            if (!gNet.welcomed() && now() - t0 > 15.0) { fatal("No network game answers at %s.", net::formatAddress(ha).c_str()); return false; }
+            if (gNet.welcomed() && !said) { said = true; std::printf("Net join: slot %d on %s, waiting for the start\n", gNet.mySlot(), gNet.info.map.c_str()); }
+            if (gNet.hostLost(now())) { fatal("The network game's host is gone."); return false; }
+            if (!pump()) return false;
+            SDL_Delay(10);
+        }
+        opt.netMap = gNet.info.map; opt.netObjective = gNet.info.objective; opt.settings.netCeiling = gNet.info.ceiling;
+        opt.settings.netExtras = gNet.info.extras; opt.settings.netCollide = gNet.info.collision;
+        opt.netBots = 0;                     // the host runs the bots; here they are remote players
+        std::printf("Net joined: slot %d, map %s, objective %d\n", gNet.mySlot(), opt.netMap.c_str(), opt.netObjective);
+    }
+    opt.menu = false;
+    return true;
+}
+
 static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     char lv[64]; std::snprintf(lv, sizeof lv, "DATA\\LEVEL%02d", opt.level);
     if (!opt.netMap.empty()) std::snprintf(lv, sizeof lv, "DATA\\NETWORK\\%s", opt.netMap.c_str());   // free flight on a network map
@@ -939,7 +1085,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     Font fontSmall, fontBig;
     TextPainter text;
     Hud hud2d;
-    hud2d.load(fs, r);
+    hud2d.load(fs, r, !opt.netMap.empty() && (opt.netBots > 0 || gNet.role() != net::Session::Role::None) && opt.model.empty());   // network game: HI_NET cockpit
     if (fontSmall.load(fs, "DATA\\MENU\\FONT\\S_HIGH.DAT")) text.small = {&fontSmall, r.uploadFont(fontSmall.rgba.data(), fontSmall.texW, fontSmall.texH)};
     if (fontBig.load(fs, "DATA\\MENU\\FONT\\B_HIGH.DAT")) text.big = {&fontBig, r.uploadFont(fontBig.rgba.data(), fontBig.texW, fontBig.texH)};
     TextDB missionText, ingameText;
@@ -997,6 +1143,79 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             std::printf("scape type %s (%s):", t->name.c_str(), t->behavior.c_str()); for (const auto& st : t->scapeSets) std::printf(" %s", st.c_str()); std::putchar(10); }
         if (std::getenv("XA_NETDBG")) { std::printf("net start scape:"); for (const auto& st : netStartSets) std::printf(" %s", st.c_str()); std::putchar(10); }
         std::printf("Network map %s: %zu start-scape sets\n", opt.netMap.c_str(), netStartSets.size());
+    }
+    // ---- network game practice (docs/NETWORK_PLAN.md, milestone 1): the rules, the start points and the bots'
+    // vehicles. The bot instances are added here, before anything keeps a Renderer::Instance pointer.
+    const bool netOnline = gNet.role() != net::Session::Role::None;      // --host / --join: other machines
+    const bool netPlay = !opt.netMap.empty() && (opt.netBots > 0 || netOnline) && opt.model.empty();
+    const int me = netOnline ? gNet.mySlot() : 0;                         // the local player's slot (= colour)
+    NetGame netGame;
+    struct BotRt { Bot brain; Heli heli; int inst = -1; bool crashing = false, wrecked = false, tank = false; float crashSpin = 0, smoke = 0, wreckT = 0; };
+    auto botTank = [&](int s) { return opt.settings.netBotVehicle == 1 || (opt.settings.netBotVehicle == 2 && s % 2 == 1); };
+    std::vector<BotRt> bots;
+    int slotHeli[NetGame::kMaxPlayers] = {-1, -1, -1, -1}, slotTank[NetGame::kMaxPlayers] = {-1, -1, -1, -1};   // other players' vehicles
+    if (netPlay) {
+        netGame.settings.objective = opt.netObjective;
+        netGame.settings.extras = opt.settings.netExtras;
+        netGame.settings.collision = opt.settings.netCollide;
+        const char* seed = std::getenv("XA_NETSEED");
+        netGame.rng.seed(seed ? unsigned(std::atoi(seed)) + unsigned(me) : unsigned(SDL_GetTicks()));
+        netGame.collectPlaces(world, types, netStartSets, r.unitScale);
+        // every other slot gets its colour's vehicles (NOSCAPE templates NET_ADV_HELI_PLAYER_n / NET_ADV_TANK_PLAYER_n,
+        // any template of the kind as a fallback), hidden until the slot plays
+        auto tplOf = [&](const std::string& prefix, int s) {
+            int tpl = -1;
+            for (size_t i = 0; i < world.objects().size() && tpl < 0; i++) {
+                const ObjectType* t = types.get(world.objects()[i].objClass);
+                if (t && t->behavior == prefix + std::to_string(s + 1)) tpl = int(i);
+            }
+            for (size_t i = 0; i < world.objects().size() && tpl < 0; i++) {
+                const ObjectType* t = types.get(world.objects()[i].objClass);
+                if (t && t->behavior.rfind(prefix, 0) == 0) tpl = int(i);
+            }
+            return tpl;
+        };
+        auto addVehicle = [&](int tpl) {
+            if (tpl < 0) return -1;
+            const int in = r.addInstance(int(world.objects()[size_t(tpl)].proto), int(world.objects()[size_t(tpl)].objClass), {0, 0, 0}, 0);
+            r.instances()[size_t(in)].hidden = true;
+            r.instances()[size_t(in)].rotorTicks = 0;
+            return in;
+        };
+        for (int s = 0; s < NetGame::kMaxPlayers; s++) {
+            if (s == me) continue;
+            slotHeli[s] = addVehicle(tplOf("NET_ADV_HELI_PLAYER_", s));
+            slotTank[s] = addVehicle(tplOf("NET_ADV_TANK_PLAYER_", s));
+        }
+        const int pilot = std::clamp(opt.difficulty, 0, 3);
+        if (netOnline) {                      // the players come from the session; the host runs the bots
+            for (int s = 0; s < NetGame::kMaxPlayers; s++) {
+                const net::SlotInfo& sl = gNet.info.slots[s];
+                NetPlayer& p = netGame.players[s];
+                p.active = sl.used; p.bot = sl.bot; p.tank = sl.tank; p.color = s; p.name = sl.name;
+                if (sl.used && sl.bot && gNet.role() == net::Session::Role::Host && slotHeli[s] >= 0) {
+                    BotRt b; b.brain.slot = s; b.brain.skill = opt.netSkill; b.tank = botTank(s) && slotTank[s] >= 0;
+                    b.inst = b.tank ? slotTank[s] : slotHeli[s]; p.tank = b.tank;
+                    bots.push_back(b);
+                }
+            }
+            netGame.players[me].active = true;
+        } else {
+            NetPlayer& p0 = netGame.players[0];
+            p0.active = true; p0.color = 0; p0.name = pilotNick(fs, pilot);
+            for (int s = 1; s <= std::min(opt.netBots, NetGame::kMaxPlayers - 1); s++) {
+                NetPlayer& p = netGame.players[s];
+                p.active = true; p.bot = true; p.color = s; p.name = pilotNick(fs, (pilot + s) % 4);
+                if (slotHeli[s] < 0) { p.active = false; continue; }
+                BotRt b; b.brain.slot = s; b.brain.skill = opt.netSkill; b.tank = botTank(s) && slotTank[s] >= 0;
+                b.inst = b.tank ? slotTank[s] : slotHeli[s]; p.tank = b.tank;
+                bots.push_back(b);
+            }
+        }
+        std::printf("Network %s on %s: slot %d, %zu bots, objective %d, start points %zu/%zu/%zu/%zu, pads %zu/%zu/%zu/%zu\n",
+                    netOnline ? "game" : "practice", opt.netMap.c_str(), me, bots.size(), netGame.settings.objective,
+                    netGame.starts[0].size(), netGame.starts[1].size(), netGame.starts[2].size(), netGame.starts[3].size(),
+                    netGame.pads[0].size(), netGame.pads[1].size(), netGame.pads[2].size(), netGame.pads[3].size());
     }
     // Player helicopter = the placed object of type "ADV" (if the level has one).
     int playerWorld = -1;
@@ -1194,7 +1413,12 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         heli.yaw = -po.angle[4] * 6.2831853f / 4096.f;                    // placement angles turn clockwise
         float g = coll.groundBelow(heli.pos + Vec3{0, 0, 5});
         if (g > -1e8f) heli.pos.z = g + heli.clearance;
-        if (!opt.netMap.empty()) {   // free flight: start where network player 1 starts
+        NetPlace np;
+        if (netPlay && netGame.pickStart(me, np)) {   // network practice: a random start point of the own colour
+            heli.pos = np.pos; heli.yaw = np.yaw;
+            heli.pos.z += heli.clearance + 6.f;
+            std::printf("Network start at %.0f %.0f %.0f\n", heli.pos.x, heli.pos.y, heli.pos.z);
+        } else if (!opt.netMap.empty()) {   // free flight: start where network player 1 starts
             for (size_t i = 0; i < world.objects().size(); i++) {
                 const WorldObject& so = world.objects()[i]; const ObjectType* st = types.get(so.objClass);
                 std::string su = so.set; for (auto& ch : su) ch = char(std::toupper((unsigned char)ch));
@@ -1248,6 +1472,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     bool cockpit = opt.cockpit;                             // inside view (HELICOCK.3DI, TYP ADV_COCKPIT)
     const int cockpitModel = models.find("HELICOCK.3DI");
     float deathTimer = 0, missionClock = 0, goalTimer = 0;
+    bool chatOpen = false; std::string chatText;   // network game: the F9 chat line is being typed (keys do not fly)
     // Mission timer (RE 0x51737): [MISSIONTIME] m:s is added as (m*60+s)*60*133/100 ticks of 1/60 s,
     // so unused time carries over to the next mission; it counts down to 0 and nothing happens there.
     float missionTimer = 0, missionTimerStart = 0; bool timerShown = false; std::string lastMissionFile;
@@ -1699,6 +1924,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     };
     enemies.typePresent = [&](const std::string& typ) { return !typeGone(typ); };   // ACTIVATION_WHEN_DESTROYED (0x59d1c)
     Briefing briefing;
+    std::set<std::string> autoCollide;                   // testing (XA_AUTOGOAL): objects of these TYPs count as being in their sphere
     std::function<bool(const MissionFile::Cond&)> evalCond;
     evalCond = [&](const MissionFile::Cond& c) -> bool {
         switch (c.kind) {
@@ -1766,8 +1992,43 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         }
         case MissionFile::Cond::Collided: {
             Vec3 c3{c.sphere[0] * r.unitScale, c.sphere[1] * r.unitScale, c.sphere[2] * r.unitScale};
-            Vec3 d = heli.pos - c3;
-            return deathTimer <= 0 && dot(d, d) < (c.sphere[3] * r.unitScale) * (c.sphere[3] * r.unitScale);
+            const float rad = c.sphere[3] * r.unitScale;
+            // 0x38ee3: the TYP is the player's own vehicle type -> the sphere is tested against the player (0x38f7e otherwise)
+            const int mineCls = typeIndexByName(playerTank ? "ADV_PANZA" : "ADV");
+            const int wantCls = typeIndexByName(c.typ);
+            if (c.typ.empty() || (wantCls >= 0 && wantCls == mineCls) || (wantCls < 0 && upperS(c.typ) == (playerTank ? "ADV_PANZA" : "ADV"))) {
+                Vec3 d = heli.pos - c3;
+                return deathTimer <= 0 && dot(d, d) < rad * rad;
+            }
+            // another type: its listed objects (never the player's types, 0x608b4) inside the sphere against all of them
+            if (autoCollide.count(upperS(c.typ))) return true;            // testing (XA_AUTOGOAL)
+            int total = 0, inside = 0;
+            std::string rest = c.typ;
+            while (true) {
+                size_t pc = rest.find(',');
+                const std::string one = rest.substr(0, pc);
+                if (!one.empty()) {
+                    const int cls = typeIndexByName(one); if (cls < 0) return false;
+                    const ObjectType* ct = types.get(size_t(cls));
+                    const std::string bh = ct ? ct->behavior : std::string();
+                    if (!(bh == "CAMERA" || bh.rfind("ADV_", 0) == 0 || bh.rfind("NET_", 0) == 0))
+                        for (size_t i = 0; i < world.objects().size(); i++) {
+                            if (int(world.objects()[i].objClass) != cls || isTemplateSet(world.objects()[i].set)) continue;
+                            const std::string set = upperS(world.objects()[i].set);
+                            if (enemySets.count(set) && !activeSets.count(set)) continue;
+                            total++;
+                            const Combat::Target* t = combat.target(int(i));
+                            const Renderer::Instance* in = r.instanceForWorldObject(int(i));
+                            if (!in || (t && !t->alive) || enemies.dying(int(i))) continue;
+                            Vec3 d = in->pos - c3;
+                            const float rr = rad + in->radius;
+                            if (dot(d, d) < rr * rr) inside++;
+                        }
+                }
+                if (pc == std::string::npos) break;
+                rest = rest.substr(pc + 1);
+            }
+            return c.nr > 0 ? inside >= c.nr : inside == total;
         }
         case MissionFile::Cond::PathEnd: {
             int cls = typeIndexByName(c.typ);
@@ -1909,7 +2170,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         for (int slot = 0; slot < 2; slot++) {
             int v = opt.settings.keys[c][slot];
             if (v >= kMouse) { if (mb & SDL_BUTTON(v - kMouse)) return true; }
-            else if (v > 0 && v < SDL_NUM_SCANCODES && ks[v]) return true;
+            else if (v > 0 && v < SDL_NUM_SCANCODES && ks[v] && !chatOpen) return true;
         }
         return opt.settings.pad[c] >= pad::kPad && pad::held(opt.settings.pad[c] - pad::kPad);
     };
@@ -1927,6 +2188,393 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
     float titleTimer = 0;
     bool askQuit = false;                        // Esc in a menu-started game: TERMINATE MISSION? (Y/N)
     float levelDone = -1;                        // seconds until the next operation area loads
+    // ---- network game: bots, hits between the participants, respawns, home pads, end of the game, and with
+    // --host / --join the other machines (docs/NETWORK_PLAN.md, milestone 3). Each machine owns its player (the
+    // host also the bots): the shooter's machine decides about hits, the victim's machine about the shot-down.
+    struct NetMsg { std::string text; float time = 0; };
+    std::vector<NetMsg> netMsgs;                 // shot-down messages (newest last)
+    struct RemoteRt {                            // a player on another machine (or a bot of the host)
+        bool has = false, alive = false, crashing = false, tank = false;
+        int life = -1;                           // its respawn counter (newer = respawned)
+        Heli view;                               // the drawn vehicle, smoothed towards the latest state
+        Vec3 tgtPos, tgtVel; float tgtYaw = 0, tgtPitch = 0, tgtRoll = 0;
+    };
+    RemoteRt remote[NetGame::kMaxPlayers];
+    int myLife = 0;                              // the local player's respawn counter (in every State)
+    float netStateClock = 0;                     // State packets: 20 per second
+    double netWall0 = -1, netSimT = 0;           // scripted test runs keep real time while other machines play
+    bool netHostGone = false;
+    Vec3 otherPos[NetGame::kMaxPlayers], otherVel[NetGame::kMaxPlayers];   // radar, marks, lock and lead point
+    int otherInst[NetGame::kMaxPlayers] = {-1, -1, -1, -1};
+    auto partLocked = [&](int t) { return t <= -100 && t > -100 - NetGame::kMaxPlayers; };   // lockedTarget = -100 - slot
+    auto isBotSlot = [&](int s) { for (const auto& b : bots) if (b.brain.slot == s) return true; return false; };
+    auto ownsSlot = [&](int s) { return s == me || isBotSlot(s); };
+    auto netNow = [] { return double(SDL_GetTicks()) / 1000.0; };
+    auto netAddMsg = [&](const std::string& t, float secs = 4.f) {
+        netMsgs.push_back({t, secs});
+        if (netMsgs.size() > 4) netMsgs.erase(netMsgs.begin());
+    };
+    auto netSpawnBot = [&](BotRt& b) {
+        NetPlayer& p = netGame.players[b.brain.slot];
+        NetPlace pl;
+        if (!netGame.pickStart(p.color, pl)) { pl.pos = heli.pos + Vec3{25.f * float(b.brain.slot), 0, 10}; pl.yaw = 0; }
+        b.heli = Heli{};
+        b.heli.unitScale = r.unitScale;
+        if (b.tank) {                        // the tank's height above its tracks from the model (like configureVehicle)
+            b.heli.tank = true; b.heli.radius = 3.f;
+            const Renderer::Instance& ti = r.instances()[size_t(b.inst)];
+            if (ti.model >= 0 && size_t(ti.model) < models.models().size()) b.heli.clearance = std::max(0.5f, -float(models.models()[size_t(ti.model)].bboxMin[2]) * r.unitScale);
+        }
+        b.heli.pos = pl.pos; b.heli.pos.z += b.heli.clearance + (b.tank ? 1.f : 6.f); b.heli.yaw = pl.yaw;
+        b.heli.rotorSpeed = 1.f; b.heli.landed = false;
+        b.crashing = false; b.wrecked = false; b.wreckT = 0; b.brain.reset();
+        netGame.respawned(b.brain.slot);
+        remote[b.brain.slot].life++;             // the bot's respawn counter (the host sends it in the bot's State)
+        p.pos = b.heli.pos;
+        Renderer::Instance& in = r.instances()[size_t(b.inst)];
+        in.hidden = false; in.pos = b.heli.pos; in.rot = b.heli.rotation();
+    };
+    auto netName = [&](int slot) { return slot >= 0 && slot < NetGame::kMaxPlayers ? netGame.players[slot].name : std::string("?"); };
+    std::map<int, std::string> voiceText[6];     // SPEAK_E\NETWORK\SETn\SPEECH.TXT: [n]{text}
+    auto voiceLine = [&](int set, int n) {
+        std::map<int, std::string>& m = voiceText[std::clamp(set, 1, 5)];
+        if (m.empty()) {
+            std::vector<uint8_t> raw;
+            char path[64]; std::snprintf(path, sizeof path, "DATA.SFX\\SPEAK_E\\NETWORK\\SET%d\\SPEECH.TXT", std::clamp(set, 1, 5));
+            if (fs.read(path, raw)) {
+                const std::string t(raw.begin(), raw.end());
+                for (size_t a = t.find('['); a != std::string::npos; a = t.find('[', a + 1)) {
+                    const size_t b = t.find("]{", a), c = b == std::string::npos ? b : t.find('}', b);
+                    if (c == std::string::npos) break;
+                    m[std::atoi(t.c_str() + a + 1)] = t.substr(b + 2, c - b - 2);
+                }
+            }
+            m[-1] = "";                          // loaded
+        }
+        auto it = m.find(n);
+        return it == m.end() ? std::string() : it->second;
+    };
+    auto netVoicePlay = [&](int slot, int set, int n) {
+        char f[64]; std::snprintf(f, sizeof f, "NETWORK\\SET%d\\NW%02d.DAT", std::clamp(set, 1, 5), n);
+        speak(f);
+        const std::string t = voiceLine(set, n);
+        if (!t.empty()) { netAddMsg(netName(slot) + ": " + t); std::printf("Net voice %s: %s\n", netName(slot).c_str(), t.c_str()); }
+    };
+    // voice message of a category (0x99384): 1 SOS, 2 lay low, 3 after a kill, 4 threat, 5 taunt, 6 going down. The sets
+    // 3-5 have fewer phrases ([0x25c51d] > 2). The player's set is the slot's (the original's menu choice is not known).
+    auto netVoice = [&](int cat) {
+        static const int lo[7] = {0, 10, 20, 30, 50, 70, 80}, hiFull[7] = {0, 15, 22, 49, 67, 79, 95}, hiSmall[7] = {0, 11, 20, 31, 59, 71, 82};
+        if (cat < 1 || cat > 6) return;
+        const int set = me % 5 + 1;
+        const int n = std::uniform_int_distribution<int>(lo[cat], set > 2 ? hiSmall[cat] : hiFull[cat])(netGame.rng);
+        netVoicePlay(me, set, n);
+        if (netOnline) { net::Writer w; w.u8(uint8_t(me)); w.u8(uint8_t(set)); w.u8(uint8_t(n)); gNet.send(net::MsgType::Voice, w.bytes(), true); }
+    };
+    auto netChat = [&](const std::string& utf8) {   // F9: a line for everybody (0x46, "%s: %s")
+        netAddMsg(netName(me) + ": " + lang::toFont(utf8), 8.f);
+        std::printf("Net chat %s: %s\n", netName(me).c_str(), utf8.c_str());
+        if (netOnline) { net::Writer w; w.u8(uint8_t(me)); w.str(utf8); gNet.send(net::MsgType::Chat, w.bytes(), true); }
+    };
+    // damage to a participant this machine owns (the local player or a bot)
+    auto netApplyHit = [&](int victim, int shooter, float dmg) {
+        if (victim == me) {                  // the player: through the normal damage path (shield, rumble, crash)
+            if (deathTimer > 0) return;
+            combat.damagePlayer(dmg * (playerTank ? 0.25f : 0.5f));
+            if (shooter >= 0 && shooter != me) { netGame.players[me].lastAttacker = shooter; netGame.players[me].lastHitAge = 0; }
+            return;
+        }
+        if (!netGame.hit(victim, shooter, dmg)) return;
+        for (auto& b : bots) if (b.brain.slot == victim) {   // shot down: out of control, it falls
+            if (b.tank) { std::printf("Net tank down: %s (slot %d)\n", netName(victim).c_str(), victim); b.wrecked = true; b.wreckT = 0; combat.explodeAt(b.heli.pos, 25.f, true); continue; }
+            b.crashing = true; b.crashSpin = 2.5f + 1.5f * float(victim % 2); b.heli.vel.z = std::max(b.heli.vel.z, 3.f);
+            combat.explodeAt(b.heli.pos, 6.f, false);
+        }
+    };
+    if (netPlay) {
+        for (auto& b : bots) { remote[b.brain.slot].life = 0; netSpawnBot(b); }
+        combat.localSlot = me;
+        combat.logShots = netOnline;
+        combat.applyExtrasMode(netGame.settings.extras);
+        combat.participants.assign(NetGame::kMaxPlayers, Combat::Participant{});
+        combat.onParticipantPickup = [&](int slot, int extra) {
+            NetPlayer& p = netGame.players[slot];
+            std::printf("Net pickup: %s takes extra %d\n", p.name.c_str(), extra);
+            if (!ownsSlot(slot)) return;         // a remote player's shield comes with its State
+            if (extra == Combat::kExtraMaxShield) p.shield = NetGame::kMaxShield;
+            else if (extra == Combat::kExtraShield) p.shield = std::min(NetGame::kMaxShield, p.shield + 2000.f);
+        };
+        combat.onParticipantHit = [&](int victim, int shooter, float dmg, Vec3) {
+            if (!ownsSlot(shooter)) return;      // another machine's shot: only a picture here, its machine decides
+            if (ownsSlot(victim)) { netApplyHit(victim, shooter, dmg); return; }
+            if (!netOnline) return;
+            net::Writer w; w.u8(uint8_t(victim)); w.u8(uint8_t(shooter)); w.f32(dmg);
+            gNet.send(net::MsgType::Hit, w.bytes(), true);   // the victim's machine applies it
+        };
+    }
+    auto netSendState = [&](int slot, const Heli& v, bool alive, bool crash, bool tank, int life, float shield) {
+        net::Writer w;
+        w.u8(uint8_t(slot)); w.u8(uint8_t((alive ? 1 : 0) | (crash ? 2 : 0) | (tank ? 4 : 0))); w.u16(uint16_t(life));
+        w.f32(v.pos.x); w.f32(v.pos.y); w.f32(v.pos.z); w.f32(v.vel.x); w.f32(v.vel.y); w.f32(v.vel.z);
+        w.f32(v.yaw); w.f32(v.tiltPitch); w.f32(v.tiltRoll); w.f32(shield); w.f32(netGame.elapsed);
+        gNet.send(net::MsgType::State, w.bytes());
+    };
+    auto netReceive = [&]() {                // the other machines' packets (once per step)
+        const double now = netNow();
+        for (const net::Packet& pk : gNet.poll(now)) {
+            net::Reader rd(pk.payload.data(), pk.payload.size());
+            switch (pk.h.type) {
+            case net::MsgType::State: {
+                const int s = rd.u8(); const uint8_t f = rd.u8(); const int life = rd.u16();
+                const float px = rd.f32(), py = rd.f32(), pz = rd.f32(), vx = rd.f32(), vy = rd.f32(), vz = rd.f32();
+                const float yaw = rd.f32(), pitch = rd.f32(), roll = rd.f32(), shield = rd.f32(), elapsed = rd.f32();
+                if (!rd.ok() || s < 0 || s >= NetGame::kMaxPlayers || ownsSlot(s)) break;
+                const Vec3 pos{px, py, pz}, vel{vx, vy, vz};
+                RemoteRt& R = remote[s];
+                NetPlayer& p = netGame.players[s];
+                if (!R.has) { R.view = Heli{}; R.view.unitScale = r.unitScale; R.view.pos = pos; R.view.yaw = yaw; R.view.rotorSpeed = 1.f; }
+                R.has = true; R.tgtPos = pos; R.tgtVel = vel; R.tgtYaw = yaw; R.tgtPitch = pitch; R.tgtRoll = roll;
+                R.alive = f & 1; R.crashing = f & 2; R.tank = f & 4;
+                if (R.alive && life != R.life && !p.alive) netGame.respawned(s);   // a newer life: it is back
+                if (R.alive) R.life = life;
+                if (p.alive) p.shield = shield;
+                p.tank = R.tank; p.active = true;
+                if (pk.h.slot == 0 && gNet.role() == net::Session::Role::Client) netGame.elapsed = elapsed;   // the host's clock
+                break;
+            }
+            case net::MsgType::Shot: {
+                const int sh = rd.u8(); const uint8_t f = rd.u8(); const int tgt = int(int8_t(rd.u8()));
+                const float ox = rd.f32(), oy = rd.f32(), oz = rd.f32(), vx = rd.f32(), vy = rd.f32(), vz = rd.f32();
+                if (rd.ok() && sh < NetGame::kMaxPlayers && !ownsSlot(sh)) combat.addRemoteShot(sh, {ox, oy, oz}, {vx, vy, vz}, f & 1, tgt);
+                break;
+            }
+            case net::MsgType::Hit: {
+                const int v = rd.u8(), sh = rd.u8(); const float dmg = rd.f32();
+                if (rd.ok() && v < NetGame::kMaxPlayers && ownsSlot(v)) netApplyHit(v, sh < NetGame::kMaxPlayers ? sh : -1, dmg);
+                break;
+            }
+            case net::MsgType::Extra: {      // another machine's player took an extra (0x4f)
+                const int kind = rd.u8(); const float ex = rd.f32(), ey = rd.f32(), ez = rd.f32();
+                if (rd.ok()) combat.removeExtraAt(kind, {ex, ey, ez});
+                break;
+            }
+            case net::MsgType::Voice: {
+                const int vs = rd.u8(), set = rd.u8(), n = rd.u8();
+                if (rd.ok() && vs < NetGame::kMaxPlayers && vs != me) netVoicePlay(vs, set, n);
+                break;
+            }
+            case net::MsgType::Chat: {
+                const int cs = rd.u8(); const std::string t = rd.str();
+                if (rd.ok() && cs < NetGame::kMaxPlayers && cs != me) {
+                    netAddMsg(netName(cs) + ": " + lang::toFont(t), 8.f);
+                    std::printf("Net chat %s: %s\n", netName(cs).c_str(), t.c_str());
+                }
+                break;
+            }
+            case net::MsgType::Results: {    // the host's final table (0x4e)
+                if (pk.h.slot != 0) break;
+                for (int k = 0; k < NetGame::kMaxPlayers; k++) {
+                    const uint8_t act = rd.u8(), kl = rd.u8(), df = rd.u8();
+                    if (!rd.ok()) break;
+                    NetPlayer& q = netGame.players[k];
+                    if (act) { q.active = true; q.kills = kl; q.defeats = df; }
+                }
+                if (rd.ok()) { netGame.over = true; std::printf("Net results from the host\n"); }
+                break;
+            }
+            case net::MsgType::Kill: {
+                const int v = rd.u8(), k = int(int8_t(rd.u8()));
+                if (!rd.ok() || v >= NetGame::kMaxPlayers || ownsSlot(v)) break;
+                netGame.players[v].lastAttacker = -1;          // the victim's machine already chose the killer
+                netGame.shotDown(v, k < NetGame::kMaxPlayers ? k : -1);
+                break;
+            }
+            default: break;
+            }
+        }
+        for (int s : gNet.takeLeft()) {
+            if (s < 0 || s >= NetGame::kMaxPlayers) continue;
+            if (s == 0 && gNet.role() == net::Session::Role::Client) { netHostGone = true; continue; }
+            if (netGame.players[s].active) {
+                char buf[160]; std::snprintf(buf, sizeof buf, lang::tr("%s left the game.").c_str(), netName(s).c_str());
+                netAddMsg(buf); std::printf("Net: %s\n", buf);
+            }
+            netGame.players[s].active = false; remote[s] = RemoteRt{};
+        }
+        if (gNet.hostLost(now)) netHostGone = true;
+        for (int s = 0; s < NetGame::kMaxPlayers; s++) {   // late joiners and names from the host's list
+            const net::SlotInfo& sl = gNet.info.slots[s];
+            if (ownsSlot(s) || !sl.used) continue;
+            NetPlayer& p = netGame.players[s];
+            if (!p.active) { p = NetPlayer{}; p.active = true; p.color = s; p.bot = sl.bot; p.tank = sl.tank; }
+            p.name = sl.name;
+        }
+    };
+    auto netStep = [&](float dt) {   // one simulation step
+        if (netOnline) {
+            if (scripted > 0) {          // scripted test runs: no faster than real time, the other machine plays live
+                const double nowW = netNow();
+                if (netWall0 < 0) netWall0 = nowW - netSimT;
+                netSimT += dt;
+                const double ahead = netSimT - (nowW - netWall0);
+                if (ahead > 0.001) SDL_Delay(Uint32(ahead * 1000.0));
+            }
+            netReceive();
+        }
+        NetPlayer& my = netGame.players[me];
+        my.pos = heli.pos; my.tank = playerTank;
+        my.alive = deathTimer <= 0;
+        my.shield = combat.arms.shield;
+        if (my.alive && netGame.onPad(me, heli.pos) && combat.arms.shield < NetGame::kMaxShield)   // own home pad (0x36c2e)
+            combat.arms.shield = std::min(NetGame::kMaxShield, combat.arms.shield + NetGame::kPadCharge * dt);
+        for (auto& b : bots) {
+            NetPlayer& p = netGame.players[b.brain.slot];
+            Renderer::Instance& in = r.instances()[size_t(b.inst)];
+            if (p.alive) {
+                BotOrders o = b.brain.think(b.heli, netGame, coll, dt, netGame.rng);
+                b.heli.update(o.in, dt, &coll);
+                if (opt.settings.netCeiling && b.heli.pos.z > ceilingZ) { b.heli.pos.z = ceilingZ; b.heli.vel.z = std::min(b.heli.vel.z, 0.f); }   // same height limit as the player
+                b.heli.rotorTicks += dt * 25.f * b.heli.rotorSpeed * 1.6f;
+                if (netGame.onPad(b.brain.slot, b.heli.pos) && p.shield < NetGame::kMaxShield)
+                    p.shield = std::min(NetGame::kMaxShield, p.shield + NetGame::kPadCharge * dt);
+                const Vec3 muzzle = b.heli.pos + b.heli.rotation().transformPoint(b.tank ? Vec3{0, 5.f, 1.2f} : Vec3{0, 8.5f, -1.6f});
+                if (o.gun) combat.fireAsParticipant(b.brain.slot, muzzle, o.aim, b.heli.vel, false);
+                if (o.rocket) combat.fireAsParticipant(b.brain.slot, muzzle, o.aim, b.heli.vel, true, b.brain.target());
+            } else if (b.crashing) {        // falls spinning until it hits something (like the player)
+                b.heli.vel.z -= 30.f * dt;
+                b.heli.yaw += b.crashSpin * dt;
+                b.heli.tiltRoll = std::min(b.heli.tiltRoll + dt * 0.7f, 0.9f);
+                b.heli.rotorSpeed = std::max(0.f, b.heli.rotorSpeed - dt * 0.3f);
+                b.heli.rotorTicks += dt * 25.f * b.heli.rotorSpeed * 1.6f;
+                b.smoke -= dt;
+                if (b.smoke <= 0) { combat.smokePuff(b.heli.pos, 4.f); combat.firePuff(b.heli.pos, 2.5f); b.smoke = 0.05f; }
+                Vec3 next = b.heli.pos + b.heli.vel * dt, hit; int owner;
+                float g = coll.groundBelow(b.heli.pos + Vec3{0, 0, 1});
+                if (coll.raycast(b.heli.pos, next, hit, owner) || (g > -1e8f && next.z - b.heli.clearance <= g) || p.deadTime > 8.f) {
+                    b.crashing = false; b.wrecked = true; b.wreckT = 0;
+                    combat.explodeAt(b.heli.pos, 25.f, true);
+                } else b.heli.pos = next;
+            } else {
+                b.wreckT += dt;            // respawn: 200 ticks after being shot down (0x25391c), at least 1 s after the wreck
+                if (p.deadTime >= NetGame::kRespawnDelay && b.wreckT >= 1.f) netSpawnBot(b);
+            }
+            p.pos = b.heli.pos;
+            in.pos = b.heli.pos; in.rot = b.heli.rotation(); in.rotorTicks = b.heli.rotorTicks; in.hidden = b.wrecked;
+            otherPos[b.brain.slot] = b.heli.pos; otherVel[b.brain.slot] = b.heli.vel; otherInst[b.brain.slot] = b.inst;
+        }
+        for (int s = 0; s < NetGame::kMaxPlayers; s++) {   // the other machines' vehicles: dead reckoning + smoothing
+            if (ownsSlot(s)) continue;
+            RemoteRt& R = remote[s];
+            NetPlayer& p = netGame.players[s];
+            const int want = R.tank && slotTank[s] >= 0 ? slotTank[s] : slotHeli[s];
+            for (int vi : {slotHeli[s], slotTank[s]}) if (vi >= 0 && vi != want) r.instances()[size_t(vi)].hidden = true;
+            otherInst[s] = -1;
+            if (want < 0) continue;
+            Renderer::Instance& in = r.instances()[size_t(want)];
+            if (!R.has || !p.active) { in.hidden = true; continue; }
+            R.tgtPos = R.tgtPos + R.tgtVel * dt;
+            const float k = std::min(1.f, 10.f * dt);
+            const Vec3 d = R.tgtPos - R.view.pos;
+            if (dot(d, d) > 60.f * 60.f) R.view.pos = R.tgtPos;           // too far off (respawn): jump
+            else R.view.pos = R.view.pos + d * k;
+            auto turn = [&](float& ang, float t) { ang += std::remainder(t - ang, 6.2831853f) * k; };
+            turn(R.view.yaw, R.tgtYaw); turn(R.view.tiltPitch, R.tgtPitch); turn(R.view.tiltRoll, R.tgtRoll);
+            R.view.vel = R.tgtVel;
+            if (R.alive || R.crashing) R.view.rotorTicks += dt * 25.f * 1.6f;
+            p.pos = R.view.pos;
+            in.pos = R.view.pos; in.rot = R.view.rotation(); in.rotorTicks = R.view.rotorTicks;
+            in.hidden = !(R.alive || R.crashing);
+            otherPos[s] = R.view.pos; otherVel[s] = R.view.vel; otherInst[s] = want;
+        }
+        {   // taken extras come back after (6 - players) * 600 ticks (0x79e13)
+            int n = 0;
+            for (const auto& q : netGame.players) if (q.active) n++;
+            combat.extraRespawn = float(std::max(1, 6 - n) * 600) / 70.f;
+        }
+        if (netGame.settings.collision) {   // the vehicles push each other apart (0x2e17d5; the exact original effect is not known)
+            auto push = [&](Vec3& pos, Vec3& vel, int self) {
+                for (int k = 0; k < NetGame::kMaxPlayers; k++) {
+                    if (k == self || !netGame.players[k].active || !netGame.players[k].alive) continue;
+                    const Vec3 op = k == me ? heli.pos : otherPos[k];
+                    if (k != me && otherInst[k] < 0) continue;
+                    Vec3 d = pos - op;
+                    const float l2 = dot(d, d), rr = 8.f;
+                    if (l2 >= rr * rr || l2 < 1e-6f) continue;
+                    const float l = std::sqrt(l2);
+                    const Vec3 n = d * (1.f / l);
+                    pos = pos + n * (rr - l);
+                    const float vn = dot(vel, n);
+                    if (vn < 0) vel = vel - n * (vn * 1.5f);
+                }
+            };
+            if (my.alive) push(heli.pos, heli.vel, me);
+            for (auto& b : bots) if (netGame.players[b.brain.slot].alive) push(b.heli.pos, b.heli.vel, b.brain.slot);
+        }
+        netGame.shieldPickups.clear();
+        combat.shieldPickups(netGame.shieldPickups);
+        for (int k = 0; k < NetGame::kMaxPlayers; k++) {
+            Combat::Participant& cp = combat.participants[size_t(k)];
+            if (k == me) cp = {heli.pos, 4.f, my.alive};
+            else if (isBotSlot(k)) cp = {otherPos[k], 4.f, netGame.players[k].alive};
+            else cp = {remote[k].view.pos, 4.f, netGame.players[k].active && netGame.players[k].alive && remote[k].has && remote[k].alive};
+        }
+        netGame.update(dt);
+        for (const auto& e : netGame.takeEvents()) {
+            if (e.victim == me) netVoice(6);       // "I'm going down" (0x37085 -> 0x99384, 6)
+            if (netOnline && ownsSlot(e.victim)) {   // our participant is down: everybody counts it (reliable)
+                net::Writer w; w.u8(uint8_t(e.victim)); w.u8(uint8_t(int8_t(e.killer)));
+                gNet.send(net::MsgType::Kill, w.bytes(), true);
+            }
+            char buf[160];
+            if (e.victim == me && e.killer >= 0) std::snprintf(buf, sizeof buf, "%s%s", netName(e.killer).c_str(), ingameText.get(221).c_str());
+            else if (e.killer == me) std::snprintf(buf, sizeof buf, "%s%s%s", ingameText.get(222).c_str(), netName(e.victim).c_str(), ingameText.get(223).c_str());
+            else if (e.killer >= 0) std::snprintf(buf, sizeof buf, lang::tr("%s shot down %s.").c_str(), netName(e.killer).c_str(), netName(e.victim).c_str());
+            else if (e.victim == me) std::snprintf(buf, sizeof buf, "%s", lang::tr("You crashed.").c_str());
+            else std::snprintf(buf, sizeof buf, lang::tr("%s crashed.").c_str(), netName(e.victim).c_str());
+            netAddMsg(buf);
+            std::printf("Net %.1f s: %s (kills", netGame.elapsed, buf);
+            for (const auto& q : netGame.players) if (q.active) std::printf(" %d", q.kills);
+            std::printf(")\n");
+        }
+        if (netOnline) {
+            for (const auto& f : combat.fired) {   // shots fired here (the player's and the bots') for the other machines
+                net::Writer w;
+                w.u8(uint8_t(f.shooter)); w.u8(f.rocket ? 1 : 0); w.u8(uint8_t(int8_t(f.targetSlot)));
+                w.f32(f.origin.x); w.f32(f.origin.y); w.f32(f.origin.z); w.f32(f.vel.x); w.f32(f.vel.y); w.f32(f.vel.z);
+                gNet.send(net::MsgType::Shot, w.bytes());
+            }
+            combat.fired.clear();
+            for (const auto& t : combat.taken) {   // extras the player took: gone on every machine (0x4f, reliable)
+                net::Writer w; w.u8(uint8_t(t.kind)); w.f32(t.pos.x); w.f32(t.pos.y); w.f32(t.pos.z);
+                gNet.send(net::MsgType::Extra, w.bytes(), true);
+            }
+            combat.taken.clear();
+            netStateClock -= dt;
+            if (netStateClock <= 0) {        // 20 State packets a second (the original: at most every 6 ticks)
+                netStateClock += 0.05f;
+                netSendState(me, heli, my.alive, crashing, playerTank, myLife, combat.arms.shield);
+                for (const auto& b : bots)
+                    netSendState(b.brain.slot, b.heli, netGame.players[b.brain.slot].alive, b.crashing, b.tank, remote[b.brain.slot].life,
+                                 netGame.players[b.brain.slot].shield);
+            }
+            if (netHostGone && !endScreen && !netGame.over) {
+                std::printf("Net: the host is gone\n");
+                netAddMsg(lang::tr("The connection to the host is lost."));
+                netGame.over = true;
+            }
+        }
+        if (netGame.over && !endScreen) {   // objective reached or time up (0x964e0): results
+            endScreen = true; endT = 0; endToMenu = true;
+            if (netOnline && gNet.role() == net::Session::Role::Host) {   // the final table for everyone (0x4e)
+                net::Writer w;
+                for (const auto& q : netGame.players) { w.u8(q.active ? 1 : 0); w.u8(uint8_t(q.kills)); w.u8(uint8_t(q.defeats)); }
+                gNet.send(net::MsgType::Results, w.bytes(), true);
+            }
+            std::printf("Net game over after %.1f s:", netGame.elapsed);
+            for (const auto& q : netGame.players) if (q.active) std::printf(" %s %d/%d", q.name.c_str(), q.kills, q.defeats);
+            std::printf("\n");
+            scripted = std::min(scripted, 0.f);
+        }
+    };
     while (running) {
         SDL_Event e;
         bool takeShot = false;
@@ -1944,6 +2592,21 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (e.type == SDL_QUIT) running = false;
             if (endScreen) {                                              // level-end screen: a key continues
                 if (e.type == SDL_KEYDOWN && endT > 1.f) { if (bonusLeft > 0) { combat.score += int(bonusLeft * float(combat.scorePercent)); bonusLeft = 0; } opt.carryScore = combat.score; opt.carryTicks = playTicks; opt.carryArms = toSaveArms(); opt.haveArms = true; exitCode = endToMenu ? RunMenu : RunNextLevel; running = false; }
+                continue;
+            }
+            if (chatOpen) {                  // the F9 chat line: Enter sends, Esc cancels, the other keys type
+                if (e.type == SDL_TEXTINPUT) { if (chatText.size() < 37) chatText += e.text.text; }
+                else if (e.type == SDL_KEYDOWN) {
+                    const SDL_Keycode ck = e.key.keysym.sym;
+                    if (ck == SDLK_BACKSPACE && !chatText.empty()) { do chatText.pop_back(); while (!chatText.empty() && (uint8_t(chatText.back()) & 0xC0) == 0x80); }
+                    else if (ck == SDLK_RETURN || ck == SDLK_KP_ENTER) { if (!chatText.empty()) netChat(chatText); chatOpen = false; SDL_StopTextInput(); }
+                    else if (ck == SDLK_ESCAPE) { chatOpen = false; SDL_StopTextInput(); }
+                }
+                if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_TEXTINPUT) continue;
+            }
+            if (netOnline && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F9 && !e.key.repeat) { chatOpen = true; chatText.clear(); SDL_StartTextInput(); continue; }
+            if (netPlay && e.type == SDL_KEYDOWN && (e.key.keysym.mod & KMOD_ALT) && e.key.keysym.sym >= SDLK_1 && e.key.keysym.sym <= SDLK_5) {
+                if (!e.key.repeat) netVoice(int(e.key.keysym.sym - SDLK_1) + 1);   // Alt+1..5: voice messages
                 continue;
             }
             if (e.type == SDL_KEYDOWN && briefing.active() && (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_SPACE || e.key.keysym.sym == SDLK_RETURN)) { briefing.skip(); continue; }
@@ -2126,6 +2789,16 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (scripted > 0) {
                 in.forward = opt.flyInput[0]; in.strafe = opt.flyInput[1]; in.lift = opt.flyInput[2];
                 in.yawRate = opt.flyInput[3];
+                if (netPlay && std::getenv("XA_NETAUTO")) {   // testing: the player flies like a bot
+                    static Bot autoBot; autoBot.slot = me; autoBot.skill = opt.netSkill;
+                    BotOrders o = autoBot.think(heli, netGame, coll, step, netGame.rng);
+                    in = o.in;
+                    if (deathTimer <= 0) {
+                        const Vec3 muzzle = heli.pos + heli.rotation().transformPoint({0, 8.5f, -1.6f});
+                        if (o.gun) combat.fireAsParticipant(me, muzzle, o.aim, heli.vel, false);
+                        if (o.rocket) combat.fireAsParticipant(me, muzzle, o.aim, heli.vel, true, autoBot.target());
+                    }
+                }
                 dt = step; scripted -= step;
                 Vec3 tgt;
                 if (const char* tp = std::getenv("XA_TP")) {                 // testing: teleport once (GL units)
@@ -2311,13 +2984,15 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         if (combat.arms.magmaOn && flameT <= 0) { flameT = 0.04f; combat.firePuff(heli.pos - fwd * (playerTank ? 5.f : 7.f) + Vec3{0, 0, 1.f}, 2.2f); }   // AFTERBURNER (MAGMASTRAHL)
                     }
                 }
-                if (heli.pos.z > ceilingZ) { heli.pos.z = ceilingZ; heli.vel.z = std::min(heli.vel.z, 0.f); }   // MAXHEIGHT of the area
+                if (heli.pos.z > ceilingZ && (opt.netMap.empty() || opt.settings.netCeiling)) { heli.pos.z = ceilingZ; heli.vel.z = std::min(heli.vel.z, 0.f); }   // MAXHEIGHT of the area (network maps: switchable)
                 Mat4 hr = Mat4::rotZ(heli.yaw);
                 Vec3 aim = normalize(hr.transformPoint({0, std::cos(aimPitch), std::sin(aimPitch)}));
                 // RE 0x693c6: the guns fire straight ahead; with a locked target within +-150/4096 turn
                 // (13 deg) of the nose the shot is aimed at the target (vertical and horizontal).
-                if (lockedTarget >= 0) {
-                    if (const Renderer::Instance* ti = r.instanceForWorldObject(lockedTarget)) {
+                const Renderer::Instance* lockInst = lockedTarget >= 0 ? r.instanceForWorldObject(lockedTarget) : nullptr;
+                if (partLocked(lockedTarget) && otherInst[-100 - lockedTarget] >= 0) lockInst = &r.instances()[size_t(otherInst[-100 - lockedTarget])];
+                if (lockInst) {
+                    if (const Renderer::Instance* ti = lockInst) {
                         Vec3 muzzle = heli.pos + heli.rotation().transformPoint(playerTank ? Vec3{0, 5.f, 1.2f} : Vec3{0, 8.5f, -1.6f});
                         Vec3 d = ti->pos + Vec3{0, 0, 1.f} - muzzle;
                         float ty = std::atan2(-d.x, d.y), dyaw = ty - heli.yaw;
@@ -2329,7 +3004,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 // The crosshair is projected from the vehicle's centre (heli.pos + aim * 180) while the guns sit 1.6 below it:
                 // parallel shots ran visibly under the crosshair. They converge on the crosshair point instead (not for a
                 // locked target, which already has its own direction).
-                if (lockedTarget < 0) {
+                if (lockedTarget == -1) {
                     const Vec3 gunPos = heli.pos + heli.rotation().transformPoint(playerTank ? Vec3{0, 5.f, 1.2f} : Vec3{0, 8.5f, -1.6f});
                     Vec3 toCross = heli.pos + aim * 180.f - gunPos;
                     if (dot(toCross, toCross) > 1.f) aim = normalize(toCross);
@@ -2347,6 +3022,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                                       : combat.fireRocket(o, aim, heli.vel, lockedTarget);
                     if (fired) { pylon++; pad::rumble(bomb || thud ? 0.8f : 0.4f, bomb || thud ? 400 : 150); }
                 }
+                if (netPlay && !endScreen) netStep(step);
+                else if (netOnline) netReceive();   // results screen: stay in touch (the host's final table may still come)
                 combat.setPlayer(heli.pos, 4.f, deathTimer <= 0);
                 combat.playerLanded = heli.landed || (heli.pos.z - coll.groundBelow(heli.pos + Vec3{0, 0, 1}) < heli.clearance + 1.5f && dot(heli.vel, heli.vel) < 4.f);
                 enemies.update(step, heli.pos, deathTimer <= 0);
@@ -2370,6 +3047,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         heli.vel.z = std::max(heli.vel.z, 3.f);
                         combat.explodeAt(heli.pos, 6.f, false);
                         std::printf("Helicopter destroyed\n");
+                        if (netPlay) netGame.shotDown(me, -1);   // the kill goes to the last attacker (0x56e25 -> 0x4c)
                         playMusic("DEAD", false);
                     }
                 } else {
@@ -2391,7 +3069,18 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                         } else heli.pos = next;
                     }
                     deathTimer -= step;
-                    if (deathTimer <= 0) {           // respawn on the pad and restart the mission
+                    if (deathTimer <= 0 && netPlay) {   // network game: a random own start point, full shield, start weapons (0x40f6d)
+                        NetPlace pl;
+                        Heli fresh; configureVehicle(fresh);
+                        fresh.pos = heli.pos; fresh.yaw = heli.yaw;
+                        if (netGame.pickStart(me, pl)) { fresh.pos = pl.pos; fresh.pos.z += fresh.clearance + 6.f; fresh.yaw = pl.yaw; }
+                        fresh.rotorSpeed = 1.f; fresh.landed = false;
+                        heli = fresh;
+                        combat.resetArms(2);
+                        combat.arms.shield = Combat::kMaxShield; crashing = false;
+                        playerInst->hidden = false;
+                        netGame.respawned(me); myLife++;
+                    } else if (deathTimer <= 0) {           // respawn on the pad and restart the mission
                         respawnHeli();
                         combat.arms.shield = Combat::kMaxShield; combat.arms.rockets = std::max(combat.arms.rockets, 2); crashing = false;
                         playerInst->hidden = false;
@@ -2612,7 +3301,11 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                                 for (const auto& c : rule.conds) {
                                     if (std::max(0, c.order) != want || evalCond(c)) continue;
                                     std::printf("autogoal %s: kind %d %s\n", mission.file.c_str(), int(c.kind), c.typ.c_str());
-                                    if (c.kind == MissionFile::Cond::Collided) { heli.pos = {c.sphere[0] * r.unitScale, c.sphere[1] * r.unitScale, c.sphere[2] * r.unitScale}; heli.vel = {}; heli.landed = false; }
+                                    if (c.kind == MissionFile::Cond::Collided) {
+                                        const bool own = typeIndexByName(c.typ) == typeIndexByName(playerTank ? "ADV_PANZA" : "ADV");
+                                        if (own) { heli.pos = {c.sphere[0] * r.unitScale, c.sphere[1] * r.unitScale, c.sphere[2] * r.unitScale}; heli.vel = {}; heli.landed = false; }
+                                        else autoCollide.insert(upperS(c.typ));      // another object has to get there: declared so
+                                    }
                                     else if (c.kind == MissionFile::Cond::Destroyed) {
                                         std::string rest = c.typ; int n = 0;
                                         while (!rest.empty()) {
@@ -2721,7 +3414,7 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                             const bool loud = rule.action == "[LOADMISSION]" && !rule.conds.empty();
                             if (loud) { banner = {ingameText.get(6), 3.f, true}; playMusic("MISOK", false); speakQueued = "077.WAV"; }
                             MissionFile peek;
-                            if (rule.action != "[LOADNEXTMISSION]" && peek.load(fs, lv, rule.next, opt.difficulty) && !peek.noSave) saveGame(opt.level, rule.next, true);
+                            if (rule.action != "[LOADNEXTMISSION]" && peek.load(fs, lv, rule.next, opt.difficulty) && (!peek.noSave || (opt.settings.energyAnim && opt.settings.enhSaveAll))) saveGame(opt.level, rule.next, true);   // Enhanced: [DONOTSAVEGAME] missions (L2 MISS_09) save too
                             if (applyMission(rule.next, false)) startMissionIntro();
                         }
                         else { std::printf("Mission %s accomplished, level complete\n", mission.file.c_str()); missionStatus = "LEVEL COMPLETE"; mission.rules.clear(); endScreen = true; endT = 0; endToMenu = false; if (timerShown && missionTimer > 0) bonusLeft = missionTimer; }
@@ -3008,6 +3701,24 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
             std::vector<int> contactIds;
             enemies.contacts(contacts, &contactIds);
             std::vector<int> markIds;
+            // 0x3c1b0: in play only objects whose TYP is named in a mission goal condition (the condition TypList 0x21af58,
+            // filled by the script loader 0x5312a) get a mark: enemy behaviours 0x53..0x7d (ADV_FRIEND blue) and the static
+            // houses / doors / shields 0x45..0x4a. UNSELECTIBLE and the energy are not looked at. (The third pass, 0x3cd75,
+            // is the briefing's SELECTTARGET.) The port used to mark every enemy unit.
+            std::set<int> goalCls;
+            for (const auto& rule : mission.rules)
+                for (const auto& c : rule.conds) {
+                    std::string list = c.typ; size_t a = 0;
+                    while (a <= list.size()) {
+                        size_t b = list.find(',', a); if (b == std::string::npos) b = list.size();
+                        std::string nm = list.substr(a, b - a);
+                        while (!nm.empty() && nm.back() == ' ') nm.pop_back();
+                        while (!nm.empty() && nm.front() == ' ') nm.erase(0, 1);
+                        if (!nm.empty()) { int k = typeIndexByName(nm); if (k >= 0) goalCls.insert(k); }
+                        a = b + 1;
+                    }
+                }
+            auto goalMarked = [&](int wi) { return wi >= 0 && size_t(wi) < world.objects().size() && goalCls.count(int(world.objects()[size_t(wi)].objClass)) > 0; };
             struct LockCand { int id; float scr2, dist; };
             std::vector<LockCand> lockCands;
             const float lockScrR = float(h) * 128.f / 480.f;                     // 0x253604: 128 pixels at 640x480
@@ -3032,9 +3743,53 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                     }
                 }
                 if (dist < 700.f && seen && project(contacts[i].first, sx, sy)) {
-                    hs.marks.push_back({sx, sy, false, markRadius(contacts[i].first, contactIds[i], sx, sy), Hud::MEnemy, energyOf(contactIds[i])});
-                    markIds.push_back(contactIds[i]);
-                    visibleTargets.push_back(contactIds[i]);
+                    visibleTargets.push_back(contactIds[i]);   // the smart bomb takes every enemy on the screen
+                    if (goalMarked(contactIds[i]) || netPlay) {
+                        hs.marks.push_back({sx, sy, false, markRadius(contacts[i].first, contactIds[i], sx, sy), Hud::MEnemy, energyOf(contactIds[i])});
+                        markIds.push_back(contactIds[i]);
+                    }
+                }
+            }
+            if (!goalCls.empty()) {   // 0x3c6e2: goal TYPs of the static behaviours 0x45..0x4a (houses, doors, shields)
+                static const std::set<std::string> statics = {"STATIC_HOUSE_ENEMY", "STATIC_DOOR", "STATIC_SHIELD_0", "STATIC_SHIELD", "STATIC_SECRETDOOR_0", "STATIC_SECRETDOOR"};
+                const auto& wobjs = world.objects();
+                for (size_t i = 0; i < wobjs.size(); i++) {
+                    if (!goalCls.count(int(wobjs[i].objClass)) || isTemplateSet(wobjs[i].set) || !activeSets.count(upperS(wobjs[i].set))) continue;
+                    const ObjectType* ot = types.get(wobjs[i].objClass);
+                    if (!ot || !statics.count(upperS(ot->behavior.substr(0, ot->behavior.find('.'))))) continue;
+                    const Renderer::Instance* in = r.instanceForWorldObject(int(i));
+                    if (!in || in->hidden) continue;
+                    const Combat::Target* tg = combat.target(int(i));
+                    if (tg && (!tg->alive || !tg->active)) continue;
+                    Vec3 d = in->pos - heli.pos; float sx, sy;
+                    if (dot(d, d) >= 700.f * 700.f || !project(in->pos, sx, sy)) continue;
+                    hs.marks.push_back({sx, sy, false, markRadius(in->pos, int(i), sx, sy), Hud::MEnemy, energyOf(int(i))});
+                    markIds.push_back(int(i));
+                }
+            }
+            int partMark[NetGame::kMaxPlayers] = {-1, -1, -1, -1};   // index of each vehicle's mark in hs.marks
+            if (netPlay) {   // network game: the other vehicles (radar: enemy dots; view: enemy marks with the shield)
+                for (int os = 0; os < NetGame::kMaxPlayers; os++) {
+                    const NetPlayer& q = netGame.players[os];
+                    if (os == me || !q.active || !q.alive || otherInst[os] < 0 || r.instances()[size_t(otherInst[os])].hidden) continue;
+                    const Vec3 op = otherPos[os];
+                    Vec3 d = op - heli.pos;
+                    if (netGame.settings.radar) {
+                        float rx = dot(d, right2) / radarRange, ry = dot(d, fwd2) / radarRange, l = std::sqrt(rx * rx + ry * ry);
+                        if (l > 1.f) { rx /= l; ry /= l; }
+                        hs.radar.push_back({rx, ry, true});
+                    }
+                    float sx, sy, ex, ey;
+                    if (dot(d, d) < 700.f * 700.f && project(op, sx, sy)) {
+                        Vec3 hit; int owner = -1;
+                        bool seen = !coll.raycast(heli.pos, op, hit, owner);
+                        if (seen) {
+                            float rad = r.instances()[size_t(otherInst[os])].radius;
+                            float mr = project(op + camRight * rad, ex, ey) ? std::sqrt((ex - sx) * (ex - sx) + (ey - sy) * (ey - sy)) / 3.f * 480.f / float(h) : 6.f;
+                            hs.marks.push_back({sx, sy, false, mr, Hud::MEnemy, q.shield / NetGame::kMaxShield});
+                            partMark[os] = int(hs.marks.size()) - 1;
+                        }
+                    }
                 }
             }
             {
@@ -3053,7 +3808,7 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                     { float rx = dot(d, right2) / radarRange, ry = dot(d, fwd2) / radarRange, l = std::sqrt(rx * rx + ry * ry);
                       if (l > 1.f) { rx /= l; ry /= l; }
                       hs.radar.push_back({rx, ry, false, false, true}); }
-                    if (dot(d, d) < 700.f * 700.f && project(fr[i], sx, sy))
+                    if (dot(d, d) < 700.f * 700.f && goalMarked(fid[i]) && project(fr[i], sx, sy))   // goal TYPs only (0x3c1b0)
                         hs.marks.push_back({sx, sy, false, markRadius(fr[i], fid[i], sx, sy), Hud::MFriend, energyOf(fid[i])});
                 }
             }
@@ -3090,6 +3845,14 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                     Vec3 d = ti->pos - heli.pos;
                     if (std::fabs(d.x) > sightR || std::fabs(d.y) > sightR || std::fabs(d.z) > sightR) lockReq1 = true;
                 }
+            } else if (partLocked(lockedTarget)) {    // a vehicle: shot down or gone -> the lock is cleared (0x371c3)
+                const int ls = -100 - lockedTarget;
+                const NetPlayer& q = netGame.players[ls];
+                if (!netPlay || !q.active || !q.alive || otherInst[ls] < 0 || r.instances()[size_t(otherInst[ls])].hidden) { lockedTarget = -1; lockReq2 = true; }
+                else {
+                    Vec3 d = otherPos[ls] - heli.pos;
+                    if (std::fabs(d.x) > sightR || std::fabs(d.y) > sightR || std::fabs(d.z) > sightR) lockReq1 = true;
+                }
             }
             if (opt.autoAim && lockedTarget < 0) lockReq1 = true;               // testing: --autoaim keeps a target locked
             // 0x3ad1b (only built for a request): every object of the mission's enemy set (the runtime object
@@ -3102,6 +3865,8 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                     if (int(i) == playerWorld || isTemplateSet(wobjs[i].set) || !activeSets.count(upperS(wobjs[i].set))) continue;
                     const ObjectType* ot = types.get(wobjs[i].objClass);
                     if (!ot || ot->unselectible || ot->behavior == "SHIELD_ENEMY") continue;
+                    // Enhanced option: placed extras are not lock targets (the original lists them)
+                    if (opt.settings.energyAnim && opt.settings.enhNoExtraLock && combat.isExtraObject(int(i))) continue;
                     const Renderer::Instance* in = r.instanceForWorldObject(int(i));
                     if (!in || in->hidden) continue;
                     const Combat::Target* tg = combat.target(int(i));
@@ -3119,6 +3884,19 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                         if (std::sqrt(dot(hd, hd)) < dist - in->radius * 1.25f) continue;
                     }
                     lockCands.push_back({int(i), cx * cx + cy * cy, dist});
+                }
+                for (int os = 0; netPlay && os < NetGame::kMaxPlayers; os++) {   // network game: the other vehicles
+                    const NetPlayer& q = netGame.players[os];
+                    if (os == me || !q.active || !q.alive || otherInst[os] < 0 || r.instances()[size_t(otherInst[os])].hidden) continue;
+                    Vec3 d = otherPos[os] - heli.pos;
+                    if (std::fabs(d.x) >= sightR || std::fabs(d.y) >= sightR || std::fabs(d.z) >= sightR) continue;
+                    float sx, sy;
+                    if (!project(otherPos[os], sx, sy)) continue;
+                    float cx = sx - float(w) / 2, cy = sy - float(h) / 2;
+                    if (cx * cx + cy * cy >= lockScrR * lockScrR) continue;
+                    Vec3 hit; int owner = -1;
+                    if (coll.raycast(heli.pos, otherPos[os], hit, owner)) continue;
+                    lockCands.push_back({-100 - os, cx * cx + cy * cy, std::sqrt(dot(d, d))});
                 }
             }
             const float nowTick = simTime * 60.f;
@@ -3141,16 +3919,17 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                 lockedTarget = pick;
             }
             // 0x3b5f1: a request that finds nothing shows NO TARGET AVAILABLE (INGAME 27) for 60 ticks
-            if ((lockReq1 || lockReq2) && lockedTarget < 0) pickupMsg = {ingameText.get(27), 1.f, false};
+            if ((lockReq1 || lockReq2) && lockedTarget == -1) pickupMsg = {ingameText.get(27), 1.f, false};
             if ((lockReq1 || lockReq2) && std::getenv("XA_DEBUG")) {
                 const ObjectType* lt = lockedTarget >= 0 ? types.get(world.objects()[size_t(lockedTarget)].objClass) : nullptr;
                 std::printf("lock %s: %zu candidates -> %d %s (", lockReq1 ? "No.1" : "No.2", lockCands.size(), lockedTarget, lt ? lt->name.c_str() : "-");
-                for (const auto& lc : lockCands) { const ObjectType* ct = types.get(world.objects()[size_t(lc.id)].objClass); std::printf(" %s", ct ? ct->name.c_str() : "?"); }
+                for (const auto& lc : lockCands) { const ObjectType* ct = lc.id >= 0 ? types.get(world.objects()[size_t(lc.id)].objClass) : nullptr; std::printf(" %s", ct ? ct->name.c_str() : lc.id <= -100 ? "vehicle" : "?"); }
                 std::printf(" )\n");
             }
             lockReq1 = lockReq2 = false;
             best = -1;
             for (size_t m = 0; m < markIds.size(); m++) if (markIds[m] == lockedTarget) best = int(m);
+            if (partLocked(lockedTarget)) best = partMark[-100 - lockedTarget];
             if (best < 0 && lockedTarget >= 0)      // a locked object without an enemy mark (building, extra) gets one
                 if (const Renderer::Instance* ti = r.instanceForWorldObject(lockedTarget); ti && !ti->hidden) {
                     float sx, sy;
@@ -3162,8 +3941,21 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                 }
             if (best >= 0) {
                 hs.marks[size_t(best)].locked = true;
+                if (partLocked(lockedTarget)) {    // a vehicle: lead point from its own speed
+                    const int ls = -100 - lockedTarget;
+                    Vec3 d = otherPos[ls] - heli.pos;
+                    float tFly = std::sqrt(dot(d, d)) / 600.f;
+                    hs.leadValid = project(otherPos[ls] + (otherVel[ls] - heli.vel) * tFly, hs.leadX, hs.leadY);
+                    if (hs.leadValid) {
+                        if (leadSmooth.x > 1e8f) leadSmooth = {hs.leadX, hs.leadY, 0};
+                        float k = std::min(1.f, dt * 6.f);
+                        leadSmooth.x += (hs.leadX - leadSmooth.x) * k; leadSmooth.y += (hs.leadY - leadSmooth.y) * k;
+                        hs.leadX = leadSmooth.x; hs.leadY = leadSmooth.y;
+                    }
+                }
                 // lead point for the cannon (projectile speed 600 units/s)
                 for (const auto& c : contacts) {
+                    if (partLocked(lockedTarget)) break;
                     float sx, sy;
                     if (!project(c.first, sx, sy) || std::fabs(sx - hs.marks[size_t(best)].x) > 0.5f || std::fabs(sy - hs.marks[size_t(best)].y) > 0.5f) continue;
                     Vec3 d = c.first - heli.pos;
@@ -3198,6 +3990,33 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
                 const uint8_t red[4] = {255, 80, 60, 255};
                 text.draw(hud, text.big, wmsg, 320.f - text.width(text.big, wmsg) / 2, 150.f, red);
             }
+            if (netPlay && !endScreen) {   // network game: scoreboard (name, kills, shield bar), time left, messages
+                static const uint8_t kCol[4][4] = {{90, 150, 255, 255}, {255, 90, 80, 255}, {255, 220, 70, 255}, {90, 220, 100, 255}};
+                const float sx = float(w) / 640.f, sy = float(h) / 480.f;
+                float y = 96.f;
+                for (const auto& q : netGame.players) {
+                    if (!q.active) continue;
+                    const uint8_t* c = kCol[q.color & 3];
+                    char line[64]; std::snprintf(line, sizeof line, "%s %d", q.name.c_str(), q.kills);
+                    text.draw(hud, text.small, line, 10.f, y, c);
+                    const float bw = 70.f * std::clamp(q.shield / NetGame::kMaxShield, 0.f, 1.f);
+                    hud.push_back({10.f * sx, (y + 15.f) * sy, (10.f + 70.f) * sx, (y + 18.f) * sy, {30, 30, 30, 160}});
+                    if (bw > 0) hud.push_back({10.f * sx, (y + 15.f) * sy, (10.f + bw) * sx, (y + 18.f) * sy, {c[0], c[1], c[2], 220}});
+                    y += 24.f;
+                }
+                if (netGame.timeLimit() > 0) {
+                    char tb[64]; long left = long(netGame.timeLeft());
+                    std::snprintf(tb, sizeof tb, ingameText.get(80).c_str(), left / 60, left % 60);
+                    text.draw(hud, text.small, tb, 320.f - text.width(text.small, tb) / 2, 46.f, yellow);
+                }
+                if (chatOpen) { const std::string cl = "> " + lang::toFont(chatText) + "_"; text.draw(hud, text.small, cl, 20.f, 400.f, yellow); }
+                float my = 380.f;
+                for (auto it = netMsgs.rbegin(); it != netMsgs.rend(); ++it) {
+                    if (it->time <= 0) continue;
+                    text.draw(hud, text.small, it->text, 320.f - text.width(text.small, it->text) / 2, my, yellow);
+                    my -= 15.f;
+                }
+            }
             if (askQuit) { const std::string q = ingameText.get(4); text.draw(hud, text.big, q, 320.f - text.width(text.big, q) / 2, 240.f, yellow); }
             if (pickupMsg.time > 0) text.draw(hud, text.small, pickupMsg.text, 320.f - text.width(text.small, pickupMsg.text) / 2, 354.f, yellow);
             if (banner.time > 0) text.draw(hud, text.big, banner.text, 320.f - text.width(text.big, banner.text) / 2, 200.f, yellow);
@@ -3207,7 +4026,37 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
             }
             if (deathTimer > 0 && !crashing) text.draw(hud, text.big, lang::tr("SIOUX DESTROYED"), 320.f - text.width(text.big, lang::tr("SIOUX DESTROYED")) / 2, 230.f, yellow);
         }
-        if (endScreen) {
+        if (endScreen && netPlay) {   // network game over: GAME OVER and the results (GFX 228 RESULTS, 250 Kills, 251 Defeats)
+            float k = std::min(1.f, endT / 0.8f);
+            float bw = 460.f * k, bh = 200.f * k, sx = float(w) / 640.f, sy = float(h) / 480.f;
+            hud.push_back({(320.f - bw / 2) * sx, (240.f - bh / 2) * sy, (320.f + bw / 2) * sx, (240.f + bh / 2) * sy, {0, 0, 0, 200}});
+            const uint8_t col[4] = {255, 220, 90, 255};
+            if (k >= 1.f) {
+                const std::string go = ingameText.get(199);
+                text.draw(hud, text.big, go, 320.f - text.width(text.big, go) / 2, 152.f, col);
+                std::vector<int> order;
+                for (int i = 0; i < NetGame::kMaxPlayers; i++) if (netGame.players[i].active) order.push_back(i);
+                std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+                    const NetPlayer &pa = netGame.players[a], &pb = netGame.players[b];
+                    return pa.kills != pb.kills ? pa.kills > pb.kills : pa.defeats < pb.defeats; });
+                float y = 195.f;
+                const std::string hk = lang::tr("Kills"), hd = lang::tr("Defeats");
+                text.draw(hud, text.small, hk, 380.f - text.width(text.small, hk) / 2, y, col);
+                text.draw(hud, text.small, hd, 480.f - text.width(text.small, hd) / 2, y, col);
+                y += 20.f;
+                for (int i : order) {
+                    const NetPlayer& q = netGame.players[i];
+                    char n1[16], n2[16];
+                    std::snprintf(n1, sizeof n1, "%d", q.kills); std::snprintf(n2, sizeof n2, "%d", q.defeats);
+                    text.draw(hud, text.small, q.name, 140.f, y, col);
+                    text.draw(hud, text.small, n1, 380.f - text.width(text.small, n1) / 2, y, col);
+                    text.draw(hud, text.small, n2, 480.f - text.width(text.small, n2) / 2, y, col);
+                    y += 18.f;
+                }
+                const std::string l4 = ingameText.get(1);
+                if (int(endT * 2) % 2 == 0) text.draw(hud, text.small, l4, 320.f - text.width(text.small, l4) / 2, 318.f, col);
+            }
+        } else if (endScreen) {
             // level-end screen (0x354b4): a box opens in the middle, then the operation summary
             // INGAME.CHR 9 NEXT OPERATION AREA REACHED, 80 TIME, 81 SCORE, 7 PRESS F12 FOR NEXT MISSION
             float k = std::min(1.f, endT / 0.8f);
@@ -3232,6 +4081,7 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
         if (opt.showFps && flying && dt > 0) { char fb[24]; std::snprintf(fb, sizeof fb, "FPS %.0f", fpsShown); const uint8_t fc[4] = {255, 220, 90, 240}; text.draw(hud, text.small, fb, 8.f, 80.f, fc); }
         if (!hud.empty()) r.drawHud(hud, w, h);
         banner.time -= dt; goalBanner.time -= dt; pickupMsg.time -= dt;
+        for (auto& m : netMsgs) m.time -= dt;
 
         titleTimer += dt;
         if (titleTimer > 0.25f && flying) {
@@ -3330,6 +4180,35 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Options opt;
     if (!parseArgs(argc, argv, opt)) return 1;
+    if (std::getenv("XA_PROTOTEST")) {   // testing: a State packet survives the trip through a socket (milestone 3)
+        net::UdpSocket a, b;
+        if (!a.open(0) || !b.open(0)) { std::printf("open failed\n"); return 1; }
+        net::Writer w; w.f32(-1234.5f); w.f32(77.25f); w.u16(9900); w.str("Viper");
+        net::Header h; h.type = net::MsgType::State; h.slot = 2; h.seq = 4242;
+        const auto pkt = net::encode(h, w.bytes());
+        a.send({0x7f000001, b.localPort()}, pkt.data(), pkt.size());
+        net::Address from; std::vector<uint8_t> got; bool gotIt = false;
+        for (int i = 0; i < 200 && !gotIt; i++) { gotIt = b.receive(from, got); if (!gotIt) SDL_Delay(5); }
+        net::Header rh; net::Reader rd(nullptr, 0);
+        bool okDec = gotIt && net::decode(got.data(), got.size(), rh, rd);
+        const float x = okDec ? rd.f32() : 0, z = okDec ? rd.f32() : 0; const uint16_t sh = okDec ? rd.u16() : 0; const std::string nm = okDec ? rd.str() : "";
+        const bool same = okDec && rh.type == net::MsgType::State && rh.slot == 2 && rh.seq == 4242 && x == -1234.5f && z == 77.25f && sh == 9900 && nm == "Viper" && rd.ok();
+        std::printf("PROTO test: %s (type %d, slot %u, seq %u, x %.1f, shield %u, name %s)\n", same ? "ok" : "FAIL", int(rh.type), rh.slot, rh.seq, x, sh, nm.c_str());
+        return same ? 0 : 1;
+    }
+    if (std::getenv("XA_UDPTEST")) {   // testing: two sockets on this machine exchange one datagram (milestone 3)
+        net::UdpSocket a, b;
+        if (!a.open(0) || !b.open(0)) { std::printf("UDP open failed: %s\n", a.error().c_str()); return 1; }
+        const char msg[] = "openassault-hello";
+        net::Address to{0x7f000001, b.localPort()};
+        bool sent = a.send(to, msg, sizeof msg);
+        net::Address from; std::vector<uint8_t> got; bool gotIt = false;
+        for (int i = 0; i < 200 && !gotIt; i++) { gotIt = b.receive(from, got); if (!gotIt) SDL_Delay(5); }
+        const bool same = gotIt && got.size() == sizeof msg && std::memcmp(got.data(), msg, sizeof msg) == 0;
+        std::printf("UDP test: sent %s from %s to %s, received %s from %s (%s)\n", sent ? "ok" : "FAIL", net::formatAddress({0x7f000001, a.localPort()}).c_str(),
+                    net::formatAddress(to).c_str(), gotIt ? "ok" : "nothing", gotIt ? net::formatAddress(from).c_str() : "-", same ? "content matches" : "CONTENT DIFFERS");
+        return same ? 0 : 1;
+    }
     char lv[32]; std::snprintf(lv, sizeof lv, "DATA\\LEVEL%02d", opt.level);
     // Default: search the working directory and the executable's folder plus its parents.
     if (opt.game == "." && !GameFS(".").resolve(lv)) {
@@ -3418,6 +4297,9 @@ int main(int argc, char** argv) {
     if (char* base = SDL_GetBasePath()) { lang::init(base); SDL_free(base); }
     if (const char* l = std::getenv("XA_LANG")) opt.settings.language = l;     // testing: XA_LANG=EN / HU
     lang::set(opt.settings.language);
+    if (opt.netExtrasArg >= 0) opt.settings.netExtras = opt.netExtrasArg;
+    if (opt.netBotVehArg >= 0) opt.settings.netBotVehicle = opt.netBotVehArg;
+    if (opt.netCollideArg >= 0) opt.settings.netCollide = opt.netCollideArg != 0;
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
     if (!opt.sizeGiven) { opt.width = opt.settings.windowW; opt.height = opt.settings.windowH; }
     if (opt.fullscreen) opt.settings.fullscreen = true;
@@ -3455,6 +4337,7 @@ int main(int argc, char** argv) {
             opt.carryArms = loaded.arms; opt.haveArms = true; if (loaded.hasWorld) opt.load = &loaded;
         }
     }
+    if ((opt.netHost || !opt.netJoin.empty()) && !netLobby(opt, fs)) { gNet.close(); SDL_Quit(); return 1; }
     for (;;) {
         if (opt.menu && !nextLevel) {
             opt.load = nullptr;
@@ -3482,6 +4365,7 @@ int main(int argc, char** argv) {
         }
         if (!opt.menu) break;                       // RunMenu without a menu (test runs)
     }
+    gNet.close();
     audio.shutdown();
     SDL_GL_DeleteContext(ctx);
     SDL_DestroyWindow(win);

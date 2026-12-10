@@ -190,7 +190,16 @@ Settings loadSettings() {
         else if (k == "ENH_HOSTAGES") s.enhHostages = v != 0;
         else if (k == "ENH_SKY") s.enhSky = v != 0;
         else if (k == "ENH_SEAMS") s.enhSeams = v != 0;
+        else if (k == "ENH_SAVEALL") s.enhSaveAll = v != 0;
+        else if (k == "ENH_NOEXTRALOCK") s.enhNoExtraLock = v != 0;
         else if (k == "NETTANK") s.netTank = v != 0;
+        else if (k == "NETBOTS") s.netBots = std::clamp(v, 0, 3);
+        else if (k == "NETOBJ") s.netObjective = std::clamp(v, 1, 7);
+        else if (k == "NETSKILL") s.netSkill = std::clamp(v, 0, 2);
+        else if (k == "NETCEILING") s.netCeiling = v != 0;
+        else if (k == "NETEXTRAS") s.netExtras = std::clamp(v, 0, 2);
+        else if (k == "NETBOTVEH") s.netBotVehicle = std::clamp(v, 0, 2);
+        else if (k == "NETCOLLIDE") s.netCollide = v != 0;
         else if (k == "CHEATMENU") s.cheatMenu = v != 0;
         else if (k == "INFHEALTH") s.infHealth = v != 0;
         else if (k == "INFAMMO") s.infAmmo = v != 0;
@@ -212,7 +221,7 @@ Settings loadSettings() {
 void saveSettings(const Settings& s) {
     std::ofstream f(folder() + "OPENASSAULT.CFG", std::ios::trunc);
     f << "PILOT=" << s.pilot << "\nMUSICVOLUME=" << s.musicVolume << "\nSFXVOLUME=" << s.sfxVolume << "\nMUSIC=" << int(s.music)
-      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nWINDOWSIZE=" << s.windowW << "x" << s.windowH << "\nFULLSCREENSIZE=" << s.fullW << "x" << s.fullH << "\nHDTEXTURES=" << int(s.hdTextures) << "\nENERGYANIM=" << int(s.energyAnim) << "\nENH_BARRIER=" << int(s.enhBarrier) << "\nENH_WATER=" << int(s.enhWater) << "\nENH_HOSTAGES=" << int(s.enhHostages) << "\nENH_SKY=" << int(s.enhSky) << "\nENH_SEAMS=" << int(s.enhSeams) << "\nNETTANK=" << int(s.netTank) << "\nCHEATMENU=" << int(s.cheatMenu) << "\nINFHEALTH=" << int(s.infHealth) << "\nINFAMMO=" << int(s.infAmmo) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
+      << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nWINDOWSIZE=" << s.windowW << "x" << s.windowH << "\nFULLSCREENSIZE=" << s.fullW << "x" << s.fullH << "\nHDTEXTURES=" << int(s.hdTextures) << "\nENERGYANIM=" << int(s.energyAnim) << "\nENH_BARRIER=" << int(s.enhBarrier) << "\nENH_WATER=" << int(s.enhWater) << "\nENH_HOSTAGES=" << int(s.enhHostages) << "\nENH_SKY=" << int(s.enhSky) << "\nENH_SEAMS=" << int(s.enhSeams) << "\nENH_SAVEALL=" << int(s.enhSaveAll) << "\nENH_NOEXTRALOCK=" << int(s.enhNoExtraLock) << "\nNETTANK=" << int(s.netTank) << "\nNETBOTS=" << s.netBots << "\nNETOBJ=" << s.netObjective << "\nNETSKILL=" << s.netSkill << "\nNETCEILING=" << int(s.netCeiling) << "\nNETEXTRAS=" << s.netExtras << "\nNETBOTVEH=" << s.netBotVehicle << "\nNETCOLLIDE=" << int(s.netCollide) << "\nCHEATMENU=" << int(s.cheatMenu) << "\nINFHEALTH=" << int(s.infHealth) << "\nINFAMMO=" << int(s.infAmmo) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
     for (int i = 0; i < CControlCount; i++) f << "KEY" << i << "=" << s.keys[i][0] << "," << s.keys[i][1] << "\n";
     for (int i = 0; i < CControlCount; i++) f << "PAD" << i << "=" << s.pad[i] << "\n";
     for (int i = 0; i < SCount; i++) f << "STICK" << i << "=" << s.stick[i] << "\n";

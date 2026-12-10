@@ -733,7 +733,14 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
 - A HD kapcsoló a menüben már a `HDTEX` mappa létezésétől elérhető (a HDTEX.TXT nem kell).
 
 ### Célpontjelölések (0x3c1b0, 0x3b67b, 0x3bcb8)
-- Minden egységre kör + 4 befelé mutató vonás (0x44190, vonás = r/3); r = a vetített befoglaló sugár / 3, 6..128
+- Mi kap jelölőt (0x3c1b0, 2026-12-10): csak azok az objektumok, amelyeknek a TYP-ja egy küldetéscél feltételében
+  szerepel (a feltételek TYP-listája 0x21af58, csoportonként 0x68 bájt, darabszám a +0x40-en, csoportszám 0x253b28; a
+  szkriptbetöltő 0x5312a tölti, „Condition TypList”). A TYP viselkedése 0x53..0x7d (ellenséges egységek, épületek,
+  BLOCK_ENEMY, MOVINGWALL; ADV_FRIEND kéken) vagy 0x45..0x4a (STATIC_HOUSE_ENEMY, STATIC_DOOR, STATIC_SHIELD(_0),
+  STATIC_SECRETDOOR(_0), 0x3c6e2). Az UNSELECTIBLE jelzőt és az életerőt nem nézi. A harmadik menet (0x3cd75, lista
+  0x21be30 / 0x1a2a20, a 0x34855 tölti) az eligazítás SELECTTARGET-je. A port korábban minden ellenséges egységet
+  jelölt; a smart bomb célpontjai továbbra is a képernyőn látható ellenségek.
+- Minden jelölt egységre kör + 4 befelé mutató vonás (0x44190, vonás = r/3); r = a vetített befoglaló sugár / 3, 6..128
   (640x480). Ellenség: szürke 0x5acb (3dfx-en világos), ADV_FRIEND: kék 0x000b + TARGETF.DAT + kék energiacsík
   (FRIENDUNSELECTIBLE nélkül). UNSELECTIBLE / FRIENDUNSELECTIBLE típus nem jelölhető ki célnak.
 - Kijelölt cél: TARGET.DAT (sárga kör + kereszt) + energiacsík a bal oldalán: szürke 0x8410 keret 7x30 a sprite
@@ -773,3 +780,11 @@ Tickenként fut (a 0x253660 tickszám × játékosok). A négy bemeneti tengely:
   Gépágyú (heli 0.12/60 ms, tank 0.3/120 ms), rakéta 0.4/150 ms, smart bomb / thunderbolt 0.8/400 ms, találat a
   sebzéssel arányosan, lezuhanás 1.0/700 ms, közeli robbanás távolsággal és mérettel csökkenő. Gyengébb impulzus
   nem szakítja meg a még futó erősebbet.
+
+### IF COLLIDED TYP … WITH (SPHERE) (RE 0x38ee3–0x39146, 2026-12-10)
+- Ha a TYP a játékos *jelenlegi* járműtípusa (`[0x1e94bc]`: ADV helikopternél, ADV_PANZA tanknál), a gömböt a játékos helyzetével veti össze.
+- Más TYP-nél a listában lévő, ilyen típusú objektumokat számolja (0xe1215 ütközésvizsgálat a gömbbel), és összeveti az ilyen objektumok számával
+  (`+0x36` szó); NR nélkül mindnek benne kell lennie, NR-rel legalább NR-nek. A játékos járművei (ADV_*) sosem kerülnek a listába, ezért
+  „COLLIDED TYP ADV_PANZA” helikopterrel 0 = 0, azonnal teljesül. Ez az L2 MISS_10 (záró jelenet): a briefing után magától lezárul
+  (Easy: GOTOMENU, Normal/Hard: FINALMISSION). A port korábban mindig a játékos helyét nézte, így az L2 MISS_10 sosem ért véget
+  (GitHub #2, 2026-12-06), és az L3 MISS_07 `fTRANSPORT-07`, L5 MISS_02 `f-theli-02-1` feltétele is rossz objektumot vizsgált.

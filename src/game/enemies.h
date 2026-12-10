@@ -45,6 +45,7 @@ private:
     struct Enemy {
         int wi = -1; Cat cat = Static; State state = Idle;
         bool active = false, armed = false, friendly = false, pathEnd = false, moving = false;
+        int fTarget = -1; float fTimer = 0;       // friendly wasp: the enemy it fights (index into enemies_), re-chosen twice a second
         Vec3 home, pos; float homeYaw = 0, yaw = 0;
         Mat4 baseRot;
         const std::vector<PathPoint>* path = nullptr; size_t pathIdx = 0;
@@ -134,6 +135,7 @@ private:
     bool movingUnitNear(const Enemy& self, Vec3 p, float r) const;
     static Mat4 spiderRot(const Enemy& e);
     void moveDriveChildren(Enemy& p);
+    void turretAim(const Enemy& e, Renderer::Instance& in);
     bool isDriveChild(const Enemy& p, int owner) const { for (const Attach& a : p.drive) if (a.wi == owner) return true; return false; }
     // tilt angles a0 / a1 approach those of a surface normal (0x73a10 per angle); updates spUp
     static void tiltTowards(Enemy& e, Vec3 normal, float rate, float ticks);

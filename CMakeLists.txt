@@ -33,8 +33,16 @@ add_library(xacore STATIC
   src/game/collision.cpp
   src/game/heli.cpp
   src/game/mission.cpp
+  src/game/netgame.cpp
+  src/game/bot.cpp
   src/assets/path.cpp
-  src/assets/font.cpp)
+  src/assets/font.cpp
+  src/net/udp.cpp
+  src/net/protocol.cpp
+  src/net/session.cpp)
+if(WIN32)
+  target_link_libraries(xacore PUBLIC ws2_32)
+endif()
 target_include_directories(xacore PUBLIC src)
 
 if(TARGET SDL2::SDL2-static)

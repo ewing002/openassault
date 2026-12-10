@@ -257,6 +257,11 @@ void Combat::missionRestarted() {
     }
 }
 
+bool Combat::isExtraObject(int worldIndex) const {
+    for (const auto& p : pickups_) if (p.world == worldIndex && p.extra >= 0 && p.extra != XHostage) return true;
+    return false;
+}
+
 void Combat::hostages(std::vector<Vec3>& out) const {
     out.clear();
     for (const auto& p : pickups_) {
@@ -293,8 +298,82 @@ bool Combat::fireWeapon(Vec3 origin, Vec3 right, Vec3 dir, Vec3 inherit) {
     const ShotType& st = wType_[w][std::clamp(arms.level[w], 0, 2)];
     const float speed = w == 0 ? kBulletSpeed : w == 1 ? kPowerSpeed : kBeamSpeed;
     shots_.push_back({Bullet, origin + right * off, dir * speed + inherit, 1.6f, st.damage, st.model, st.cls});
+    if (logShots) fired.push_back({localSlot, origin + right * off, dir * speed + inherit, false, -1});
     if (audio_ && w > 0) audio_->playAt(sEnemyShot_, origin, 0.5f);
     return true;
+}
+
+void Combat::fireFriend(Vec3 origin, Vec3 dir, float speed, float damage) {
+    Projectile p{Bullet, origin, dir * speed, 1.6f, damage, -1, -1};
+    p.shooter = -2;
+    shots_.push_back(p);
+    if (audio_) audio_->playAt(sEnemyShot_, origin, 0.4f);
+}
+
+void Combat::shieldPickups(std::vector<Vec3>& out) const {
+    for (const auto& p : pickups_)
+        if (p.extra == XShield || p.extra == XMaxShield) out.push_back(p.pos);
+}
+
+bool Combat::fireAsParticipant(int shooter, Vec3 origin, Vec3 dir, Vec3 inherit, bool rocket, int targetSlot) {
+    if (shooter < 0 || shooter >= 8) return false;
+    if (rocket) {
+        if (partRocketCool_[shooter] > 0) return false;
+        partRocketCool_[shooter] = 1.f;
+        shots_.push_back({Rocket, origin, dir * kRocketSpeed + inherit, 6.f, rocketType_.damage, rocketType_.model, rocketType_.cls,
+                          targetSlot >= 0 ? -100 - targetSlot : -1, kRocketSplash, shooter});
+        if (logShots) fired.push_back({shooter, origin, dir * kRocketSpeed + inherit, true, targetSlot});
+        if (audio_) audio_->playAt(sRocket_, origin, 1.f);
+        return true;
+    }
+    if (partCool_[shooter] > 0) return false;
+    partCool_[shooter] = 8.f / kTick;                       // the machine gun's middle fire mode (8 ticks)
+    const ShotType& st = wType_[0][0];
+    shots_.push_back({Bullet, origin, dir * kBulletSpeed + inherit, 1.6f, st.damage, st.model, st.cls, -1, 0, shooter});
+    if (logShots) fired.push_back({shooter, origin, dir * kBulletSpeed + inherit, false, -1});
+    if (audio_) audio_->playAt(sEnemyShot_, origin, 0.25f);
+    return true;
+}
+
+void Combat::addRemoteShot(int shooter, Vec3 origin, Vec3 vel, bool rocket, int targetSlot) {
+    if (shooter < 0 || shooter >= 8) return;
+    if (rocket) {
+        shots_.push_back({Rocket, origin, vel, 6.f, rocketType_.damage, rocketType_.model, rocketType_.cls,
+                          targetSlot >= 0 ? -100 - targetSlot : -1, kRocketSplash, shooter});
+        if (audio_) audio_->playAt(sRocket_, origin, 1.f);
+    } else {
+        const ShotType& st = wType_[0][0];
+        shots_.push_back({Bullet, origin, vel, 1.6f, st.damage, st.model, st.cls, -1, 0, shooter});
+        if (audio_) audio_->playAt(sEnemyShot_, origin, 0.25f);
+    }
+}
+
+void Combat::queueRespawn(const Pickup& p, int kind) {
+    if (extraRespawn <= 0 || kind < 0 || kind == XHostage || p.pooled) return;
+    Pickup np = p; np.extra = kind; np.taken = -1; np.age = 0; np.life = -1;
+    respawn_.push_back({np, extraRespawn});
+}
+
+void Combat::removeExtraAt(int kind, Vec3 pos) {
+    for (auto& p : pickups_) {
+        if (p.extra != kind) continue;
+        Vec3 d = p.pos - pos;
+        if (dot(d, d) > 1.f) continue;
+        queueRespawn(p, p.extra);
+        if (p.world >= 0) { if (Renderer::Instance* in = renderer_->instanceForWorldObject(p.world)) in->hidden = true; p.taken = p.extra; }
+        p.extra = -1;
+        return;
+    }
+}
+
+void Combat::applyExtrasMode(int mode) {
+    if (mode >= 2) return;
+    for (auto& p : pickups_) {
+        if (p.extra < 0 || p.extra == XHostage) continue;
+        if (mode == 1 && p.extra != XShield && p.extra != XMaxShield) continue;
+        if (p.world >= 0) if (Renderer::Instance* in = renderer_->instanceForWorldObject(p.world)) in->hidden = true;
+        p.extra = -1; p.taken = -1;
+    }
 }
 
 bool Combat::fireRocket(Vec3 origin, Vec3 dir, Vec3 inherit, int targetWorld) {
@@ -303,6 +382,7 @@ bool Combat::fireRocket(Vec3 origin, Vec3 dir, Vec3 inherit, int targetWorld) {
     arms.rockets--;
     Projectile p{Rocket, origin, dir * kRocketSpeed + inherit, 6.f, rocketType_.damage, rocketType_.model, rocketType_.cls, targetWorld, kRocketSplash};
     shots_.push_back(p);
+    if (logShots) fired.push_back({localSlot, origin, p.vel, true, -1});
     if (audio_) audio_->playAt(sRocket_, origin, 1.f);
     return true;
 }
@@ -318,6 +398,7 @@ bool Combat::fireSmartbomb(Vec3 origin, Vec3 inherit, const std::vector<int>& ta
         Vec3 up{0, 0, 1};
         shots_.push_back({Rocket, origin + up * float(i % 3), normalize(dir + up * 0.3f) * kRocketSpeed + inherit, 8.f,
                           smartType_.damage, smartType_.model, smartType_.cls, targets[i], 10.f});
+        if (logShots) fired.push_back({localSlot, shots_.back().pos, shots_.back().vel, true, -1});
     }
     if (audio_) audio_->playAt(sRocket_, origin, 1.f);
     return true;
@@ -328,6 +409,7 @@ bool Combat::fireThunderbolt(Vec3 origin, Vec3 dir, Vec3 inherit, int targetWorl
     rocketCooldown = 0.6f;
     arms.thunderbolts--;
     shots_.push_back({Rocket, origin, dir * kRocketSpeed + inherit, 6.f, thudType_.damage, thudType_.model, thudType_.cls, targetWorld, 30.f});
+    if (logShots) fired.push_back({localSlot, origin, dir * kRocketSpeed + inherit, true, -1});
     if (audio_) audio_->playAt(sRocket_, origin, 1.f);
     return true;
 }
@@ -524,7 +606,8 @@ void Combat::damage(int wi, float amount, Vec3 at) {
     if (t.hp > 0) return;
     t.alive = false;
     scheduleBlast(wi, at);
-    score += t.score * scorePercent / 100; kills++;
+    if (scoreMute_ && std::getenv("XA_FRIENDDBG")) std::printf("friend kill: object %d destroyed by a friendly unit\n", wi);
+    if (!scoreMute_) { score += t.score * scorePercent / 100; kills++; }
     coll_->setOwnerEnabled(wi, false);
     t.dynamic = false;
     if (onDestroyed && onDestroyed(wi)) {            // crashing: wreck comes later
@@ -553,7 +636,7 @@ void Combat::ramPlayer(int wi, float playerDamage, Vec3 at) {
     if (!t.alive) return;
     t.hp = 0; t.alive = false;
     scheduleBlast(wi, at);
-    score += t.score * scorePercent / 100; kills++;
+    if (!scoreMute_) { score += t.score * scorePercent / 100; kills++; }
     coll_->setOwnerEnabled(wi, false);
     t.dynamic = false;
     finishWreck(wi, at);
@@ -578,6 +661,7 @@ void Combat::update(float dt) {
     // 0x79f6f: the magma drive burns 15 fuel per tick
     if (arms.magmaOn) { arms.magma -= 15.f * dt * kTick; if (arms.magma <= 0) { arms.magma = 0; arms.magmaOn = false; } }
     for (auto& c : wCool_) c -= dt;
+    for (int k = 0; k < 8; k++) { partCool_[k] -= dt; partRocketCool_[k] -= dt; }
     rocketCooldown -= dt; hitSoundCooldown_ -= dt;
     for (size_t i = 0; i < targets_.size(); i++) {               // the thrown boss wreck (see kWreckSpeedMin)
         Target& t = targets_[i];
@@ -641,9 +725,39 @@ void Combat::update(float dt) {
         float r = playerRadius_ + p.radius;
         return d.x * d.x + d.y * d.y < r * r && std::fabs(d.z) < r + 2.f;
     };
+    for (size_t i = 0; i < respawn_.size();) {             // taken extras come back (0x3787e)
+        respawn_[i].t -= dt;
+        if (respawn_[i].t > 0) { i++; continue; }
+        Pickup np = respawn_[i].p;
+        respawn_.erase(respawn_.begin() + long(i));
+        bool back = false;
+        if (np.world >= 0)
+            for (auto& q : pickups_) if (q.world == np.world && q.extra < 0) {
+                q.extra = np.extra; q.taken = -1; q.age = 0; q.life = -1;
+                if (Renderer::Instance* in = renderer_->instanceForWorldObject(q.world)) in->hidden = false;
+                back = true; break;
+            }
+        if (!back && np.world < 0) pickups_.push_back(np);
+        if (back || np.world < 0) std::printf("Net extra back: kind %d\n", np.extra);
+    }
     for (auto& p : pickups_) {
         p.age += dt;
         if (p.extra < 0) continue;
+        if (p.extra != XHostage) {   // network game: participants take extras too (the extra is gone for everyone)
+            for (size_t k = 0; k < participants.size(); k++) {
+                if (int(k) == localSlot || !participants[k].alive) continue;
+                Vec3 d = p.pos - participants[k].pos;
+                const float r = participants[k].radius + p.radius;
+                if (d.x * d.x + d.y * d.y < r * r && std::fabs(d.z) < r + 2.f) {
+                    if (onParticipantPickup) onParticipantPickup(int(k), p.extra);
+                    queueRespawn(p, p.extra);
+                    if (p.world >= 0) { if (Renderer::Instance* in = renderer_->instanceForWorldObject(p.world)) in->hidden = true; p.taken = p.extra; }
+                    p.extra = -1;
+                    break;
+                }
+            }
+            if (p.extra < 0) continue;
+        }
         if (p.world >= 0) {
             if (p.pooled) continue;
             Renderer::Instance* in = renderer_->instanceForWorldObject(p.world);
@@ -694,10 +808,14 @@ void Combat::update(float dt) {
                 if (g0 > -1e8f && g1 > -1e8f && g1 - g0 < 3.f && g1 - g0 > -8.f) { np.z = p.pos.z + (g1 - g0); p.pos = np; }
             }
         }
-        if (playerAlive_) { Vec3 d = p.pos - playerPos_; if (touch(p, d) && (pickupClass_ = p.cls, collect(p.extra))) { in->hidden = true; if (p.extra == XHostage) rescued[p.cls]++; p.taken = p.extra; p.extra = -1; } }
+        if (playerAlive_) { Vec3 d = p.pos - playerPos_; if (touch(p, d) && (pickupClass_ = p.cls, collect(p.extra))) { in->hidden = true; if (p.extra == XHostage) rescued[p.cls]++;
+            if (p.extra != XHostage) { queueRespawn(p, p.extra); if (logShots) taken.push_back({p.extra, p.pos}); }
+            p.taken = p.extra; p.extra = -1; } }
             continue;
         }
-        if (playerAlive_) { Vec3 d = p.pos - playerPos_; if (touch(p, d) && (pickupClass_ = p.cls, collect(p.extra))) { if (p.extra == XHostage) rescued[p.cls]++; p.extra = -1; continue; } }
+        if (playerAlive_) { Vec3 d = p.pos - playerPos_; if (touch(p, d) && (pickupClass_ = p.cls, collect(p.extra))) { if (p.extra == XHostage) rescued[p.cls]++;
+            if (p.extra != XHostage) { queueRespawn(p, p.extra); if (logShots) taken.push_back({p.extra, p.pos}); }
+            p.extra = -1; continue; } }
         if (p.life > 0) {                                  // 0x38905: timed extras vanish, blinking for the last 300 ticks
             p.life -= dt;
             if (p.life <= 0) { p.extra = -1; continue; }
@@ -727,6 +845,16 @@ void Combat::update(float dt) {
                 sp = std::min(sp + 120.f * dt, 340.f);
                 s.vel = nd * sp;
             } else s.target = -1;
+        } else if (s.kind == Rocket && s.target <= -100) {           // homing on a network-game participant
+            const size_t k = size_t(-100 - s.target);
+            if (k < participants.size() && participants[k].alive) {
+                Vec3 want = normalize(participants[k].pos - s.pos);
+                float sp = std::sqrt(dot(s.vel, s.vel));
+                Vec3 cur = s.vel * (1.f / std::max(sp, 1e-3f));
+                Vec3 nd = normalize(cur + (want - cur) * std::min(1.f, 2.5f * dt));
+                sp = std::min(sp + 120.f * dt, 340.f);
+                s.vel = nd * sp;
+            } else s.target = -1;
         }
         Vec3 next = s.pos + s.vel * dt;
         if ((s.kind == Rocket && s.target < 0) || s.kind == EnemyRocket) s.vel.z -= 4.f * dt;
@@ -735,6 +863,28 @@ void Combat::update(float dt) {
         bool hitWorld = coll_->raycast(s.pos, next, hit, owner, &n);
         float tWorld = 2.f;
         if (hitWorld) { Vec3 dd = next - s.pos; float l2 = dot(dd, dd); tWorld = l2 > 0 ? dot(hit - s.pos, dd) / l2 : 0; }
+        const int shooterSlot = s.shooter >= 0 ? s.shooter : localSlot;
+        const bool foreign = s.shooter >= 0 && s.shooter != localSlot;   // a bot's (or remote) shot: no damage to the world
+        if (!enemy && !participants.empty()) {
+            float bestT = tWorld; int pHit = -1;
+            for (size_t k = 0; k < participants.size(); k++) {
+                if (int(k) == shooterSlot || !participants[k].alive) continue;
+                float tt;
+                if (segSphere(s.pos, next, participants[k].pos, participants[k].radius, tt) && tt < bestT) { bestT = tt; pHit = int(k); }
+            }
+            if (pHit >= 0) {
+                Vec3 at = s.pos + (next - s.pos) * bestT;
+                if (onParticipantHit) onParticipantHit(pHit, shooterSlot, s.damage, at);
+                if (s.kind == Rocket) {
+                    effects_.push_back({SpriteLib::AirExplosion, at, 0, 0.8f, 9.f});
+                    if (audio_) audio_->playAt(sAir_, at, 0.9f);
+                } else {
+                    explode(at, 2.5f, false);
+                    if (audio_) audio_->playAt(sHeliHit_, at, 0.8f);
+                }
+                s.life = -1; continue;
+            }
+        }
         if (enemy) {
             float tp;
             if (playerAlive_ && segSphere(s.pos, next, playerPos_, playerRadius_, tp) && tp < tWorld) {
@@ -751,6 +901,7 @@ void Combat::update(float dt) {
             for (size_t i = 0; i < targets_.size(); i++) {
                 const Target& tg = targets_[i];
                 if (!(tg.dynamic || tg.sphereHit) || !tg.alive || !tg.active) continue;
+                if (s.shooter == -2 && tg.friendly) continue;                    // a friendly unit's bullet does not hit its mates
                 Renderer::Instance* in = renderer_->instanceForWorldObject(int(i));
                 if (!in) continue;
                 float tt;
@@ -759,8 +910,14 @@ void Combat::update(float dt) {
             if (dynHit >= 0) { hitWorld = true; owner = dynHit; hit = s.pos + (next - s.pos) * best; n = normalize(s.pos - hit); }
         }
         if (hitWorld) {
-            if (s.kind == Bullet) {
+            if (foreign) {
+                explode(hit + n * 0.5f, s.kind == Rocket ? 5.f : 2.f, false);
+                if (s.kind == Rocket) effects_.push_back({SpriteLib::AirExplosion, hit + n * 2.f, 0, 0.8f, 9.f});
+            } else if (s.kind == Bullet) {
+                scoreMute_ = s.shooter == -2;
+                if (scoreMute_ && std::getenv("XA_FRIENDDBG")) std::printf("friend bullet hits object %d (target %d) at %.0f %.0f %.0f\n", owner, int(target(owner) && target(owner)->isTarget), hit.x, hit.y, hit.z);
                 damage(owner, s.damage, hit);
+                scoreMute_ = false;
                 explode(hit + n * 0.5f, 2.5f, false);
                 if (audio_ && hitSoundCooldown_ <= 0 && !(target(owner) && target(owner)->isTarget)) {
                     audio_->playAt(sSmall_, hit, 0.35f); hitSoundCooldown_ = 0.1f;

@@ -30,7 +30,7 @@ public:
         bool hudOn = true;          // HUD key (original [0x1933f2], default on): off = HI_SHD overlay, shield bar and radar only
         std::vector<std::pair<float, float>> radarBorder;   // mission area outline: dots inside the radar circle, -1..1, forward = up
     };
-    bool load(const GameFS& fs, Renderer& r);
+    bool load(const GameFS& fs, Renderer& r, bool network = false);   // network: HI_NET.RLE, no score / time panel (0x547a7)
     void build(std::vector<Renderer::HudQuad>& out, const State& s, int w, int h) const;
     bool ok() const { return panel_.tex >= 0; }
     // Briefing monitor (0x2f385: the cockpit picture is D6-MAIN.RLE while a briefing runs, D6-SHW.RLE its shadow).
@@ -47,6 +47,7 @@ private:
     void numberLeft(std::vector<Renderer::HudQuad>& out, const Image& font, float dw, float dh, int value, int digits, float x, float y, Anchor a, int w, int h) const;
     Image monitor_, monitorShadow_;
     bool loadRle(const GameFS& fs, Renderer& r, const char* path, Image& img);
+    bool net_ = false;
     Image panelShd_, panel_, digitsLo_, digits_, shield_, hair_, target_, targetF_, lead_, rocket_, ammo12_, ammo3_, sheet_[3];
     mutable unsigned frame_ = 0;
 };

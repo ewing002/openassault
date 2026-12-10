@@ -169,7 +169,7 @@ std::string toFont(const std::string& s) {
 const std::vector<std::string>& portStrings() {
     static const std::vector<std::string> v = {
         // menus
-        "Mission", "Sub-mission", "Test mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Enhanced gameplay and visuals", "Energy barrier animation", "Rippling water", "Rippling water, not finished yet", "Experimental, not finished yet","Hostages run to the helicopter", "Sky fades into the fog", "Soften landscape texture seams", "Network (free flight)", "Network maps", "Vehicle", "Helicopter", "Tank", "Arctic", "City", "Duel", "Highland", "Not installed", "Fullscreen",
+        "Mission", "Sub-mission", "Test mission", "Rumble", "Language", "Mouse", "View distance", "HD textures", "Enhanced gameplay and visuals", "Energy barrier animation", "Rippling water", "Rippling water, not finished yet", "%s shot down %s.", "%s crashed.", "You crashed.", "Kills", "Defeats", "Experimental, not finished yet","Hostages run to the helicopter", "Sky fades into the fog", "Soften landscape texture seams", "Save at missions that do not save", "Extras cannot be locked onto", "Network (free flight)", "Network maps and practice", "Opponents", "None (free flight)", "Objective", "%d kills", "%d minutes", "Unlimited", "Opponent skill", "Height limit", "%s left the game.", "The connection to the host is lost.", "Extras", "Collision", "Opponents' vehicle", "Mixed", "Network maps", "Vehicle", "Helicopter", "Tank", "Arctic", "City", "Duel", "Highland", "Not installed", "Fullscreen",
         "Window size", "Fullscreen size", "Desktop", "Level select",
         "CHEAT CODES ACTIVATED", "ASSAULT MODE ACTIVATED",
         // game

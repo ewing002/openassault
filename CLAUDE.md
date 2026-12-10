@@ -32,6 +32,11 @@ része, ARCTIC labirintus). `XA_NETDBG=1` kiírja a SWITCH_START készleteit. A 
   a tank irányszögéhez adódott. Most a helikopterhez hasonlóan a fordulási bemeneten megy át (`Heli::updateTank`,
   legfeljebb a billentyűs teljes fordulási sebesség, simítással). Ez a küldetések tankjára is érvényes.
 
+Az eredeti hálózati játékának visszafejtése (adatok, menü, IPX réteg, protokoll, játékszabályok): `docs/NETWORK.md`.
+A többjátékos mód terve (UDP, lobbi, offline mód botokkal, mérföldkövek): `docs/NETWORK_PLAN.md`. A felhasználó
+2026-12-06-án a valódi többjátékos módot választotta, offline móddal együtt. Az 1. mérföldkő (offline gyakorlás botokkal) kész,
+állapota és tesztkapcsolói (`--netgame`, `--bots`, `--objective`, `--botskill`, `XA_NETAUTO`, `XA_NETSEED`) a terv végén.
+
 A felhasználó magyar; a válaszok, a riportok és a `docs/FORMATS.md` jegyzetei magyarul, a kódkommentek angolul.
 
 ## Munkamenet a felhasználóval
@@ -398,3 +403,34 @@ ne írd felül), és utána töröld őket.
 - Player shots (Dec 2026): the crosshair is projected from heli.pos + aim*180, the guns sit 1.6 below the centre; parallel shots ran under the crosshair. They now converge on the crosshair point (180 units) unless a target is locked. The original (RE 0x693c6: straight ahead) was not re-checked; revert in main.cpp (toCross) if it feels wrong.
 
 - F11 frame recorder (Dec 2026): the next 120 frames (every frame, at most 1280 wide, BMP) go to <exe>\screenshots\rec_<n>\f<nnn>_L<level>M<mission>_x_y_z_yaw.bmp (about 2 MB each, ~230 MB). For flicker. XA_AUTOREC=1 records at once (tests). F12 names: openassault_<n>_L<level>M<mission>_x_y_z_yaw_pitch_roll.bmp.
+
+- Turret drawing (Dec 2026, the user: the L2 M9 ship guns shot at him without facing him). The gun models point along -y
+  at part angle 0 (measured on all six levels: rohr pivot -> austritt muzzles, rest yaw pi; Rz(turm) turns like the world
+  yaw, Rx(rohr, +) lowers the barrel). The port passed the yaw relative to the placement without the half turn and the
+  pitch with the wrong sign, so standing turrets were drawn facing away. Now `EnemySystem::turretAim` turns the gun's world
+  aim (the same aimYaw / aimPitch that gates and fires the shots) into the instance's model space. Checked in L2 M9 from
+  the cockpit (the big guns' muzzles face the player). The turn speed (turm_rotate_speed, 0x73a10) is unchanged; a shot
+  still needs the gun within 64/4096 (yaw) and 128/4096 (pitch) of the aim point. Other levels' turrets not looked at.
+
+- TERROR_GOD cloak (Dec 2026, GitHub issue 2 point 4: the big robot in L2 M1 flickered): the port drew the cloaked phase
+  (tgT < 0, 200 of every 1000 ticks) and the random flashes near the phase ends by hiding the instance every 2 ticks.
+  The original (0x5a0e4) keeps the unit's own model (+0x98) and the model of its TYP's WATER_TYP (+0x9c) and shows the
+  second one then (0x8dc8c, 0x8ddfa): TERROR_GOD -> WATER_TERROR, a translucent green copy. Now the model is swapped
+  (`e.landModel` / `e.waterModel` for KTerror); the flicker stays only as a fallback without such a model. Checked with
+  XA_WATCH=403 in L2 M1 (cloaked look at 13.2 s). The arm pose on the cloak model was not compared with the original.
+  The user's F11 recording: the robot vanished in 31 of 120 frames.
+
+- Wasps through rock (Dec 2026, GitHub issue 2 point 5: the friends in the battleship mission flew outside the tunnel):
+  `wespeMove` had no wall collision, only a ground clamp, so WESPE units (friends and enemies) flew through rock while
+  attacking. The original (0x7e942..0x7eb31) runs the object collision 0x7afb8 after the move and undoes a blocked step
+  (flag +0x130); the port now does the same (raycast along the step + 0.7 radius, the step is dropped and the drift
+  zeroed). Friendly wasps also pick only targets they can see (an obstacle more than 40 units before the target rules it
+  out; their own body is skipped). `XA_WASPDBG=1` prints the blocks. Not seen in the tunnel itself: in scripted tests
+  the battleship does not sail.
+
+- Target marks (Dec 2026, GitHub issue 2 point 6: doors, the L1 train / plane and the L2 lifts had marks but could not be
+  locked): the original (0x3c1b0) marks only objects whose TYP is named in a mission goal condition (TypList 0x21af58),
+  enemy behaviours 0x53..0x7d and the static houses / doors / shields 0x45..0x4a; UNSELECTIBLE and energy are ignored.
+  The port marked every enemy unit and every friend; now it marks the goal TYPs only (friends too), see FORMATS.md
+  "Célpontjelölések". The smart bomb still takes every enemy on the screen; a locked target without a mark still gets
+  one. Checked by screenshots in L2 M9 (turrets marked, friend wasps not) and L2 M1 (the robot, not a goal, unmarked).

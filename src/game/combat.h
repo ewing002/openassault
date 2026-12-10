@@ -22,7 +22,7 @@ namespace xa {
 // each shot costs 10 ammo; up to 6 guided rockets; extras (pickups) per the original handler table.
 class Combat {
 public:
-    struct Target { float sinkT = 0; bool sinks = false; int wreckPhase = 0; Vec3 wreckVel; float wreckSpin = 0, wreckLife = 0; float blastR = 0; bool sphereHit = false; bool isTarget = false, alive = true, active = true, dynamic = false; float hp = 0, maxHp = 0; int score = 0;
+    struct Target { bool friendly = false; float sinkT = 0; bool sinks = false; int wreckPhase = 0; Vec3 wreckVel; float wreckSpin = 0, wreckLife = 0; float blastR = 0; bool sphereHit = false; bool isTarget = false, alive = true, active = true, dynamic = false; float hp = 0, maxHp = 0; int score = 0;
                     int wreckModel = -1, wreckClass = -1; float radius = 1; bool shielded = false; int origModel = -1, origClass = -1; };
     void init(const World& world, const ModelLib& lib, const TypeDB& types, const DefDB& defs,
               const SpriteLib& sprites, Renderer& renderer, CollisionWorld& coll, Audio* audio, int playerWorld);
@@ -59,11 +59,13 @@ public:
     void hostages(std::vector<Vec3>& out) const;
     void setPickupLife(int worldIndex, float seconds) { for (auto& p : pickups_) if (p.world == worldIndex) p.life = seconds; }
     bool pickupTaken(int worldIndex) const { for (const auto& p : pickups_) if (p.world == worldIndex && p.extra < 0) return true; return false; }
+    bool isExtraObject(int worldIndex) const;   // a placed extra (not a hostage)
     bool isPickupObject(int worldIndex) const { for (const auto& p : pickups_) if (p.world == worldIndex) return true; return false; }     // hostages still waiting (radar)
     void update(float dt);
     void setGunSound(bool firing);
     // Enemy fire (hits the player and the static world).
-    void fireEnemy(Vec3 origin, Vec3 dir, float speed, bool rocket, float damage, int shotTyp = 1);   // shotTyp: DEF shoot_typ (0 small, else big)
+    void fireEnemy(Vec3 origin, Vec3 dir, float speed, bool rocket, float damage, int shotTyp = 1);
+    void fireFriend(Vec3 origin, Vec3 dir, float speed, float damage);   // a friendly unit's bullet: hurts enemies, no score for the player   // shotTyp: DEF shoot_typ (0 small, else big)
     void setPlayer(Vec3 pos, float radius, bool alive) { playerPos_ = pos; playerRadius_ = radius; playerAlive_ = alive; }
     float takePlayerDamage() { float d = playerDamage_; playerDamage_ = 0; return d; }
     void explodeAt(Vec3 at, float size, bool big) { explode(at, size, big); }
@@ -81,6 +83,7 @@ public:
     // savegames: destroyed targets and collected world extras
     void saveState(std::vector<uint8_t>& alive, std::vector<int>& taken) const;
     void loadState(const std::vector<uint8_t>& alive, const std::vector<int>& taken);
+    void markFriendly(int worldIndex) { if (worldIndex >= 0 && size_t(worldIndex) < targets_.size()) targets_[size_t(worldIndex)].friendly = true; }   // friendly bullets pass through it
     void setDynamic(int worldIndex, bool dyn) { if (worldIndex >= 0 && size_t(worldIndex) < targets_.size()) targets_[size_t(worldIndex)].dynamic = dyn; }
     float scaleAdvShots = 1.f, scaleEnemyShots = 1.f;
     int pilot = 0;                   // difficulty: dropped extras vanish after 1500 ticks for pilot > 0 (0x735f2)
@@ -98,13 +101,41 @@ public:
     std::vector<Renderer::Sprite> sprites;    // explosion frames for this frame
     int score = 0, kills = 0;
     float rocketCooldown = 0;
+    // OpenAssault network game / practice with bots (docs/NETWORK_PLAN.md): the participants' vehicles are hit as
+    // spheres. Slot = index; the game sets the list every step. A shot never hits its own shooter.
+    struct Participant { Vec3 pos; float radius = 4.f; bool alive = false; };
+    std::vector<Participant> participants;
+    int localSlot = -1;                      // the player's slot (shots without a shooter are the player's); -1 = no network game
+    std::function<void(int victim, int shooter, float damage, Vec3 at)> onParticipantHit;
+    std::function<void(int slot, int extra)> onParticipantPickup;   // an extra taken by a participant (it is gone for everyone)
+    static constexpr int kExtraShield = 12, kExtraMaxShield = 13;   // XShield / XMaxShield (0-based extra kinds)
+    void shieldPickups(std::vector<Vec3>& out) const;               // positions of the shield extras still in the world
+    // a bot's shot: the level-0 machine gun or a rocket (homing on targetSlot when >= 0); own cooldowns, no ammo
+    bool fireAsParticipant(int shooter, Vec3 origin, Vec3 dir, Vec3 inherit, bool rocket, int targetSlot = -1);
+    // Network play: shots fired on this machine (the player's and the bots') are logged for the other machines,
+    // and their shots come back through addRemoteShot (visual only: the shooter's machine decides about hits).
+    struct FiredShot { int shooter; Vec3 origin, vel; bool rocket; int targetSlot; };
+    bool logShots = false;
+    std::vector<FiredShot> fired;
+    void addRemoteShot(int shooter, Vec3 origin, Vec3 vel, bool rocket, int targetSlot);
+    // extras in the network game: taken ones come back after extraRespawn seconds (0 = never; original 0x79e13:
+    // (6 - players) * 600 ticks); the player's pickups are logged (with logShots) for the other machines
+    float extraRespawn = 0;
+    struct TakenExtra { int kind; Vec3 pos; };
+    std::vector<TakenExtra> taken;
+    void removeExtraAt(int kind, Vec3 pos);          // another machine took it (0x4f, same place and kind)
+    void applyExtrasMode(int mode);                  // 0x2e17d4: 0 no extras, 1 without the energy extras, 2 all
     const Target* target(int worldIndex) const {
         return worldIndex >= 0 && size_t(worldIndex) < targets_.size() ? &targets_[size_t(worldIndex)] : nullptr;
     }
 private:
-    struct Projectile { int kind; Vec3 pos, vel; float life; float damage = 0; int model = -1, cls = -1; int target = -1; float splash = 0; };
+    struct Projectile { int kind; Vec3 pos, vel; float life; float damage = 0; int model = -1, cls = -1; int target = -1; float splash = 0;
+                        int shooter = -1; };   // target <= -100: participant slot -100 - target; shooter: participant slot, -1 = the player
     struct Pickup { int extra; Vec3 pos; int model, cls; int world = -1; float age = 0; bool pooled = false; float radius = 4; int taken = -1; float life = -1; float footOff = 1e9f; };   // footOff: origin above the ground (running hostages)
     void dropExtra(int worldIndex, Vec3 at);
+    struct Respawn { Pickup p; float t; };
+    std::vector<Respawn> respawn_;
+    void queueRespawn(const Pickup& p, int kind);
     void spawnExtra(int extra, Vec3 at);
     bool collect(int extra);
     int pickupClass_ = -1;            // object class of the pickup being collected
@@ -133,6 +164,7 @@ private:
     std::vector<Pending> pending_;
     void scheduleBlast(int wi, Vec3 centre);
     std::vector<Projectile> shots_;
+    bool scoreMute_ = false;                 // damage() awards no points (friend bullets)
     std::vector<Effect> effects_;
     std::vector<Pickup> pickups_;
     std::vector<int> extraClass_, extraModel_;          // per extra index (0 = SMARTBOMB ... 18 = HOSTAGE)
@@ -140,6 +172,7 @@ private:
     int releaseCounter_ = 0;
     unsigned rng_ = 12345;
     float wCool_[3] = {0, 0, 0}; int barrel_[3] = {0, 0, 0};
+    float partCool_[8] = {}, partRocketCool_[8] = {};    // participants' gun and rocket cooldowns (seconds)
     struct ShotType { int model = -1, cls = -1; float damage = 300; };
     ShotType wType_[3][3];                              // [weapon][level]
     ShotType rocketType_, smartType_, thudType_;

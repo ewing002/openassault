@@ -113,7 +113,7 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         e.wi = int(i);
         e.friendly = defs.get(bh, "adv_friend", 0) != 0;
         if (e.friendly && std::getenv("XA_FRIENDS")) std::printf("friend %zu %s at %.0f %.0f %.0f\n", i, bh.c_str(), objs[i].pos[0], objs[i].pos[1], objs[i].pos[2]);
-        e.armed = !e.friendly && (defs.get(bh, "shoot_speed", 0) > 0 || defs.get(bh, "shoot_salven", 0) > 0 || b == "G_TURM");
+        e.armed = (!e.friendly || b == "WESPE_ENEMY") && (defs.get(bh, "shoot_speed", 0) > 0 || defs.get(bh, "shoot_salven", 0) > 0 || b == "G_TURM");
         if (e.cat == Static && !e.armed) continue;
         e.home = {objs[i].pos[0] * unitScale_, objs[i].pos[1] * unitScale_, objs[i].pos[2] * unitScale_};
         e.baseRot = worldObjectRotation(objs[i].angle);
@@ -218,6 +218,13 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
             if (Renderer::Instance* in = renderer.instanceForWorldObject(int(i))) e.landModel = in->model;
             if (std::getenv("XA_DEBUG") && !t->waterTyp.empty() && e.waterModel < 0) std::printf("ground unit %d: no model for %s\n", int(i), t->waterTyp.c_str());
         }
+        if (e.kind == KTerror) {
+            // 0x5a0e4: a unit keeps its own model (+0x98) and the model of its TYP's WATER_TYP (+0x9c); TERROR_GOD shows
+            // the second one (WATER_TERROR, the cloaked look) while cloaked and in its random flashes (0x8dc8c, 0x8ddfa)
+            if (!t->waterTyp.empty()) e.waterModel = modelOfType(t->waterTyp);
+            if (Renderer::Instance* in = renderer.instanceForWorldObject(int(i))) e.landModel = in->model;
+            if (std::getenv("XA_TGDBG")) std::printf("terror %d %s cloak typ '%s' model %d\n", int(i), t->name.c_str(), t->waterTyp.c_str(), e.waterModel);
+        }
         if (e.kind == KDeathstorm) {
             e.pGood = float(defs.get(bh, "tank_good_r", 100000)) * unitScale_;
             e.pEsc = float(defs.get(bh, "tank_escape_ofset", 100000)) * unitScale_;
@@ -263,7 +270,10 @@ void EnemySystem::init(const World& world, const TypeDB& types, const DefDB& def
         // (every G_TURM has 10). TERROR_GOD rockets: terrorAI.
         {
             int st = defs.get(bh, "shoot_typ", 0);
-            e.shotTyp = st;
+            // The picture of the shot: the L2 battleship's big guns (shoot_typ 1, shoot_typ2 3) fire the blue ENEMYGS2 streak in the original
+            // (user's video frame, 2026-12-10), not the green ENEMYGES the port used for shoot_typ 1. shoot_typ2 (ENEM_PAR.DEF param 24)
+            // 1..3 looks like the colour variant (units with shoot_typ2 1 stay green); the damage still follows shoot_typ.
+            e.shotTyp = (st == 1 && defs.get(bh, "shoot_typ2", 1) >= 2) ? 0 : st;
             e.rockets = b == "R_TURM" || b == "BARRACUDA_ENEMY" || defs.get(bh, "buggy_rocket_t", -1) >= 0;
             const char* shotName = e.rockets ? "SMALL_ROCKET_ENEMY" : st <= 0 ? "ENEMY_SHOOT_SMALL" : st == 1 ? "ENEMY_SHOOT" : "ENEMY_SHOOT3";
             e.shotDamage = float(defs.get(shotName, "cause_damage", e.rockets ? 1000 : st <= 0 ? 150 : 300));
@@ -560,7 +570,18 @@ void EnemySystem::wespeMove(Enemy& e, Vec3 player, float dt) {
     Vec3 dv = want - e.drift; float dl = std::sqrt(dot(dv, dv)); float maxA = sp * 2.f * dt;
     if (dl > maxA && dl > 0) dv = dv * (maxA / dl);
     e.drift = e.drift + dv;
-    e.pos = e.pos + e.drift * dt;
+    // 0x7e942..0x7eb31: after the move the object collision (0x7afb8) undoes a blocked step (flag +0x130); the wasps
+    // used to fly through rock and tunnel walls (L2 M9 friends, GitHub issue 2)
+    {
+        const Vec3 step = e.drift * dt;
+        const float sl = std::sqrt(dot(step, step));
+        Vec3 hp; int owner = -1;
+        if (sl > 1e-5f && coll_->raycast(e.pos, e.pos + step + step * (e.radius * 0.7f / sl), hp, owner)) {
+            e.collided = true;
+            e.drift = {};
+            if (std::getenv("XA_WASPDBG")) std::printf("wasp %d blocked by %d at %.0f %.0f %.0f\n", e.wi, owner, hp.x, hp.y, hp.z);
+        } else e.pos = e.pos + step;
+    }
     // keep above the ground
     float g = coll_->groundBelow(e.pos + Vec3{0, 0, 200});
     if (g > -1e8f && e.pos.z < g + 6.f) { e.pos.z = g + 6.f; if (e.drift.z < 0) e.drift.z = 0; }
@@ -2006,8 +2027,8 @@ void EnemySystem::plutoAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
 }
 
 // TERROR_GOD_ENEMY (dispatcher case 0x5f): counter tgT runs 0..terror_not_trans_t, then jumps to
-// -terror_trans_t; below 0 the alternative (cloaked) model is shown - drawn here as a flicker and
-// immune to hits. Near both ends of the visible phase it flickers randomly. The gun fires only
+// -terror_trans_t; below 0 the alternative (cloaked) model, its WATER_TYP's (WATER_TERROR), is shown and it is
+// immune to hits. Near both ends of the visible phase it flashes that model randomly. The gun fires only
 // while 0 < tgT < not_trans_t - 100. It bobs: sinks (-100/tick target) for 200 ticks, then rises
 // until above its start height. Rockets: a counter runs to terror_rocket_t + 200 and fires at
 // rocket_t - 70, rocket_t and rocket_t + 70 when the player is inside the SHOOTACTIVATIONAREA box.
@@ -2028,7 +2049,10 @@ void EnemySystem::terrorAI(Enemy& e, Vec3 player, bool playerAlive, float dt) {
         // placed pose: the body faces the player when yaw = heading + pi (it faced away: the arm pointed backwards)
         if (playerAlive && !cloak) e.yaw = turnToward(e.yaw, wrapAngle(yawOf(dp) + (std::getenv("XA_TGOLD") ? 0.f : kPiF)), std::max(e.turretRate, 4.f), ticks);
     }
-    if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) in->hidden = look && (int(e.tgT * 0.5f) & 1);
+    if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi)) {
+        if (e.waterModel >= 0 && e.landModel >= 0) in->model = look ? e.waterModel : e.landModel;   // the cloaked look
+        else in->hidden = look && (int(e.tgT * 0.5f) & 1);                                        // no such model: flicker
+    }
     if (std::getenv("XA_TGDBG")) if (Renderer::Instance* in = renderer_->instanceForWorldObject(e.wi); in && int(e.tgT / 30) != int((e.tgT - ticks) / 30)) {
         Vec3 f = in->rot.transformPoint({0, -1, 0}) - in->rot.transformPoint({0, 0, 0}); f.z = 0; Vec3 dp = player - e.pos; dp.z = 0;
         std::printf("terror front-to-player dot %.2f (1 = faces the player) yaw %.2f home %.2f\n", dot(normalize(f), normalize(dp)), e.yaw, e.homeYaw);
@@ -2214,8 +2238,10 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
                         e.pos.x, e.pos.y, e.pos.z, g, in ? int(in->hidden) : -1, e.pathIdx, e.path ? e.path->size() : 0, int(e.pathEnd));
         }
     }
+    const Vec3 realPlayer = player, realVel = playerVel_; const bool realAlive = playerAlive;
     for (Enemy& e : enemies_) {
         if (!e.active) continue;
+        player = realPlayer; playerVel_ = realVel; playerAlive = realAlive;   // a friendly wasp swaps these for its enemy below
         if (e.crashing) {
             // ballistic fall with spin and a smoke trail until it hits the ground
             e.vel.z -= 30.f * dt;
@@ -2256,6 +2282,44 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         if (e.kind == KMover && e.attachedTo >= 0) continue;                        // rides on the mothership
         const Combat::Target* tg = combat_->target(e.wi);
         if (tg && (!tg->alive || !tg->active)) continue;
+        if (e.friendly) combat_->markFriendly(e.wi);
+        if (e.friendly && e.kind == KWespe && e.cat == Air) {
+            // a friendly wasp (prefer_adv 0, SHOOT_AT_TYP ENEMIES) takes the nearest armed enemy as its target, so the usual wasp
+            // behaviour (approach, climb, hover, aim and shoot, strafe) runs against it instead of against the player
+            e.fTimer -= dt;
+            if (e.fTimer <= 0 || e.fTarget < 0) {
+                e.fTimer = 0.5f; e.fTarget = -1;
+                float bestD = 450.f * 450.f;
+                for (size_t k = 0; k < enemies_.size(); k++) {
+                    const Enemy& o = enemies_[k];
+                    if (&o == &e || !o.active || o.friendly || !o.armed || o.crashing) continue;
+                    const Combat::Target* ot = combat_->target(o.wi);
+                    if (!ot || !ot->alive || !ot->active) continue;
+                    Vec3 d = o.pos - e.pos;
+                    if (dot(d, d) >= bestD) continue;
+                    // only a target it can see: one behind rock made it fly into the wall
+                    Vec3 hp; int owner = -1;
+                    // (a hit near the target - its own body, the ship it rides on - does not count)
+                    Vec3 from = e.pos; const Vec3 dn = normalize(d);
+                    bool blocked = coll_->raycast(from, o.pos, hp, owner);
+                    for (int k2 = 0; k2 < 4 && blocked && owner == e.wi; k2++) { from = hp + dn * 0.5f; blocked = coll_->raycast(from, o.pos, hp, owner); }   // its own body
+                    if (blocked && owner != o.wi) {
+                        const Vec3 hd = hp - e.pos;
+                        if (std::sqrt(dot(hd, hd)) < std::sqrt(dot(d, d)) - 40.f) continue;
+                    }
+                    bestD = dot(d, d); e.fTarget = int(k);
+                }
+            }
+            playerAlive = false;
+            if (e.fTarget >= 0) {
+                const Enemy& o = enemies_[size_t(e.fTarget)];
+                const Combat::Target* ot = combat_->target(o.wi);
+                if (ot && ot->alive && ot->active && !o.crashing) {
+                    const Renderer::Instance* oi = renderer_->instanceForWorldObject(o.wi);
+                    player = (oi ? oi->pos : o.pos) + Vec3{0, 0, 1.f}; playerVel_ = o.vel; playerAlive = true;
+                } else e.fTarget = -1;
+            }
+        }
         // being hit puts the unit into attack mode for a while (it then always shoots)
         if (tg) { if (e.lastHp > 0 && tg->hp < e.lastHp) { e.alerted = e.cat == Air ? 0.f : 5.f; e.wasHit = true; Vec3 hd = player - e.pos; e.hitAct = true; e.hitActR = 1.5f * std::sqrt(dot(hd, hd)); } e.lastHp = tg->hp; }
         if (e.hitAct && !inBox2(e.pos, player, e.hitActR)) e.hitAct = false;
@@ -2360,10 +2424,8 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         // player's current velocity (0x7c1fc). Turrets ("turm"/"rohr") approach that direction by
         // diff * clamp(turm_rotate_speed * ticks, 2, 480) / 512 per frame (0x73a10); units without a
         // turret aim with their hull.
-        // hullYaw: where the hull points (shots of units without a turret); modelYaw: the angle the model is drawn
-        // with (turrets aim relative to it)
+        // hullYaw: where the hull points (shots of units without a turret)
         const float hullYaw = (e.moving || e.cat == Air) ? e.yaw : e.homeYaw + faceFlip(e);
-        const float modelYaw = (e.moving || e.cat == Air) ? e.yaw + faceFlip(e) : e.homeYaw;
         Vec3 aimPoint = player;
         {
             Vec3 mz = e.pos + Vec3{0, 0, 2.f};
@@ -2412,13 +2474,16 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
                 in->vars[16] = int16_t(int(std::lround(e.tgLauncher)) & 0xfff);
                 in->nVars = std::max(in->nVars, 18);
             }
-            if (e.hasTurret) { in->aim = true; in->aimYaw = wrapAngle(e.aimYaw - modelYaw); in->aimPitch = e.aimPitch; }
+            if (e.hasTurret) turretAim(e, *in);   // draw the gun where it aims
         }
 
         // --- shooting (RE 0x7c4d0): a shot every shoot_salven ticks while the gun points at the
         // aim point (yaw within 64/4096, pitch within 128/4096 of a turn); after shoot_number shots
         // a pause of not_shoot_t ticks. Turrets/buildings fire whenever the player is in range;
         // vehicles when attacking or, otherwise, with a chance of shoot_random/1000 per tick.
+        static float fdbgT = 0;
+        if (e.friendly && std::getenv("XA_FRIENDDBG") && e.wi == std::atoi(std::getenv("XA_FRIENDDBG")) && (fdbgT += dt) > 1.f && (fdbgT = 0, true))
+            std::printf("friend %d armed %d alive %d dist %.0f range %.0f ws %d interval %.0f pause %.0f\n", e.wi, int(e.armed), int(playerAlive), dist, e.shootRange, int(e.ws), e.intervalLeft, e.pauseLeft);
         if (!e.armed || !playerAlive || dist > e.shootRange) continue;
         const float ticks = dt * kTick;
         if (e.pauseLeft > 0) { e.pauseLeft -= ticks; if (e.pauseLeft > 0) continue; e.burst = 0; }
@@ -2458,9 +2523,16 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         Vec3 aimDir{-std::sin(e.aimYaw) * std::cos(e.aimPitch), std::cos(e.aimYaw) * std::cos(e.aimPitch), std::sin(e.aimPitch)};
         Vec3 muzzle = e.pos + Vec3{0, 0, std::max(1.5f, (tg ? tg->radius : 4.f) * 0.3f)} + aimDir * std::max(2.f, (tg ? tg->radius : 4.f) * 0.5f);
         Vec3 hit; int owner;
-        if (coll_->raycast(muzzle, aimPoint, hit, owner)) { static const int dw = std::getenv("XA_TRACE") ? std::atoi(std::getenv("XA_TRACE")) : -1; if (e.wi == dw) std::printf("los blocked owner %d at %.0f %.0f %.0f\n", owner, hit.x, hit.y, hit.z); continue; }            // no line of sight
+        // a friendly unit shoots at a unit that has its own collision: the ray ends inside it, which is no obstacle
+        bool losBlocked = coll_->raycast(muzzle, aimPoint, hit, owner);
+        if (losBlocked && e.friendly && e.fTarget >= 0) {
+            const Vec3 hd = hit - aimPoint;
+            if (owner == enemies_[size_t(e.fTarget)].wi || dot(hd, hd) < 6.f * 6.f) losBlocked = false;
+        }
+        if (losBlocked) { static const int dw = std::getenv("XA_TRACE") ? std::atoi(std::getenv("XA_TRACE")) : -1; if (e.wi == dw) std::printf("los blocked owner %d at %.0f %.0f %.0f\n", owner, hit.x, hit.y, hit.z); continue; }            // no line of sight
         Vec3 dir = normalize(aimPoint - muzzle);
-        combat_->fireEnemy(muzzle + dir * 1.f, dir, e.rockets ? e.shotSpeed * 0.7f : e.shotSpeed, e.rockets, e.shotDamage, e.shotTyp);   // ENEMY.DEF cause_damage
+        if (e.friendly) combat_->fireFriend(muzzle + dir * 1.f, dir, e.shotSpeed, std::max(e.shotDamage, 250.f));   // a friendly wasp: its bullets hurt enemies
+        else combat_->fireEnemy(muzzle + dir * 1.f, dir, e.rockets ? e.shotSpeed * 0.7f : e.shotSpeed, e.rockets, e.shotDamage, e.shotTyp);   // ENEMY.DEF cause_damage
         if (std::getenv("XA_DEBUG")) std::printf("shot %d interval %d burst %d/%d pause %d dmg %.0f\n", e.wi, e.interval, e.burst + 1, e.shootNumber, e.notShootT, e.shotDamage);
         if (e.shootNumber > 0 && ++e.burst >= e.shootNumber) { e.pauseLeft = float(e.notShootT); e.burst = 0; }
     }
@@ -2470,6 +2542,20 @@ void EnemySystem::update(float dt, Vec3 player, bool playerAlive) {
         if (std::getenv("XA_DRIVEDBG")) std::printf("drive carrier %d target %d alive %d init %d\n", e.wi, tg ? (tg->isTarget ? 10 : 0) + (tg->active ? 1 : 0) + (tg->shielded ? 100 : 0) : -1, tg ? int(tg->alive) : -1, int(e.driveInit));
         if (e.driveInit || (tg && !tg->alive)) moveDriveChildren(e);   // a carrier killed before it ever moved takes its turrets too
     }
+}
+
+// Turret drawing: the "turm" part turns by aimYaw (Rz), the "rohr" part pitches by aimPitch (Rx). Like the hulls (faceFlip),
+// the gun models point along -y at angle 0, so Rx(+a) lowers the barrel. The gun's world aim (aimYaw / aimPitch, which also
+// fires the shots) is turned into the instance's model space and converted to those part angles. Measured on the posed
+// models (rohr pivot -> muzzle "austritt*") of all six levels: rest yaw pi, Rz turns the same way as the world yaw and
+// Rx(+) points down (two launchers, EBORAK and THUNDER, have muzzles off the barrel axis). The port used to pass the yaw
+// relative to the placement without the half turn: standing turrets were drawn facing away while they shot at the player.
+void EnemySystem::turretAim(const Enemy& e, Renderer::Instance& in) {
+    const Vec3 w{-std::sin(e.aimYaw) * std::cos(e.aimPitch), std::cos(e.aimYaw) * std::cos(e.aimPitch), std::sin(e.aimPitch)};
+    const Vec3 m = in.rot.rotationTransposed().transformPoint(w);   // the instance rotation is a pure rotation
+    in.aim = true;
+    in.aimYaw = wrapAngle(std::atan2(-m.x, m.y) + kPiF);
+    in.aimPitch = -std::atan2(m.z, std::sqrt(m.x * m.x + m.y * m.y));
 }
 
 // CONNECT_TO_DRIVING: children follow the parent's drawn pose rigidly: M = T(pos) * R * R0^T * T(-pos0)
@@ -2503,7 +2589,13 @@ void EnemySystem::moveDriveChildren(Enemy& p) {
     if (moveColl) { p.collInit = true; p.driveCollPos = pin->pos; p.collYaw = dYaw; }
     for (const Attach& a : p.drive) {
         const Combat::Target* ct = combat_->target(a.wi);
-        if (ct && !ct->alive) continue;
+        if (ct && !ct->alive) {
+            // a destroyed turret's wreck (DESTROYED_TYP, e.g. the CENSOR's big guns) keeps riding on the carrier; it used to stay
+            // where it was shot while the ship sailed on ("the gun comes off the ship and stays in the middle of nowhere")
+            if (Renderer::Instance* in = renderer_->instanceForWorldObject(a.wi))
+                if (!in->hidden) { in->pos = M.transformPoint(a.home); in->rot = Rd * a.baseRot; }
+            continue;
+        }
         Vec3 pos = M.transformPoint(a.home);
         if (Renderer::Instance* in = renderer_->instanceForWorldObject(a.wi)) { in->pos = pos; in->rot = Rd * a.baseRot; }
         if (moveColl) coll_->transformOwner(a.wi, M);

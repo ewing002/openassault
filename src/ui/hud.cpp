@@ -65,8 +65,10 @@ void Hud::briefingFrame(std::vector<Renderer::HudQuad>& out, int w, int h) const
     if (monitor_.tex >= 0) blit(out, monitor_, 0, 0, 640, 480, 0, 0, Center, w, h);
 }
 
-bool Hud::load(const GameFS& fs, Renderer& r) {
-    loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\HI.RLE", panel_);
+bool Hud::load(const GameFS& fs, Renderer& r, bool network) {
+    // the network game has its own cockpit picture (0x547a7: HI_NET.RLE, the same without the score / time panel)
+    net_ = network && loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\HI_NET.RLE", panel_);
+    if (!net_) loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\HI.RLE", panel_);
     loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\HI_SHD.RLE", panelShd_);
     loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\D6-MAIN.RLE", monitor_);
     loadRle(fs, r, "DATA\\GLOBAL\\COCKPIT\\3DFX\\D6-SHW.RLE", monitorShadow_);
@@ -176,8 +178,8 @@ void Hud::build(std::vector<Renderer::HudQuad>& out, const State& st, int w, int
     // ammunition / 10, small digits (DIGITSLO) at (130,16) (130,36) (130,56)
     for (int k = 0; k < 3; k++) if (k < 2 || st.weapon3) numberLeft(out, digitsLo_, 7, 6, st.ammo[k] / 10, 3, 130, 16.f + 20.f * float(k), Left, w, h);
     // score (7 digits at 56,437) and time (12,418 / 43,418)
-    numberLeft(out, digits_, 13, 16, st.score, 7, 56, 437, Left, w, h);
-    if (st.timeLeft >= 0) {
+    if (!net_) numberLeft(out, digits_, 13, 16, st.score, 7, 56, 437, Left, w, h);
+    if (st.timeLeft >= 0 && !net_) {
         numberLeft(out, digits_, 13, 16, st.timeLeft / 60, 2, 12, 418, Left, w, h);
         numberLeft(out, digits_, 13, 16, st.timeLeft % 60, 2, 43, 418, Left, w, h);
     }
