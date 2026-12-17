@@ -17,6 +17,8 @@
 #include "game/briefing.h"
 #include "game/profile.h"
 #include "game/pad.h"
+#include "game/touch.h"
+#include "core/appdir.h"
 #include "game/netgame.h"
 #include "net/udp.h"
 #include "net/protocol.h"
@@ -453,9 +455,11 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
             v = {{trim(gfx.get(124)) + " " + gfx.get(127 + opt.settings.viewRange), AViewRange},
                  {lang::tr("View distance") + ": " + distanceBar(opt.settings.viewDistance), AViewDist},
                  {lang::tr("HD textures") + ": " + (!hdPack ? lang::tr("Not installed") : gfx.get(opt.settings.hdTextures ? 71 : 72)), AHdTex, hdPack},
+#if !defined(__ANDROID__)
                  {lang::tr("Fullscreen") + ": " + gfx.get(opt.settings.fullscreen ? 71 : 72), AFullscreen},
                  {lang::tr("Window size") + ": " + std::to_string(opt.settings.windowW) + "x" + std::to_string(opt.settings.windowH), AWinSize},
                  {lang::tr("Fullscreen size") + ": " + (opt.settings.fullW > 0 ? std::to_string(opt.settings.fullW) + "x" + std::to_string(opt.settings.fullH) : lang::tr("Desktop")), AFullSize},
+#endif
                  {gfx.get(16), ABack}};
         } else if (page == Enhanced) {                     // OpenAssault: what the Enhanced switch includes
             auto on = [&](bool b) { return gfx.get(b ? 71 : 72); };
@@ -525,6 +529,7 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
     Uint32 prevTicks = SDL_GetTicks();
     float menuTime = 0;                              // drives the rotating logo
     while (!quit && !start) {
+        touch::show(touch::Menu);
         {
             Uint32 now = SDL_GetTicks();
             float dt = float(now - prevTicks) / 1000.f; prevTicks = now;
@@ -835,7 +840,8 @@ static bool runMenu(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio, Sav
                 int i = hit(vx, vy);
                 if (i < 0) continue;
                 int a = list[size_t(i)].action;
-                if (a == AMusicVol || a == ASfxVol || a == AViewDist) adjust(a, e.button.button == SDL_BUTTON_LEFT ? 1 : -1);
+                if (a == AMusicVol || a == ASfxVol || a == AViewDist)          // a finger has no right button: the row's left half is less
+                    adjust(a, e.button.which == SDL_TOUCH_MOUSEID ? (vx < (panelX0 + panelX1) * 0.5f ? -1 : 1) : e.button.button == SDL_BUTTON_LEFT ? 1 : -1);
                 else if (e.button.button == SDL_BUTTON_LEFT) activate(i);
             }
         }
@@ -2172,9 +2178,10 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (v >= kMouse) { if (mb & SDL_BUTTON(v - kMouse)) return true; }
             else if (v > 0 && v < SDL_NUM_SCANCODES && ks[v] && !chatOpen) return true;
         }
-        return opt.settings.pad[c] >= pad::kPad && pad::held(opt.settings.pad[c] - pad::kPad);
+        return touch::held(c) || (opt.settings.pad[c] >= pad::kPad && pad::held(opt.settings.pad[c] - pad::kPad));
     };
     auto pressed = [&](Control c, const SDL_Event& ev) {
+        if (touch::pressed(c, ev)) return true;
         if (opt.settings.pad[c] >= pad::kPad && pad::lastPressed() == opt.settings.pad[c] - pad::kPad) return true;
         for (int slot = 0; slot < 2; slot++) {
             int v = opt.settings.keys[c][slot];
@@ -2581,6 +2588,8 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         bool startRec = std::getenv("XA_AUTOREC") && recLeft <= 0 && recIndex == 0 && !opt.menu;   // testing: record at once
         float mouseDX = 0, mouseDY = 0;
         lookHeld = false;
+        touch::show(askQuit ? touch::Ask : (endScreen || briefing.active()) ? touch::Tap
+                            : touch::Game | (playerTank ? touch::Tank : 0) | (combat.arms.weapon3 ? touch::Weapon3 : 0));
         while (SDL_PollEvent(&e)) {
             if (fullscreenKey(e)) { setFullscreen(win, opt.settings, !opt.settings.fullscreen); continue; }
             pad::event(e);
@@ -2868,10 +2877,10 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                     if (lookHeld && b >= 0 && (b / 2 == SDL_CONTROLLER_AXIS_RIGHTX || b / 2 == SDL_CONTROLLER_AXIS_RIGHTY)) return 0.f;   // the right stick looks around
                     return b < 0 ? 0.f : kStickNatural[fn] * ((b & 1) ? -1.f : 1.f) * pad::axis(SDL_GameControllerAxis(b / 2));
                 };
-                in.forward = std::clamp(in.forward + stick(SForward), -1.f, 1.f);
-                in.yawRate = std::clamp(in.yawRate + stick(STurn) * 1.6f, -1.6f, 1.6f);
-                in.strafe = std::clamp(in.strafe + stick(SDrift), -1.f, 1.f);
-                in.lift = std::clamp(in.lift + stick(SHeight), -1.f, 1.f);
+                in.forward = std::clamp(in.forward + stick(SForward) + touch::axis(SForward), -1.f, 1.f);
+                in.yawRate = std::clamp(in.yawRate + (stick(STurn) + touch::axis(STurn)) * 1.6f, -1.6f, 1.6f);
+                in.strafe = std::clamp(in.strafe + stick(SDrift) + touch::axis(SDrift), -1.f, 1.f);
+                in.lift = std::clamp(in.lift + stick(SHeight) + touch::axis(SHeight), -1.f, 1.f);
                 if (std::getenv("XA_PADDEBUG")) std::printf("pad in f %.2f y %.2f s %.2f l %.2f pos %.1f %.1f %.1f\n", in.forward, in.yawRate, in.strafe, in.lift, heli.pos.x, heli.pos.y, heli.pos.z);
             }
             bool gun = scripted > 0 ? (opt.fire & 1) : held(CFire);
@@ -3506,7 +3515,7 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
         // were coarse enough for window panes (0.2-0.7 units in front of their wall) to sink into the wall.
         const float cockpitNear = zoomView ? 0.005f : 0.05f;
         float zNear = inside ? 0.5f : zoomView ? 0.005f : 0.5f;
-        if (static const char* zn = std::getenv("XA_ZNEAR")) zNear = float(std::atof(zn));   // testing: depth precision experiments
+        static const char* zn = std::getenv("XA_ZNEAR"); if (zn) zNear = float(std::atof(zn));   // testing: depth precision experiments
         Mat4 proj = Mat4::perspective(fovDeg * d2r, aspect, zNear, 20000.f);
         Mat4 projCockpit = Mat4::perspective(fovDeg * d2r, aspect, cockpitNear, 20000.f);
         Vec3 camPos; Mat4 view;
@@ -4106,7 +4115,7 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
             std::string name = opt.shot;
             if (name.empty()) {   // F12: <game folder>/screenshots/openassault_<n>[_L<level>M<mission>_x_y_z_yaw_pitch_roll].bmp (next free number, position while flying)
                 std::string dir = "screenshots";
-                if (char* b = SDL_GetBasePath()) { dir = std::string(b) + "screenshots"; SDL_free(b); }
+                if (char* b = appBasePath()) { dir = std::string(b) + "screenshots"; SDL_free(b); }
                 std::error_code ec; std::filesystem::create_directories(dir, ec);
                 char pos[96] = "";
                 if (flying) {   // _L<level>M<mission>_x_y_z_yaw_pitch_roll (mission from MISS_<nn>.SCR)
@@ -4133,7 +4142,7 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
         // f<frame>_L<level>M<mission>_x_y_z_yaw.bmp: for flicker and other things that a single picture cannot show
         if (startRec && recLeft <= 0) {
             std::string dir = "screenshots";
-            if (char* b = SDL_GetBasePath()) { dir = std::string(b) + "screenshots"; SDL_free(b); }
+            if (char* b = appBasePath()) { dir = std::string(b) + "screenshots"; SDL_free(b); }
             std::error_code ec; int n = 0;
             do { recDir = dir + "/rec_" + std::to_string(n++); } while (std::filesystem::exists(recDir, ec));
             std::filesystem::create_directories(recDir, ec);
@@ -4177,6 +4186,7 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
 }
 
 int main(int argc, char** argv) {
+    if (const char* lf = std::getenv("XA_LOG")) { if (!std::freopen(lf, "w", stdout)) {} }      // Android: the console output as a file
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Options opt;
     if (!parseArgs(argc, argv, opt)) return 1;
@@ -4212,7 +4222,7 @@ int main(int argc, char** argv) {
     char lv[32]; std::snprintf(lv, sizeof lv, "DATA\\LEVEL%02d", opt.level);
     // Default: search the working directory and the executable's folder plus its parents.
     if (opt.game == "." && !GameFS(".").resolve(lv)) {
-        if (char* base = SDL_GetBasePath()) {
+        if (char* base = appBasePath()) {
             std::string dir = base; SDL_free(base);
             for (int up = 0; up < 4; up++) {
                 if (GameFS(dir).resolve(lv)) { opt.game = dir; break; }
@@ -4232,7 +4242,7 @@ int main(int argc, char** argv) {
     }
     if (!opt.exportLang.empty()) {
         std::string exeDir = ".";
-        if (char* base = SDL_GetBasePath()) { exeDir = base; SDL_free(base); lang::init(exeDir); }
+        if (char* base = appBasePath()) { exeDir = base; SDL_free(base); lang::init(exeDir); }
         std::string msg;
         bool ok = lang::exportTemplate(opt.exportLang, exeDir, [&](const std::string& rel, std::string& text) {
             std::string p = rel;
@@ -4290,11 +4300,16 @@ int main(int argc, char** argv) {
     pad::init();
     { Settings st = profile::loadSettings(); pad::setRumbleScale(st.rumble * 0.5f); }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#if defined(__ANDROID__)
+    gl::es = true;
+#else
+    gl::es = std::getenv("XA_GLES") != nullptr;                      // testing: the phone version's renderer on a PC
+#endif
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, gl::es ? 0 : 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, gl::es ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     opt.settings = profile::loadSettings();
-    if (char* base = SDL_GetBasePath()) { lang::init(base); SDL_free(base); }
+    if (char* base = appBasePath()) { lang::init(base); SDL_free(base); }
     if (const char* l = std::getenv("XA_LANG")) opt.settings.language = l;     // testing: XA_LANG=EN / HU
     lang::set(opt.settings.language);
     if (opt.netExtrasArg >= 0) opt.settings.netExtras = opt.netExtrasArg;
@@ -4303,6 +4318,9 @@ int main(int argc, char** argv) {
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
     if (!opt.sizeGiven) { opt.width = opt.settings.windowW; opt.height = opt.settings.windowH; }
     if (opt.fullscreen) opt.settings.fullscreen = true;
+#ifdef __ANDROID__
+    opt.settings.fullscreen = true; opt.settings.fullW = opt.settings.fullH = 0;   // always: hides the status and navigation bars
+#endif
     if (opt.settings.fullscreen && opt.shot.empty()) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     if (!opt.shot.empty()) flags |= SDL_WINDOW_HIDDEN;
     SDL_Window* win = SDL_CreateWindow("OpenAssault", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, opt.width, opt.height, flags);
@@ -4316,7 +4334,7 @@ int main(int argc, char** argv) {
         int depthBits = 0, samples = 0; SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depthBits); SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &samples);
         typedef const unsigned char* (*GetStringFn)(unsigned);
         auto gs = (GetStringFn)SDL_GL_GetProcAddress("glGetString");
-        std::string base = "."; if (char* b = SDL_GetBasePath()) { base = b; SDL_free(b); }
+        std::string base = "."; if (char* b = appBasePath()) { base = b; SDL_free(b); }
         if (FILE* f = std::fopen((base + "gpu.txt").c_str(), "w")) {
             std::fprintf(f, "renderer: %s\nvendor: %s\nversion: %s\ndepth bits: %d\nmsaa samples: %d\n",
                          gs ? (const char*)gs(0x1F01) : "?", gs ? (const char*)gs(0x1F00) : "?", gs ? (const char*)gs(0x1F02) : "?", depthBits, samples);

@@ -62,7 +62,7 @@ struct Settings {
     bool speech = true;                         // INIT.CFG SPEAK
     int viewRange = 2;                          // INIT.CFG DETAILSIGHT: 0 low .. 2 high
     int rumble = 2;                             // OpenAssault: controller rumble 0 off, 1 low, 2 high
-    std::string language = "HU";                // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original
+    std::string language = "EN";                // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original
     bool energyAnim = false;                    // OpenAssault: "Enhanced gameplay and visuals" (Options > Detail): energy barrier shimmer, hostages run to the heli
     bool netTank = false;                       // OpenAssault: network free flight in the tank (else the helicopter)
     int netBots = 0;                            // OpenAssault: network practice opponents (0 = free flight)

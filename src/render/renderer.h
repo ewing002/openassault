@@ -79,6 +79,7 @@ private:
     // bottom of a building (its painted shadow), drawn with a depth bias so they do not z-fight with the terrain
     struct Range { int first = 0, opaque = 0, ground = 0, transparent = 0; };
     struct Item { int geo; Mat4 xf; int partOffset; float dist; float scroll = -1; float land = 0; };   // land: landscape piece (GROUND)   // scroll >= 0: energy barrier animation clock (s)
+    void uploadParts(const Item& it);
     void submit(const Item& it, bool transparent);
     void submitGround(const Item& it);
     void addItem(int model, const ObjectType* t, Vec3 pos, float radius, const Mat4& rot, float rotorTicks, float animTicks, const Instance* inst,

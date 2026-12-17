@@ -63,7 +63,8 @@ add_executable(openassault
   src/ui/hud.cpp
   src/game/briefing.cpp
   src/game/profile.cpp
-  src/game/pad.cpp)
+  src/game/pad.cpp
+  src/game/touch.cpp)
 target_link_libraries(openassault PRIVATE xacore)
 if(TARGET SDL2::SDL2main)
   target_link_libraries(openassault PRIVATE SDL2::SDL2main)

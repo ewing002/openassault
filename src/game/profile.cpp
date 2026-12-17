@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "../core/appdir.h"
 #include "pad.h"
 #include <SDL.h>
 #include <algorithm>
@@ -44,7 +45,7 @@ std::string folder() {
     static std::string dir;
     if (dir.empty()) {
         if (const char* e = std::getenv("XA_SAVEDIR")) dir = e;
-        else if (char* b = SDL_GetBasePath()) { dir = std::string(b) + "SAVEGAME"; SDL_free(b); }
+        else if (char* b = appBasePath()) { dir = std::string(b) + "SAVEGAME"; SDL_free(b); }
         else dir = "SAVEGAME";
         std::error_code ec; fs::create_directories(dir, ec);
         if (dir.back() != '/' && dir.back() != '\\') dir += '/';

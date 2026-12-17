@@ -54,6 +54,11 @@ in vec2 vUV; flat in float vLayer; in vec4 vColor; in vec3 vN; in vec3 vWorld; f
 uniform sampler2DArray uTex; uniform vec3 uEye; uniform vec3 uSun; uniform vec2 uFog; uniform vec3 uFogColor; uniform float uLit;
 uniform float uScroll; uniform float uLand; uniform float uSkyFog; uniform float uWater; uniform int uWaterN; uniform float uWaterL[32];
 out vec4 frag;
+float hsh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnz(vec2 p) {   // value noise 0..1
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 void main(){
   int mode = int(vMode + 0.5);
   // the geometric normal of the model's winding points away from the visible side
@@ -84,6 +89,22 @@ void main(){
       float graz = 1.0 - abs(normalize(uEye - vWorld).z);
       float sheen = wa * pow(graz, 3.0) * clamp(0.55 + 0.9 * (0.5 * gm + 0.5 * gl) + 0.5 * wm * g, 0.0, 1.0);
       t.rgb = mix(t.rgb, vec3(0.70, 0.80, 0.88), 0.45 * sheen);
+      // sun glitter: the slope of the wave set tilts the normal, a low sun gives sharp moving highlights (also far away)
+      float fx = 1.0 - smoothstep(60.0, 450.0, dist), fm = 1.0 - smoothstep(300.0, 1600.0, dist);
+      vec2 pp = vWorld.xy;   // irregular slopes from value noise (a few sines make a regular grid of highlights)
+      vec2 sl = fm * 0.30 * (vec2(vnz(pp * 0.11 + vec2(uWater * 0.35, 0.0)), vnz(pp * 0.11 + vec2(31.7, uWater * 0.3))) - 0.5)
+              + 0.22 * (vec2(vnz(pp * 0.035 + vec2(uWater * 0.15, 7.0)), vnz(pp * 0.035 + vec2(-12.0, uWater * 0.12))) - 0.5)
+              + fx * 0.40 * (vec2(vnz(pp * 0.45 + vec2(uWater * 0.9, 3.0)), vnz(pp * 0.45 + vec2(57.1, uWater * 0.8))) - 0.5);
+      vec3 nv = normalize(vec3(-sl, 1.0)), Lg = normalize(vec3(0.4, 0.3, 0.42)), Hg = normalize(Lg + normalize(uEye - vWorld));
+      float glit = pow(max(dot(nv, Hg), 0.0), 60.0) + 0.2 * pow(max(dot(nv, Hg), 0.0), 16.0);
+      vec4 tb = texture(uTex, vec3(uv, vLayer), 4.0);   // blurred: the glitter must not show the texels
+      float wab = smoothstep(0.35, 0.62, tb.b / max(tb.g, 0.02)) * smoothstep(0.98, 1.22, tb.b / max(tb.r, 0.02)) * smoothstep(0.2, 0.45, abs(normalize(vN).z));
+      t.rgb += vec3(1.0, 0.97, 0.9) * 0.7 * glit * wab * wab;
+      // shore foam: where the page blends from water to bank, animated white streaks
+      float wc = smoothstep(0.35, 0.62, tb.b / max(tb.g, 0.02)) * smoothstep(0.98, 1.22, tb.b / max(tb.r, 0.02));
+      float edge = 4.0 * wc * (1.0 - wc) * smoothstep(0.2, 0.45, abs(normalize(vN).z));
+      float fz = 0.5 + 0.25 * sin(vWorld.x * 0.9 + vWorld.y * 0.6 + uWater * 1.7) + 0.25 * sin(-vWorld.x * 0.7 + vWorld.y * 1.3 - uWater * 1.3);
+      t.rgb = mix(t.rgb, vec3(0.92, 0.96, 0.98), clamp(0.6 * edge * fz * (1.0 - smoothstep(200.0, 1200.0, dist)), 0.0, 0.8));
     }
     if (mode == 1 && t.a < 0.5) discard;
     c = vec4(t.rgb * vColor.rgb, 1.0);
@@ -134,8 +155,23 @@ const char* kHudFS = R"(#version 330 core
 in vec4 vColor; in vec3 vUV; uniform sampler2D uTex; out vec4 frag;
 void main(){ vec4 c = vColor; if (vUV.z > 0.5) c *= texture(uTex, vUV.xy); if (c.a < 0.01) discard; frag = c; })";
 
+// The shaders are written for desktop GL 3.3. For ES 3.0: its version line and precisions, and the part matrices as three
+// rows each (64 mat4 are 256 vectors, all a vertex shader is sure to have there).
+std::string esSource(const char* src) {
+    std::string s = src;
+    auto replace = [&](const std::string& a, const std::string& b) { size_t p = s.find(a); if (p != std::string::npos) s.replace(p, a.size(), b); };
+    replace("#version 330 core\n", "#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray;\n");
+    replace("uniform mat4 uParts[64];", "uniform vec4 uParts[192];");
+    replace("uParts[int(aPart + 0.5)]", "partMatrix(int(aPart + 0.5) * 3)");
+    if (s.find("partMatrix(") != std::string::npos)
+        replace("void main(){", "mat4 partMatrix(int i){ return transpose(mat4(uParts[i], uParts[i + 1], uParts[i + 2], vec4(0.0, 0.0, 0.0, 1.0))); }\nvoid main(){");
+    return s;
+}
+
 GLuint compile(GLenum type, const char* src, std::string& err) {
     GLuint s = gl::CreateShader(type);
+    const std::string es = gl::es ? esSource(src) : std::string();
+    if (gl::es) src = es.c_str();
     gl::ShaderSource(s, 1, &src, nullptr);
     gl::CompileShader(s);
     GLint ok = 0; gl::GetShaderiv(s, gl::COMPILE_STATUS, &ok);
@@ -612,6 +648,15 @@ Renderer::Instance* Renderer::instanceForWorldObject(int worldIndex) {
     return nullptr;
 }
 
+void Renderer::uploadParts(const Item& it) {
+    const Mat4* p = &partPool_[size_t(it.partOffset)];
+    if (!gl::es) { gl::UniformMatrix4fv(uParts_, kMaxParts, 0, p->m); return; }
+    float rows[kMaxParts * 12];              // only the model's own parts: uniforms are dear on a phone
+    const int n = std::clamp(int(lib_->models()[size_t(it.geo)].parts.size()), 1, kMaxParts);
+    for (int i = 0; i < n; i++) for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) rows[i * 12 + r * 4 + c] = p[i].m[c * 4 + r];
+    gl::Uniform4fv(uParts_, n * 3, rows);
+}
+
 void Renderer::submit(const Item& it, bool transparent) {
     const Range& r = ranges_[size_t(it.geo)];
     int count = transparent ? r.transparent : r.opaque;
@@ -619,7 +664,7 @@ void Renderer::submit(const Item& it, bool transparent) {
     gl::UniformMatrix4fv(uModel_, 1, 0, it.xf.m);
     gl::Uniform1f(uScroll_, it.scroll);
     gl::Uniform1f(uLand_, it.land);
-    gl::UniformMatrix4fv(uParts_, kMaxParts, 0, partPool_[size_t(it.partOffset)].m);
+    uploadParts(it);
     gl::DrawArrays(gl::TRIANGLES, transparent ? r.first + r.opaque + r.ground : r.first, count);
 }
 
@@ -629,7 +674,7 @@ void Renderer::submitGround(const Item& it) {
     gl::UniformMatrix4fv(uModel_, 1, 0, it.xf.m);
     gl::Uniform1f(uScroll_, it.scroll);
     gl::Uniform1f(uLand_, it.land);
-    gl::UniformMatrix4fv(uParts_, kMaxParts, 0, partPool_[size_t(it.partOffset)].m);
+    uploadParts(it);
     gl::DrawArrays(gl::TRIANGLES, r.first + r.opaque, r.ground);
 }
 

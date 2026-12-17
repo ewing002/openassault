@@ -27,7 +27,7 @@ Requirements: your own copy of Extreme Assault. The programs do not contain any 
 
 1. Copy the OpenAssault folder next to your Extreme Assault folder, or into it.
    The game folder is the one that contains DATA\\ (the program searches upwards for it).
-2. Start OpenAssaultLauncher.exe: Play, language (Hungarian by default), HD textures, fullscreen.
+2. Start OpenAssaultLauncher.exe: Play, language (English by default), HD textures, fullscreen.
 3. Translations: see lang\\README.TXT. Textures: the launcher exports them as PNG; put edited copies into
    the HDTEX folder (they are used when HD textures are on).
 

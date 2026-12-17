@@ -326,7 +326,7 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   `DATA\LEVELnn\MISSIONS\MISSION.CHR`), UTF-8-ban. A meglévő azonosítók felülírják az eredetit, a hiányzók angolok maradnak.
   A port saját szövegei: `lang/<KÓD>/PORT.TXT` („angol = fordítás”, `@name = ` a menüben látszó név).
 - `src/core/lang.*`: keresi a `lang` mappát (exe mappája, szülője, nagyszülője), `overlay` (TextDB::load hívja),
-  `tr` (port-szövegek), `toFont` (UTF-8 → betűkód). Alapból magyar (`OPENASSAULT.CFG LANGUAGE=HU`), a menüben
+  `tr` (port-szövegek), `toFont` (UTF-8 → betűkód). Alapból angol (2026-12-17 óta; `OPENASSAULT.CFG LANGUAGE=HU` magyar), a menüben
   Beállítások → Nyelv váltja (a menü szövegei azonnal), `XA_LANG=EN` tesztre. Az EN az eredeti szöveg változatlanul.
 - Betűk: a CP850-es betűkészletekből hiányzó É Á Ó Ő Ű ő ű betöltéskor készül (`Font::addHungarian`: a sima betű +
   az ó ékezete, duplán a hosszúaknál) a szabad 0x91 0x92 0x98 0x9b 0x9c 0x9d 0x9e cellákba.
@@ -434,3 +434,25 @@ ne írd felül), és utána töröld őket.
   The port marked every enemy unit and every friend; now it marks the goal TYPs only (friends too), see FORMATS.md
   "Célpontjelölések". The smart bomb still takes every enemy on the screen; a locked target without a mark still gets
   one. Checked by screenshots in L2 M9 (turrets marked, friend wasps not) and L2 M1 (the robot, not a goal, unmarked).
+
+- Water glitter and shore foam (Dec 2026, the user wanted something like the sun-glittering water of a shooter's screenshot):
+  the Enhanced water switch (`ENH_WATER`) now also adds, in the fragment shader, sun glitter (a wave-slope normal from value
+  noise, a low light at (0.4, 0.3, 0.42), sharp highlight + a soft lobe; it must be noise: a few sines gave a regular
+  grid of bright tiles) and animated white foam where a water page blends into the bank. The water mask for both is read
+  from a blurred mip (level 4) so the texels do not show. Only on textured water (L1 river, seas); checked in L1 M3
+  (XA_HELIPOS=287.4,-1735.3,-59.6,-0.079,0.05,0, CFG ENERGYANIM=1 ENH_WATER=1). Untextured water pieces still only ripple.
+  Strength and look are guesses: tune in `kFS` (renderer.cpp, "sun glitter" / "shore foam").
+
+## Android version (Dec 2026, package hu.openassault.android)
+- `py android\tools\build.py [--no-native]` -> `D:\ai\compiled\Extreme Assault Android\OpenAssault.apk` (arm64 only, minSdk 26,
+  target 35, debug key; no gradle: NDK 27.2 + aapt2 / javac / d8 / zipalign / apksigner). Work files:
+  `D:\ai\workdir\openassault\android`. SDL2 comes from `build\sdl2-src` (a PC build has to fetch it first). The APK holds no
+  original data: the launcher imports the player's own folder or ZIP (OpenAssault.zip works as it is laid out).
+- Engine: `src/core/appdir.h` (`XA_BASE` = writable folder instead of the exe's), `src/game/touch.*` (the touch controls'
+  values, `touch::show(mode)`, JNI), OpenGL ES 3.0 (`esSource()` in renderer.cpp rewrites the shaders; part matrices as
+  3 x vec4). PC test of the ES path: `XA_GLES=1`; of the sticks: `XA_TOUCH=f,t,d,h`. `XA_LOG=<file>` redirects stdout.
+- Java: `LauncherActivity` (import, settings, help), `GameActivity` (SDL, own process `:game`, Back = Esc), `TouchPad` (two
+  floating sticks, fire button that is also the right stick, rocket, bomb, Thunderbolt, next gun, lock, view, pause).
+  The mode numbers and Control indices in TouchPad.java must match touch.h / profile.h.
+- Tests on a phone: `args.txt` in `/sdcard/Android/data/hu.openassault.android/files/` (one argument a line, after `env`
+  NAME=VALUE lines; `SDL_AUDIODRIVER=dummy` mutes), log in `log.txt` beside it.

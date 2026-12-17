@@ -24,7 +24,7 @@ The easiest way on Windows is `OpenAssaultLauncher.exe`: it starts the game with
 If you do not touch it, it starts the game by itself after a set delay (10 s by default; the Play button shows the countdown). The Automatic start option can turn this off.
 In the game the same settings are under Options → Graphic detail (`OPENASSAULT.CFG`: `WINDOWSIZE=1280x720`, `FULLSCREENSIZE=0x0`); the `--size` switch overrides the window size once. The launcher also creates a new translation template and a texture export, without a command line.
 Without parameters the main menu starts (arrows/mouse + Enter); `--level`/`--mission` starts a mission directly.
-Texts are shown in Hungarian by default (the `lang` folder next to the exe); switch to English with the Options → Language line.
+Texts are shown in English by default (the `lang` folder next to the exe); switch to Hungarian with the Options → Language line.
 To make a new translation, `openassault.exe --export-lang DE` writes the original English texts to `lang\DE\` (from the game data); the steps are in `lang\README.TXT`.
 Custom HD textures: `openassault.exe --extract <folder>` writes the level textures as PNG (`<hash>.png`, list in `INDEX.TXT`). Put your edited or upscaled picture into the game's `HDTEX\` folder under the same name; it is only loaded when HD textures are on. Any PNG/JPG/TGA/BMP size works; the alpha channel is the transparency.
 
@@ -60,3 +60,6 @@ Linux: `sudo apt install libsdl2-dev cmake g++`, then the same commands.
 Windows exe on Linux: `cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake -DCMAKE_PREFIX_PATH=<SDL2-mingw>/x86_64-w64-mingw32`.
 
 File format descriptions: `docs/FORMATS.md`.
+
+## Android
+An Android build (arm64, Android 8+, OpenGL ES 3.0) lives in `android/`; `py android/tools/build.py` makes the APK with the NDK and the SDK's own tools (no gradle). The APK contains no game data: in the launcher, import your own Extreme Assault folder or a ZIP of it (`DATA`, `DATA.SFX`, `MUSIC`, `HDTEX`, `INIT.CFG`). Touch controls: two floating sticks, a fire button you can drag to aim, rocket, smart bomb, Thunderbolt, next gun, lock target, view and pause; a Bluetooth controller works too. It is a first version, tested on one phone.

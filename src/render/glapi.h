@@ -44,13 +44,14 @@ typedef char GLchar; typedef ptrdiff_t GLsizeiptr; typedef ptrdiff_t GLintptr; t
  X(void, GetProgramiv, GLuint, GLenum, GLint*) X(void, GetProgramInfoLog, GLuint, GLsizei, GLsizei*, GLchar*) \
  X(void, UseProgram, GLuint) X(GLint, GetUniformLocation, GLuint, const GLchar*) \
  X(void, Uniform1i, GLint, GLint) X(void, Uniform1fv, GLint, GLsizei, const GLfloat*) X(void, Uniform1f, GLint, GLfloat) X(void, Uniform2f, GLint, GLfloat, GLfloat) X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat) \
- X(void, UniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat*)
+ X(void, UniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat*) X(void, Uniform4fv, GLint, GLsizei, const GLfloat*)
 
 namespace gl {
 #define XA_DECL(ret, name, ...) typedef ret (XA_APIENTRY *PFN_##name)(__VA_ARGS__); extern PFN_##name name;
 XA_GL_FUNCS(XA_DECL)
 #undef XA_DECL
 bool load(void* (*getProc)(const char*));
+extern bool es;   // OpenGL ES 3.0 context (Android; on a PC XA_GLES=1 for tests), set before Renderer::init
 
 enum : GLenum {
     COLOR_BUFFER_BIT = 0x4000, DEPTH_BUFFER_BIT = 0x100, DEPTH_TEST = 0x0B71, SCISSOR_TEST = 0x0C11, CULL_FACE = 0x0B44, BLEND = 0x0BE2, POLYGON_OFFSET_FILL = 0x8037,

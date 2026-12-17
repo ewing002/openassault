@@ -372,7 +372,7 @@ void create() {
     add(IdTexHint, L"STATIC", "Exports the game's textures as PNG pictures. Edit or upscale them and put them into the HDTEX folder under the same name: they are used when HD textures are on.", 0);
     add(IdExtract, L"BUTTON", "Export textures", BS_PUSHBUTTON | WS_TABSTOP);
     add(IdHdFolder, L"BUTTON", "Open HDTEX folder", BS_PUSHBUTTON | WS_TABSTOP);
-    fillLanguages(wide(cfgGet("LANGUAGE", "HU")));
+    fillLanguages(wide(cfgGet("LANGUAGE", "EN")));
     SendMessageW(g_ctl[IdHd], BM_SETCHECK, cfgGet("HDTEXTURES", "1") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_ctl[IdFull], BM_SETCHECK, cfgGet("FULLSCREEN", "0") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_ctl[IdCheatMenu], BM_SETCHECK, cfgGet("CHEATMENU", "0") != "0" ? BST_CHECKED : BST_UNCHECKED, 0);

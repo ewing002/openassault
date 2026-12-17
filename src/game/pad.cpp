@@ -1,4 +1,5 @@
 #include "pad.h"
+#include "touch.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -109,7 +110,8 @@ void setRumbleScale(float s) { rumbleScale = std::clamp(s, 0.f, 1.f); if (rumble
 
 void rumble(float s, int ms) {
     s = std::clamp(s, 0.f, 1.f) * rumbleScale;
-    if (s <= 0 || pads.empty()) return;
+    if (s <= 0) return;
+    if (pads.empty()) { touch::rumble(s, ms); return; }
     Uint32 now = SDL_GetTicks();
     if (now < curEnd && s < curStrength) return;
     curStrength = s; curEnd = now + Uint32(ms);
