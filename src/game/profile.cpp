@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <set>
 #include <filesystem>
 
 namespace xa {
@@ -37,6 +38,36 @@ void defaultPad(int p[CControlCount]) {
 void defaultSticks(int s[SCount]) {   // left stick: forward / back + drift, right stick: height + turn
     s[SForward] = SDL_CONTROLLER_AXIS_LEFTY * 2; s[STurn] = SDL_CONTROLLER_AXIS_RIGHTX * 2;
     s[SDrift] = SDL_CONTROLLER_AXIS_LEFTX * 2; s[SHeight] = SDL_CONTROLLER_AXIS_RIGHTY * 2;
+}
+
+// Names shared with the launcher: SDL key names ("Space", "Left Ctrl"), "Mouse Left" ...; SDL controller button names ("a", "righttrigger").
+// A comma separated list (the launcher allows several buttons) gives its first entry.
+static const char* const kMouseNames[] = {"", "Mouse Left", "Mouse Middle", "Mouse Right", "Mouse X1", "Mouse X2"};
+std::string keyName(int code) {
+    if (code > kMouse && code <= kMouse + 5) return kMouseNames[code - kMouse];
+    if (code <= 0 || code >= SDL_NUM_SCANCODES) return "";
+    return SDL_GetScancodeName(SDL_Scancode(code));
+}
+int keyFromName(const std::string& n) {
+    if (n.empty()) return 0;
+    for (int b = 1; b <= 5; b++) if (n == kMouseNames[b]) return kMouse + b;
+    return int(SDL_GetScancodeFromName(n.c_str()));
+}
+std::string padName(int code) {
+    const int b = code - pad::kPad;
+    if (code < pad::kPad || b < 0) return "";
+    if (b == pad::kLT) return "lefttrigger";
+    if (b == pad::kRT) return "righttrigger";
+    const char* n = SDL_GameControllerGetStringForButton(SDL_GameControllerButton(b));
+    return n ? n : "";
+}
+int padFromName(const std::string& list) {
+    const std::string n = list.substr(0, list.find(','));
+    if (n.empty()) return 0;
+    if (n == "lefttrigger") return pad::kPad + pad::kLT;
+    if (n == "righttrigger") return pad::kPad + pad::kRT;
+    const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(n.c_str());
+    return b == SDL_CONTROLLER_BUTTON_INVALID ? 0 : pad::kPad + int(b);
 }
 
 namespace profile {
@@ -172,10 +203,16 @@ Settings loadSettings() {
     Settings s;
     std::ifstream f(folder() + "OPENASSAULT.CFG");
     std::string line;
+    // KEYN<n> / PADN<n>: the launcher's names of the keys and controller buttons (src/launcher/launcher.c); they win over KEY<n> / PAD<n>
+    std::vector<std::pair<int, std::string>> keyNames, padNames;
     while (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         auto eq = line.find('=');
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos) continue;                   // also the "[openassault]" section line of the launcher
         std::string k = line.substr(0, eq); int v = std::atoi(line.c_str() + eq + 1);
+        for (auto& c : k) c = char(std::toupper(static_cast<unsigned char>(c)));   // the launcher writes through the Windows ini functions
+        if (k.rfind("KEYN", 0) == 0) { keyNames.push_back({std::atoi(k.c_str() + 4), line.substr(eq + 1)}); continue; }
+        if (k.rfind("PADN", 0) == 0) { padNames.push_back({std::atoi(k.c_str() + 4), line.substr(eq + 1)}); continue; }
         if (k == "PILOT") s.pilot = std::clamp(v, 0, 3);
         else if (k == "MUSICVOLUME") s.musicVolume = std::clamp(v, 0, 100);
         else if (k == "SFXVOLUME") s.sfxVolume = std::clamp(v, 0, 100);
@@ -215,17 +252,43 @@ Settings loadSettings() {
             int id = std::atoi(k.c_str() + 3), a = 0, b = 0;
             if (id >= 0 && id < CControlCount && std::sscanf(line.c_str() + eq + 1, "%d,%d", &a, &b) == 2) { s.keys[id][0] = a; s.keys[id][1] = b; }
         }
+        else if (k == "FPS") s.fps = v != 0;
     }
+    for (auto& [id, name] : keyNames) if (id >= 0 && id < CControlCount) s.keys[id][0] = keyFromName(name);
+    for (auto& [id, name] : padNames) if (id >= 0 && id < CControlCount) s.pad[id] = padFromName(name);
     return s;
 }
 
 void saveSettings(const Settings& s) {
-    std::ofstream f(folder() + "OPENASSAULT.CFG", std::ios::trunc);
+    std::ostringstream f;
+    f << "FPS=" << int(s.fps) << "\n";
+    for (int i = 0; i < CControlCount; i++) f << "KEYN" << i << "=" << keyName(s.keys[i][0]) << "\n";
+    for (int i = 0; i < CControlCount; i++) f << "PADN" << i << "=" << padName(s.pad[i]) << "\n";
     f << "PILOT=" << s.pilot << "\nMUSICVOLUME=" << s.musicVolume << "\nSFXVOLUME=" << s.sfxVolume << "\nMUSIC=" << int(s.music)
       << "\nBRIEFING=" << s.briefing << "\nSPEAK=" << int(s.speech) << "\nDETAILSIGHT=" << s.viewRange << "\nVIEWDISTANCE=" << s.viewDistance << "\nFULLSCREEN=" << int(s.fullscreen) << "\nWINDOWSIZE=" << s.windowW << "x" << s.windowH << "\nFULLSCREENSIZE=" << s.fullW << "x" << s.fullH << "\nHDTEXTURES=" << int(s.hdTextures) << "\nENERGYANIM=" << int(s.energyAnim) << "\nENH_BARRIER=" << int(s.enhBarrier) << "\nENH_WATER=" << int(s.enhWater) << "\nENH_HOSTAGES=" << int(s.enhHostages) << "\nENH_SKY=" << int(s.enhSky) << "\nENH_SEAMS=" << int(s.enhSeams) << "\nENH_SAVEALL=" << int(s.enhSaveAll) << "\nENH_NOEXTRALOCK=" << int(s.enhNoExtraLock) << "\nNETTANK=" << int(s.netTank) << "\nNETBOTS=" << s.netBots << "\nNETOBJ=" << s.netObjective << "\nNETSKILL=" << s.netSkill << "\nNETCEILING=" << int(s.netCeiling) << "\nNETEXTRAS=" << s.netExtras << "\nNETBOTVEH=" << s.netBotVehicle << "\nNETCOLLIDE=" << int(s.netCollide) << "\nCHEATMENU=" << int(s.cheatMenu) << "\nINFHEALTH=" << int(s.infHealth) << "\nINFAMMO=" << int(s.infAmmo) << "\nRUMBLE=" << s.rumble << "\nLANGUAGE=" << s.language << "\n";
     for (int i = 0; i < CControlCount; i++) f << "KEY" << i << "=" << s.keys[i][0] << "," << s.keys[i][1] << "\n";
     for (int i = 0; i < CControlCount; i++) f << "PAD" << i << "=" << s.pad[i] << "\n";
     for (int i = 0; i < SCount; i++) f << "STICK" << i << "=" << s.stick[i] << "\n";
+    // the lines of the file that are not the game's (the launchers': AUTOSTART, TARGETFPS, TOUCH_* ...) stay as they are now in the
+    // file: the launcher or the Android activity may have changed them since the game read it
+    const std::string mine = f.str();
+    std::set<std::string> keys;
+    std::istringstream mi(mine);
+    for (std::string l; std::getline(mi, l);) keys.insert(l.substr(0, l.find('=')));
+    std::string keep;
+    {
+        std::ifstream old(folder() + "OPENASSAULT.CFG");
+        for (std::string l; std::getline(old, l);) {
+            while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+            const auto eq = l.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = l.substr(0, eq);
+            for (auto& c : k) c = char(std::toupper(static_cast<unsigned char>(c)));
+            if (!keys.count(k) && k.rfind("KEYN", 0) != 0 && k.rfind("PADN", 0) != 0) keep += l + "\n";
+        }
+    }
+    std::ofstream out(folder() + "OPENASSAULT.CFG", std::ios::trunc);
+    out << "[openassault]\n" << keep << mine;                // the section line: the launcher reads it with the Windows ini functions
 }
 
 } // namespace profile

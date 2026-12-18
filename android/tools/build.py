@@ -17,42 +17,10 @@ NATIVE = W + '/native'
 os.environ['JAVA_HOME'] = JDK
 os.environ['PATH'] = os.path.join(JDK, 'bin') + os.pathsep + os.environ['PATH']
 
-S = [  # name, English, Hungarian
-    ('play', 'Start', 'Indítás'),
-    ('ready', 'Ready for take-off', 'Felszállásra kész'),
-    ('missing', 'The game\'s files are not imported yet', 'A játék fájljai még nincsenek importálva'),
-    ('import_folder', 'Import folder…', 'Mappa importálása…'),
-    ('import_zip', 'Import ZIP…', 'ZIP importálása…'),
-    ('settings', 'Controls', 'Vezérlés'),
-    ('help', 'Help', 'Súgó'),
-    ('copying', 'Copying: %1$s', 'Másolás: %1$s'),
-    ('found', 'The game has been imported.', 'A játék importálva.'),
-    ('none', 'Extreme Assault was not found there (a folder with DATA and DATA.SFX in it).',
-     'Ott nem található az Extreme Assault (olyan mappa kell, amelyben DATA és DATA.SFX van).'),
-    ('failed', 'The import failed: %1$s', 'Az importálás nem sikerült: %1$s'),
-    ('ok', 'OK', 'OK'), ('yes', 'YES', 'IGEN'), ('no', 'NO', 'NEM'),
-    ('s_layout', 'Sticks', 'Karok'),
-    ('s_layout_a', 'Left: fly, right: turn', 'Bal: repülés, jobb: fordulás'),
-    ('s_layout_b', 'Left: fly and turn', 'Bal: repülés és fordulás'),
-    ('s_sense', 'Turning', 'Fordulás érzékenysége'),
-    ('s_low', 'Fine', 'Finom'), ('s_mid', 'Medium', 'Közepes'), ('s_high', 'Quick', 'Gyors'),
-    ('s_invert', 'Invert height', 'Magasság fordítva'),
-    ('s_buttons', 'On-screen controls (off: controller)', 'Képernyőgombok (ki: kontroller)'),
-    ('s_vibrate', 'Vibration', 'Rezgés'),
-    ('helptext',
-     'Import your own copy of Extreme Assault: choose its folder (the one with DATA and DATA.SFX in it, or one above it) '
-     'or a ZIP of it. The files are copied into the app; the originals are not changed.\n\nFlying: the left thumb flies '
-     'forward, back and sideways, the right one turns, climbs and descends. Hold the fire button and drag to aim while '
-     'firing. Around it: rocket, smart bomb, Thunderbolt, next gun, lock target; along the top: pause and the view. '
-     'A tap goes on from a briefing.\n\nThe menus work with taps; on a slider the left half is less, the right half more. '
-     'The phone\'s Back is Esc. A Bluetooth controller works too.',
-     'Importáld a saját Extreme Assault játékodat: válaszd ki a mappáját (amelyikben a DATA és a DATA.SFX van, vagy egy '
-     'fölötte lévőt) vagy egy ZIP-et. A fájlok az alkalmazásba másolódnak, az eredetiek nem változnak.\n\nRepülés: a bal '
-     'hüvelykujj előre, hátra és oldalra visz, a jobb fordít, emel és süllyeszt. A tűzgombot nyomva tartva és húzva '
-     'lövés közben is célozhatsz. Körülötte: rakéta, smart bomb, Thunderbolt, következő fegyver, célkijelölés; fölül: '
-     'szünet és nézet. Az eligazítás koppintásra továbblép.\n\nA menük koppintással működnek; a csúszkáknál a sor bal '
-     'fele kevesebb, a jobb fele több. A telefon Vissza gombja az Esc. Bluetooth kontrollerrel is megy.'),
-]
+VER, VC = '1.6.0', 2          # the version: the same as VERSION in src/launcher/launcher.c
+ART = os.environ.get('OA_ART', 'D:/ai/workdir/openassault/art')   # tools/launcher_art.py: pictures and icon from the player's own game
+PCEXE = SRC + '/build/openassault.exe'
+GAME = os.path.dirname(SRC)
 
 
 def run(*a, **k):
@@ -107,18 +75,21 @@ def package():
     shutil.rmtree(w, ignore_errors=True)
     os.makedirs(w + '/classes')
     res = w + '/res'
-    for folder, col in (('values', 1),):   # the launcher is English (the game's language is chosen in its own Options menu)
-        esc = lambda s: escape(s).replace("'", "\\'").replace('\n', '\\n')
-        write('%s/%s/strings.xml' % (res, folder), '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' +
-              ''.join('    <string name="%s">%s</string>\n' % (s[0], esc(s[col])) for s in S) +
-              ('    <string name="app_name" translatable="false">OpenAssault</string>\n' if col == 1 else '') + '</resources>\n')
+    write(res + '/values/strings.xml', '<?xml version="1.0" encoding="utf-8"?>\n<resources><string name="app_name" translatable="false">OpenAssault</string></resources>\n')
     style = ('<resources><style name="Theme" parent="android:Theme.Material.NoActionBar.Fullscreen">'
              '<item name="android:windowBackground">@android:color/black</item>%s</style></resources>')
     write(res + '/values/styles.xml', style % '')
     write(res + '/values-v28/styles.xml', style % '<item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>')
-    icon(res + '/mipmap-xxhdpi/ic_launcher.png')
+    # the icon from the title picture of the player's own game (not in the repository); a drawn one without it
+    if not os.path.isdir(ART + '/res') and os.path.exists(PCEXE) and os.path.isdir(GAME + '/DATA'):
+        run(sys.executable, SRC + '/tools/launcher_art.py', PCEXE, GAME, ART, '--android', ART + '/res')
+    if os.path.isdir(ART + '/res'):
+        shutil.copytree(ART + '/res', res, dirs_exist_ok=True)
+    else:
+        icon(res + '/mipmap-xxhdpi/ic_launcher.png')
     run(BT + '/aapt2.exe', 'compile', '--dir', res, '-o', w + '/res.zip')
-    run(BT + '/aapt2.exe', 'link', '-I', PLAT, '--manifest', A + '/app/AndroidManifest.xml', '--java', w + '/gen', '-o', w + '/base.apk', w + '/res.zip')
+    run(BT + '/aapt2.exe', 'link', '-I', PLAT, '--manifest', A + '/app/AndroidManifest.xml', '--java', w + '/gen', '--version-code', str(VC), '--version-name', VER,
+        '-o', w + '/base.apk', w + '/res.zip')
     src = w + '/sources.txt'
     java = files(SDL + '/android-project/app/src/main/java/**/*.java') + files(A + '/app/java/**/*.java') + files(w + '/gen/**/*.java')
     write(src, '\n'.join('"%s"' % f.replace('\\', '/') for f in java))
@@ -136,6 +107,20 @@ def package():
             run(STRIP, '-o', w + '/' + f, files(NATIVE + '/**/' + f)[0])
             z.write(w + '/' + f, 'lib/arm64-v8a/' + f)
         z.writestr('assets/lang.zip', lang.getvalue())
+        # the launcher's texts (lang/<code>.txt, lang/game/<code>.txt; org.portui.Lang copies them out), the templates for translators,
+        # the manual, and the launcher's pictures made from the player's game (not in the repository)
+        for f in files(SRC + '/lang/*.txt') + files(SRC + '/lang/game/*.txt'):
+            z.write(f, 'assets/lang/' + os.path.relpath(f, SRC + '/lang').replace('\\', '/'))
+        tmpl = w + '/templates'
+        os.makedirs(tmpl, exist_ok=True)
+        run(sys.executable, A + '/tools/lang_templates.py', tmpl)
+        for n in ('lang_template.txt', 'lang_template_game.txt'):
+            z.write(tmpl + '/' + n, 'assets/' + n)
+        if os.path.exists(SRC + '/docs/manual.html'):
+            z.write(SRC + '/docs/manual.html', 'assets/manual.html')
+        for n in ('scene', 'logo'):                     # (org.portui.PortLauncher reads assets/data/launcher_<n>.bmp)
+            if os.path.exists(ART + '/launcher/' + n + '.bmp'):
+                z.write(ART + '/launcher/' + n + '.bmp', 'assets/data/launcher_' + n + '.bmp')
         z.write(SDL + '/LICENSE.txt', 'assets/LICENSE-SDL2.txt')
     run(BT + '/zipalign.exe', '-f', '-P', '16', '4', w + '/base.apk', w + '/aligned.apk')
     out = OUT + '/OpenAssault.apk'

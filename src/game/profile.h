@@ -52,7 +52,10 @@ void defaultPad(int pad[CControlCount]);
 // analog sticks: forward/back, turn, drift, height; value = SDL axis * 2 + inverted, -1 = none
 enum StickFn { SForward, STurn, SDrift, SHeight, SCount };
 constexpr float kStickNatural[SCount] = {-1.f, -1.f, 1.f, -1.f};   // stick up = forward / up, left = turn left, right = drift right
-void defaultSticks(int s[SCount]);   // controller button per function (pad::kPad + virtual button, 0 = none)
+void defaultSticks(int s[SCount]);
+// the names the launcher stores (KEYN<n>, PADN<n>): SDL key names / "Mouse Left" ..., SDL controller button names
+std::string keyName(int code); int keyFromName(const std::string& name);
+std::string padName(int code); int padFromName(const std::string& list);   // controller button per function (pad::kPad + virtual button, 0 = none)
 
 struct Settings {
     int pilot = 1;
@@ -62,7 +65,7 @@ struct Settings {
     bool speech = true;                         // INIT.CFG SPEAK
     int viewRange = 2;                          // INIT.CFG DETAILSIGHT: 0 low .. 2 high
     int rumble = 2;                             // OpenAssault: controller rumble 0 off, 1 low, 2 high
-    std::string language = "EN";                // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original
+    std::string language;                       // OpenAssault: text language (lang\<code>\ overlays), "EN" = the original, "" = the system's
     bool energyAnim = false;                    // OpenAssault: "Enhanced gameplay and visuals" (Options > Detail): energy barrier shimmer, hostages run to the heli
     bool netTank = false;                       // OpenAssault: network free flight in the tank (else the helicopter)
     int netBots = 0;                            // OpenAssault: network practice opponents (0 = free flight)
@@ -80,6 +83,7 @@ struct Settings {
     bool cheatMenu = false;                     // OpenAssault launcher: main menu CHEATS page (CHEATMENU)
     bool infHealth = false, infAmmo = false;    // CHEATS page: shield never drops (INFHEALTH), all weapons full (INFAMMO); only with cheatMenu
     int viewDistance = 100;                     // OpenAssault: viewing distance multiplier in percent (50..500)
+    bool fps = false;                           // OpenAssault: frame rate counter (launcher, Ctrl+F11, F10)
     int keys[CControlCount][2];
     int pad[CControlCount];
     int stick[SCount];

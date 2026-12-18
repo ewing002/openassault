@@ -22,6 +22,8 @@ std::string nextLanguage(const std::string& code);
 void overlay(const std::string& relPath, std::vector<std::pair<int, std::string>>& entries);
 // The port's own UI strings (English in the code); returns the translation, font-coded, or the input.
 const std::string& tr(const std::string& english);
+// the same in UTF-8 (the port's own typeface, osd.cpp)
+std::string trUtf8(const std::string& english);
 
 // UTF-8 -> font cell codes: code page 850 plus the Hungarian cells Font::addHungarian builds
 // (É 0x91, Á 0x92, Ó 0x98, Ő 0x9b, Ű 0x9c, ő 0x9d, ű 0x9e). Unknown characters become '?'.

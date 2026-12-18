@@ -1,4 +1,6 @@
 #include "touch.h"
+#include <string>
+#include <vector>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -64,7 +66,36 @@ void rumble(float strength, int ms) {
 #endif
 }
 
+namespace {
+SDL_mutex* g_lock = nullptr;
+std::vector<std::pair<std::string, int>> g_settings;
+bool g_menu = false;
+}
+
+static void queueSetting(const std::string& k, int v) {
+    if (!g_lock) g_lock = SDL_CreateMutex();
+    SDL_LockMutex(g_lock);
+    g_settings.push_back({k, v});
+    SDL_UnlockMutex(g_lock);
+}
+
+bool nextSetting(std::string& key, int& value) {
+    if (!g_lock) return false;
+    SDL_LockMutex(g_lock);
+    const bool any = !g_settings.empty();
+    if (any) { key = g_settings.front().first; value = g_settings.front().second; g_settings.erase(g_settings.begin()); if (key == "menu") g_menu = value != 0; }
+    SDL_UnlockMutex(g_lock);
+    return any;
+}
+
+bool menuOpen() { return g_menu; }
+
 #if defined(__ANDROID__)
+extern "C" JNIEXPORT void JNICALL Java_hu_openassault_android_GameActivity_nativeSetting(JNIEnv* env, jclass, jstring key, jint value) {
+    const char* k = env->GetStringUTFChars(key, nullptr);
+    queueSetting(k, int(value));
+    env->ReleaseStringUTFChars(key, k);
+}
 extern "C" JNIEXPORT void JNICALL Java_hu_openassault_android_GameActivity_nativeSticks(JNIEnv*, jclass, jfloat f, jfloat t, jfloat d, jfloat h) {
     g_axis[SForward] = f; g_axis[STurn] = t; g_axis[SDrift] = d; g_axis[SHeight] = h;
 }

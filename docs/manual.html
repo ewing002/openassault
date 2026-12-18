@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenAssault</title>
+<style>
+:root{--bg:#0e0f18;--card:#181a28;--ink:#eceef5;--dim:#b0b5c8;--line:#2c3044;--acc:#f08c28}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Segoe UI",Roboto,system-ui,sans-serif}
+header{position:relative;padding:28px 20px 22px;text-align:center;background:#101426 url(launcher/scene.bmp) center/cover;border-bottom:1px solid var(--line)}
+header:before{content:"";position:absolute;inset:0;background:rgba(10,10,22,.72)}
+header>*{position:relative}
+header img{max-height:120px;mix-blend-mode:screen}
+h1{margin:4px 0 0;font-size:30px;font-weight:600}
+header p{margin:2px 0 0;color:var(--dim)}
+.sw{margin-top:14px}
+.sw button{font:inherit;font-size:14px;padding:5px 16px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;cursor:pointer}
+.sw button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#18100a}
+main{max-width:880px;margin:0 auto;padding:10px 20px 60px}
+h2{margin:36px 0 10px;font-size:21px;font-weight:600;color:var(--acc)}
+h3{margin:20px 0 6px;font-size:17px;font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:10px;overflow:hidden}
+th,td{padding:9px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+th{font-weight:600;color:var(--dim);font-size:14px}
+td:first-child{width:38%}
+kbd{display:inline-block;padding:1px 8px;border:1px solid #454a66;border-bottom-width:2px;border-radius:6px;background:#22253a;font:14px "Segoe UI",Roboto,sans-serif;white-space:nowrap}
+code{background:#22253a;padding:1px 6px;border-radius:5px;font-size:14px}
+ul{padding-left:22px}
+li{margin:4px 0}
+body.hu .en,body.en .hu{display:none}
+</style>
+</head>
+<body class="en">
+<header>
+<img src="launcher/logo.bmp" alt="" onerror="this.remove()">
+<h1>OpenAssault</h1>
+<p>Blue Byte, Extreme Assault, 1997 &ndash; native port</p>
+<div class="sw"><button data-l="hu">Magyar</button> <button data-l="en">English</button></div>
+</header>
+
+<!-- ======================================================================== magyar -->
+<main class="hu">
+<h2>Indítás</h2>
+<p>Az <code>openassault.exe</code> a launcherrel indul. Itt mindent be lehet állítani, aztán az <b>Indítás</b> gomb elindítja a játékot. Ha 10 másodpercig nem nyúlsz semmihez, magától elindul (az idő a <b>Játék</b> oldalon állítható, ki is kapcsolható). A launcher egérrel, billentyűzettel (nyilak, Enter, Tab) és kontrollerrel (iránygomb, A, LB / RB, Start = Indítás) is kezelhető. Parancssori kapcsolóval (pl. <code>--play</code>) a launcher kimarad.</p>
+<p>A program nem tartalmaz eredeti játékadatot: a saját Extreme Assault példányod kell hozzá (DATA, DATA.SFX, a zenéhez MUSIC, a HD textúrákhoz HDTEX).</p>
+
+<h2>Játékfájlok importálása</h2>
+<p>A <b>Játékfájlok</b> oldalon az <b>Importálás mappából</b> a játék mappáját (vagy egy fölötte lévőt, legfeljebb három szinttel) kéri, az <b>Importálás ZIP-ből</b> egy ZIP-et, amelyben a játék mappája bármilyen mélységben lehet. Csak a DATA, DATA.SFX, MUSIC, HDTEX és INIT.CFG másolódik (PC-n az exe mellé, Androidon az alkalmazás mappájába); az eredeti fájlok nem változnak. Ha a kiválasztott helyen nincs Extreme Assault, a launcher megmondja.</p>
+
+<h2>Irányítás &ndash; billentyűzet és egér</h2>
+<table>
+<tr><th>Billentyű</th><th>Funkció</th></tr>
+<tr><td><kbd>W</kbd> / <kbd>&uarr;</kbd>, <kbd>S</kbd> / <kbd>&darr;</kbd></td><td>előre, hátra</td></tr>
+<tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd>, egér</td><td>fordulás</td></tr>
+<tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>oldalazás</td></tr>
+<tr><td><kbd>Space</kbd> / <kbd>E</kbd>, <kbd>Bal Ctrl</kbd> / <kbd>Q</kbd></td><td>emelkedés, süllyedés</td></tr>
+<tr><td>bal egérgomb / <kbd>F</kbd></td><td>tűz</td></tr>
+<tr><td>jobb egérgomb / <kbd>R</kbd></td><td>rakéta</td></tr>
+<tr><td><kbd>Tab</kbd>, görgő, <kbd>1</kbd>&ndash;<kbd>3</kbd></td><td>fegyverváltás</td></tr>
+<tr><td><kbd>B</kbd>, <kbd>T</kbd></td><td>smart bomb, Thunderbolt</td></tr>
+<tr><td><kbd>G</kbd> / középső egérgomb, <kbd>H</kbd></td><td>1. és 2. célkijelölés</td></tr>
+<tr><td><kbd>F2</kbd> / <kbd>V</kbd></td><td>pilótafülke / külső nézet</td></tr>
+<tr><td><kbd>F4</kbd></td><td>HUD be / ki</td></tr>
+<tr><td><kbd>F6</kbd>, <kbd>F7</kbd> / <kbd>F8</kbd></td><td>látótáv szintje, látótávolság-szorzó le / fel</td></tr>
+<tr><td><kbd>F11</kbd>, <kbd>Alt</kbd>+<kbd>Enter</kbd></td><td>teljes képernyő / ablak</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F11</kbd> (vagy <kbd>F10</kbd>)</td><td>FPS-kijelzés be / ki</td></tr>
+<tr><td><kbd>Shift</kbd>+<kbd>F11</kbd></td><td>a következő 120 képkocka mentése (hibakereséshez)</td></tr>
+<tr><td><kbd>F12</kbd></td><td>képernyőkép a <code>screenshots</code> mappába</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>kilépés a küldetésből (kérdez), az eligazítás átugrása</td></tr>
+</table>
+<p>Az első billentyűk a launcher <b>Billentyűk és egér</b> oldalán állíthatók (kattints, majd nyomd le a billentyűt; jobb kattintás: nincs billentyű). A második billentyűket, az egérgombokat és a kontroller karjait a játék <b>Beállítások &gt; Irányítás</b> menüjében lehet átállítani.</p>
+
+<h2>Kontroller</h2>
+<p>Bármilyen SDL-es kontroller működik (Xbox, PlayStation, Switch Pro ...), játék közben is csatlakoztatható, a menük is végigvihetők vele. Alapból: bal kar előre / oldalra, jobb kar fordulás / magasság, <b>RT</b> tűz, <b>LT</b> rakéta, <b>Y</b> fegyverváltás, <b>B</b> smart bomb, <b>X</b> Thunderbolt, <b>Back</b> nézet, <b>R3</b> / <b>L3</b> célkijelölés, <b>RB</b> / <b>LB</b> emelkedés / süllyedés, <b>Start</b> = Esc. A gombok a launcher <b>Kontroller</b> oldalán állíthatók, itt van a rezgés erőssége is. Androidon a <b>Guide (Home)</b> gomb nyitja a játék közbeni menüt.</p>
+
+<h2>Érintős irányítás (Android)</h2>
+<ul>
+<li>A képernyő bal felén a <b>bal kar</b>: előre, hátra, oldalra. A jobb felén a <b>jobb kar</b>: fordulás, emelkedés, süllyedés. A karok ott jelennek meg, ahol a hüvelykujj leér.</li>
+<li>A nagy <b>tűzgomb</b> nyomva tartva és húzva egyben célzókar is: lövés közben is lehet fordulni.</li>
+<li>Körülötte: rakéta, smart bomb, Thunderbolt, fegyverváltás, célkijelölés. Fölül: szünet (Esc), nézet és a <b>menü</b> gomb.</li>
+<li>Az eligazítás és az eredménylap koppintásra megy tovább; a menük koppintással működnek, a telefon Vissza gombja az Esc.</li>
+<li><b>Gombok áthelyezése és átméretezése</b> (launcher &gt; Érintős irányítás, vagy a játék közbeni menüből): húzd a gombokat a helyükre, a <b>-</b> / <b>+</b> a legutóbb megérintett gomb méretét állítja, az <b>Alaphelyzet</b> mindent visszaállít, a <b>Kész</b> elmenti.</li>
+<li>A gombok láthatósága: <b>Ki</b>, <b>Automatikus</b> (kontroller használatakor eltűnnek, érintésre visszajönnek) vagy <b>Mindig</b>, és az átlátszóságuk is állítható. Ugyanitt: melyik ujj fordít, a fordulás érzékenysége, fordított magasság, rezgés.</li>
+</ul>
+
+<h2>A játék közbeni menü (Android)</h2>
+<p>A jobb felső kis gomb (vagy a kontroller Guide gombja) lenyitja a menüt; amíg nyitva van, a játék áll, és minden változás azonnal látszik: látótávolság, FPS-kijelzés, a Bővített grafikai kapcsolók, zene és hangeffektek hangereje, az érintőgombok láthatósága, a gombok áthelyezése, kilépés a launcherbe.</p>
+
+<h2>A launcher beállításai</h2>
+<h3>Képernyő</h3>
+<p>Ablak / teljes képernyő, ablakméret, teljes képernyős felbontás (az asztali felbontás keret nélküli), HD textúrák, részletesség, látótávolság (100% = eredeti), FPS-kijelzés.</p>
+<h3>Bővített</h3>
+<p>A nem eredeti kiegészítések főkapcsolója és külön kapcsolói: hullámzó víz, az ég a ködbe olvad, energiafalak animációja, tájtextúrák határának összemosása, a túszok odafutnak, mentés minden küldetésnél, az extrák nem célpontok. Kikapcsolt főkapcsolónál egyik sem él.</p>
+<h3>Hang</h3>
+<p>Zene be / ki és hangereje, hangeffektek hangereje, beszéd, az eligazítás módja (szöveg, szöveg és hang, hang).</p>
+<h3>Játék</h3>
+<p>Csalások, magától indulás, cél-FPS és a hozzáigazítás, <b>Eredeti</b>, teljesítményteszt, alaphelyzet, a képernyőképek mappája és ez a leírás.</p>
+<h3>Cél-FPS, hozzáigazítás és teljesítményteszt</h3>
+<p>A <b>Teljesítményteszt</b> mindig ugyanazt a repülést futtatja az első pályán, korlátlan sebességgel, a kiválasztott beállításokkal; a végén az átlagos és a leglassabb 1% FPS a launcherben látszik, és a <code>benchmark.txt</code>-be is bekerül. A <b>Beállítások hozzáigazítása</b> rövid mérésekkel a legszebbtől a leggyorsabbig próbálja a HD textúrákat, a látótávolságot és a részletességet, és azt tartja meg, amelyiknél az átlag eléri a cél-FPS-t (és a leglassabb 1% annak háromnegyedét). Ha egyik sem éri el, a leggyorsabbat állítja be. A Bővített kapcsolókhoz nem nyúl.</p>
+
+<h2>Az eredetihez képest hozzáadott kiegészítések</h2>
+<table>
+<tr><th>Kiegészítés</th><th>Kikapcsolás</th></tr>
+<tr><td>HD textúrák (felnagyított lapok, saját szerkesztett textúrák)</td><td>Képernyő &gt; HD textúrák</td></tr>
+<tr><td>Látótávolság-szorzó</td><td>Képernyő &gt; Látótávolság 100%</td></tr>
+<tr><td>FPS-kijelzés</td><td>Képernyő &gt; FPS kijelzése, <kbd>Ctrl</kbd>+<kbd>F11</kbd></td></tr>
+<tr><td>Hullámzó víz, csillogás és hab</td><td>Bővített &gt; Hullámzó víz</td></tr>
+<tr><td>Az ég a ködbe olvad</td><td>Bővített &gt; Az ég a ködbe olvad</td></tr>
+<tr><td>Energiafalak animációja</td><td>Bővített &gt; Energiafalak animációja</td></tr>
+<tr><td>Tájtextúrák határának összemosása</td><td>Bővített &gt; Tájtextúrák határának összemosása</td></tr>
+<tr><td>A túszok odafutnak a helikopterhez</td><td>Bővített &gt; A túszok odafutnak</td></tr>
+<tr><td>Mentés minden küldetésnél</td><td>Bővített &gt; Mentés minden küldetésnél</td></tr>
+<tr><td>Az extrák nem célpontok</td><td>Bővített &gt; Az extrák nem célpontok</td></tr>
+<tr><td>Csalások (végtelen pajzs, végtelen fegyverek; nincs pontszám)</td><td>Játék &gt; Csalások</td></tr>
+<tr><td>Kontroller, rezgés, érintős irányítás</td><td>Kontroller &gt; Rezgés; Android: Érintős irányítás</td></tr>
+</table>
+<p>A <b>Bővített játékmenet és grafika</b> főkapcsoló (Bővített oldal) mindet egyszerre kikapcsolja. Az <b>Eredeti</b> gomb minden kiegészítést kikapcsol, és a látótávolságot 100%-ra állítja: így a játék az eredeti minőségben fut.</p>
+
+<h2>Mentés</h2>
+<p>A játék az eredeti szerint menti az állást minden sikeres küldetés után (a pilóta szerint); a <b>Betöltés</b> menü ezeket kínálja. A mentések és a beállítások a <code>SAVEGAME</code> mappában vannak (PC-n az exe mellett, Androidon az alkalmazás mappájában): <code>OPENASSAULT.CFG</code>, <code>P{p}L{ll}M{mm}.SAV</code>, <code>HISCORE.BIN</code>.</p>
+
+<h2>Nyelvek és fordítás</h2>
+<ul>
+<li>A launcher és a játék alapból a rendszer nyelvén indul, ha van hozzá fordítás, különben angolul. A <b>Nyelv</b> oldalon átállítható.</li>
+<li>Minden nyelvhez két szövegfájl tartozik: <code>lang\&lt;kód&gt;.txt</code> (a launcher) és <code>lang\game\&lt;kód&gt;.txt</code> (a port saját szövegei a játékban). Formátumuk: <code>angol szöveg =&gt; fordítás</code>, UTF-8; ami nincs lefordítva, angolul marad.</li>
+<li><b>Nyelv hozzáadása</b>: a listában elöl a rendszer nyelve, utána az összes ISO 639-1 nyelv. Megerősítés után mindkét fájl kimentődik a <code>lang</code> mappába a már ismert fordításokkal, és a launcher átáll rá. Meglévő fájlt soha nem ír felül.</li>
+<li><b>A launcher / a játék szövegeinek mentése</b> kimenti a listát fordításhoz; a <b>Lefordított fájl betöltése</b> visszatölti (a fájl neve a nyelv kódjával kezdődjön: <code>de-launcher.txt</code>, <code>de-game.txt</code>).</li>
+<li>Az eredeti játék szövegei (menük, eligazítások, küldetések) számozott táblák: <code>openassault.exe --export-lang DE</code> kiírja őket a saját játékodból a <code>lang\DE\DATA\...</code> alá; leírás: <code>lang\README.TXT</code>. A beszéd és a képbe rajzolt feliratok (pl. a HUD „SCORE”) nem fordíthatók.</li>
+</ul>
+
+<h2>Textúrák</h2>
+<p>A <b>Játékfájlok &gt; Textúrák kimentése (PNG)</b> a hat pálya összes textúralapját a <code>textures</code> mappába menti (<code>&lt;hash&gt;.png</code>, <code>INDEX.TXT</code> mondja meg, melyik pályáé). A szerkesztett vagy felnagyított képet ugyanazon a néven a <code>HDTEX</code> mappába téve a játék betölti, ha a HD textúrák be vannak kapcsolva (bármilyen méret, az alfa az átlátszóság).</p>
+
+<h2>Hibaelhárítás</h2>
+<ul>
+<li><b>„Hiányoznak a játék fájljai”</b>: importáld a saját Extreme Assault mappádat vagy ZIP-jét (Játékfájlok oldal).</li>
+<li><b>Nincs zene</b>: a MUSIC mappában a GOG-kiadás OGG sávjai kellenek (<code>track_02.ogg</code> ... <code>track_20.ogg</code>).</li>
+<li><b>Akadozik</b>: futtasd a <b>Beállítások hozzáigazítása</b> gombot, vagy kapcsold ki a HD textúrákat és csökkentsd a látótávolságot.</li>
+<li><b>Fekete kép / nem indul</b>: frissítsd a videókártya meghajtóját (OpenGL 3.3 kell). A GPU adatai a <code>gpu.txt</code>-ben vannak az exe mellett.</li>
+<li><b>Az exe nem cserélhető</b>: ha a játék fut, előbb lépj ki belőle.</li>
+</ul>
+</main>
+
+<!-- ======================================================================== English -->
+<main class="en">
+<h2>Starting</h2>
+<p><code>openassault.exe</code> opens with the launcher. Set everything up there, then <b>Play</b> starts the game. If you touch nothing for 10 seconds it starts by itself (the time is on the <b>Game</b> page, and it can be switched off). The launcher works with the mouse, the keyboard (arrows, Enter, Tab) and a controller (d-pad, A, LB / RB, Start = Play). With a command-line option (e.g. <code>--play</code>) the launcher is skipped.</p>
+<p>The program contains no original game data: it needs your own copy of Extreme Assault (DATA, DATA.SFX, MUSIC for the music, HDTEX for the HD textures).</p>
+
+<h2>Importing the game's files</h2>
+<p>On the <b>Game files</b> page, <b>Import from a folder</b> asks for the game's folder (or one above it, up to three levels), <b>Import from a ZIP</b> for a ZIP with the game's folder at any depth. Only DATA, DATA.SFX, MUSIC, HDTEX and INIT.CFG are copied (on the PC next to the exe, on Android into the app's folder); the originals are not changed. If there is no Extreme Assault where you pointed, the launcher says so.</p>
+
+<h2>Controls &ndash; keyboard and mouse</h2>
+<table>
+<tr><th>Key</th><th>Action</th></tr>
+<tr><td><kbd>W</kbd> / <kbd>&uarr;</kbd>, <kbd>S</kbd> / <kbd>&darr;</kbd></td><td>forward, backward</td></tr>
+<tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd>, mouse</td><td>turn</td></tr>
+<tr><td><kbd>A</kbd> <kbd>D</kbd></td><td>drift</td></tr>
+<tr><td><kbd>Space</kbd> / <kbd>E</kbd>, <kbd>Left Ctrl</kbd> / <kbd>Q</kbd></td><td>up, down</td></tr>
+<tr><td>left mouse button / <kbd>F</kbd></td><td>fire</td></tr>
+<tr><td>right mouse button / <kbd>R</kbd></td><td>rocket</td></tr>
+<tr><td><kbd>Tab</kbd>, wheel, <kbd>1</kbd>&ndash;<kbd>3</kbd></td><td>change weapon</td></tr>
+<tr><td><kbd>B</kbd>, <kbd>T</kbd></td><td>smart bomb, Thunderbolt</td></tr>
+<tr><td><kbd>G</kbd> / middle mouse button, <kbd>H</kbd></td><td>lock target 1 and 2</td></tr>
+<tr><td><kbd>F2</kbd> / <kbd>V</kbd></td><td>cockpit / outside view</td></tr>
+<tr><td><kbd>F4</kbd></td><td>HUD on / off</td></tr>
+<tr><td><kbd>F6</kbd>, <kbd>F7</kbd> / <kbd>F8</kbd></td><td>viewing range, view distance down / up</td></tr>
+<tr><td><kbd>F11</kbd>, <kbd>Alt</kbd>+<kbd>Enter</kbd></td><td>fullscreen / window</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F11</kbd> (or <kbd>F10</kbd>)</td><td>FPS counter on / off</td></tr>
+<tr><td><kbd>Shift</kbd>+<kbd>F11</kbd></td><td>save the next 120 frames (for bug reports)</td></tr>
+<tr><td><kbd>F12</kbd></td><td>screenshot into the <code>screenshots</code> folder</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>leave the mission (asks), skip the briefing</td></tr>
+</table>
+<p>The first keys can be set on the launcher's <b>Keyboard and mouse</b> page (click, then press the key; right click: no key). The second keys, the mouse buttons and the controller's sticks are set in the game's <b>Options &gt; Controls</b>.</p>
+
+<h2>Controller</h2>
+<p>Any SDL controller works (Xbox, PlayStation, Switch Pro ...); it can be connected during the game, and the menus work with it. By default: left stick forward / sideways, right stick turn / height, <b>RT</b> fire, <b>LT</b> rocket, <b>Y</b> next weapon, <b>B</b> smart bomb, <b>X</b> Thunderbolt, <b>Back</b> view, <b>R3</b> / <b>L3</b> lock target, <b>RB</b> / <b>LB</b> up / down, <b>Start</b> = Esc. The buttons are set on the launcher's <b>Controller</b> page, with the rumble strength. On Android the <b>Guide (Home)</b> button opens the menu in the game.</p>
+
+<h2>Touch controls (Android)</h2>
+<ul>
+<li>On the left half of the screen the <b>left stick</b>: forward, backward, sideways. On the right half the <b>right stick</b>: turn, up, down. The sticks appear where the thumb comes down.</li>
+<li>The big <b>fire button</b> is also an aiming stick: hold it and drag to turn while firing.</li>
+<li>Around it: rocket, smart bomb, Thunderbolt, next weapon, lock target. At the top: pause (Esc), view and the <b>menu</b> button.</li>
+<li>A tap goes on from a briefing and a result page; the menus work with taps, the phone's Back is Esc.</li>
+<li><b>Move and resize the buttons</b> (launcher &gt; Touch controls, or the menu in the game): drag the buttons where you want them, <b>-</b> / <b>+</b> change the size of the one touched last, <b>Default</b> puts everything back, <b>Done</b> saves.</li>
+<li>Visibility of the buttons: <b>Off</b>, <b>Automatic</b> (they disappear while a controller is used and come back with a touch) or <b>Always</b>, and how see-through they are. Also there: which thumb turns, the turning speed, inverted height, vibration.</li>
+</ul>
+
+<h2>The menu in the game (Android)</h2>
+<p>The small button at the top right (or the controller's Guide button) drops down the menu; while it is open the game stands and every change shows at once: view distance, FPS counter, the Enhanced visuals, music and effects volume, the touch buttons' visibility, moving the buttons, quitting to the launcher.</p>
+
+<h2>The launcher's settings</h2>
+<h3>Display</h3>
+<p>Window / fullscreen, window size, fullscreen resolution (the desktop resolution is borderless), HD textures, detail, view distance (100% = the original), FPS counter.</p>
+<h3>Enhanced</h3>
+<p>The main switch of the additions that are not in the original, and each of them: rippling water, sky into the fog, energy walls shimmer, soft texture seams, hostages run to you, save at every mission, extras are not targets. With the main switch off none of them works.</p>
+<h3>Sound</h3>
+<p>Music on / off and its volume, effects volume, speech, how the briefings are given (text, text and voice, voice).</p>
+<h3>Game</h3>
+<p>Cheats, starting by itself, target FPS and tuning, <b>Original</b>, benchmark, reset, the screenshots folder and this manual.</p>
+<h3>Target FPS, tuning and benchmark</h3>
+<p><b>Run benchmark</b> always flies the same route over the first level at full speed with the chosen settings; at the end the average and the slowest 1% FPS show in the launcher, and go into <code>benchmark.txt</code>. <b>Tune the settings to it</b> tries the HD textures, the view distance and the detail from the finest to the fastest with short measurements, and keeps the first whose average reaches the target FPS (and whose slowest 1% three quarters of it). If none does, the fastest is set. The Enhanced switches are not touched.</p>
+
+<h2>Additions to the original</h2>
+<table>
+<tr><th>Addition</th><th>Switching it off</th></tr>
+<tr><td>HD textures (upscaled pages, your own edited textures)</td><td>Display &gt; HD textures</td></tr>
+<tr><td>View distance multiplier</td><td>Display &gt; View distance 100%</td></tr>
+<tr><td>FPS counter</td><td>Display &gt; Show FPS, <kbd>Ctrl</kbd>+<kbd>F11</kbd></td></tr>
+<tr><td>Rippling water, glitter and foam</td><td>Enhanced &gt; Rippling water</td></tr>
+<tr><td>Sky into the fog</td><td>Enhanced &gt; Sky into the fog</td></tr>
+<tr><td>Energy walls shimmer</td><td>Enhanced &gt; Energy walls shimmer</td></tr>
+<tr><td>Soft landscape texture seams</td><td>Enhanced &gt; Soft texture seams</td></tr>
+<tr><td>Hostages run to the helicopter</td><td>Enhanced &gt; Hostages run to you</td></tr>
+<tr><td>Saving at every mission</td><td>Enhanced &gt; Save at every mission</td></tr>
+<tr><td>Extras are not targets</td><td>Enhanced &gt; Extras are not targets</td></tr>
+<tr><td>Cheats (infinite shield, infinite weapons; no score)</td><td>Game &gt; Cheats</td></tr>
+<tr><td>Controller, rumble, touch controls</td><td>Controller &gt; Rumble; Android: Touch controls</td></tr>
+</table>
+<p>The <b>Enhanced gameplay and visuals</b> switch (Enhanced page) turns them all off at once. The <b>Original</b> button switches every addition off and sets the view distance to 100%: the game then runs in its original quality.</p>
+
+<h2>Saving</h2>
+<p>As in the original, the game saves after every successful mission (per pilot); <b>Load Game</b> offers those. The saves and the settings are in the <code>SAVEGAME</code> folder (on the PC next to the exe, on Android in the app's folder): <code>OPENASSAULT.CFG</code>, <code>P{p}L{ll}M{mm}.SAV</code>, <code>HISCORE.BIN</code>.</p>
+
+<h2>Languages and translating</h2>
+<ul>
+<li>The launcher and the game start in the system's language when there is a translation for it, else in English. The <b>Language</b> page changes it.</li>
+<li>Every language has two text files: <code>lang\&lt;code&gt;.txt</code> (the launcher) and <code>lang\game\&lt;code&gt;.txt</code> (the port's own texts in the game). Lines are <code>English text =&gt; translation</code>, UTF-8; what has no translation stays English.</li>
+<li><b>Add a language</b>: the system's language is first in the list, then every ISO 639-1 language. After you confirm, both files are written to the <code>lang</code> folder with the translations already known, and the launcher switches to it. A file that is there already is never overwritten.</li>
+<li><b>Save the launcher's / the game's texts</b> writes the list for translating; <b>Load a translated file</b> brings it back (the file's name starts with the language code: <code>de-launcher.txt</code>, <code>de-game.txt</code>).</li>
+<li>The original game's own texts (menus, briefings, missions) are numbered tables: <code>openassault.exe --export-lang DE</code> writes them from your own game under <code>lang\DE\DATA\...</code>; see <code>lang\README.TXT</code>. The speech and the lettering drawn into pictures (e.g. the HUD's "SCORE") cannot be translated.</li>
+</ul>
+
+<h2>Textures</h2>
+<p><b>Game files &gt; Export the textures (PNG)</b> saves every texture page of the six levels into the <code>textures</code> folder (<code>&lt;hash&gt;.png</code>; <code>INDEX.TXT</code> tells which level uses it). An edited or upscaled picture put under the same name into the <code>HDTEX</code> folder is loaded when HD textures are on (any size; alpha is transparency).</p>
+
+<h2>Troubleshooting</h2>
+<ul>
+<li><b>"The game's files are missing"</b>: import your own Extreme Assault folder or a ZIP of it (Game files page).</li>
+<li><b>No music</b>: the MUSIC folder needs the GOG release's OGG tracks (<code>track_02.ogg</code> ... <code>track_20.ogg</code>).</li>
+<li><b>Stutters</b>: run <b>Tune the settings to it</b>, or switch HD textures off and lower the view distance.</li>
+<li><b>Black screen / does not start</b>: update the graphics driver (OpenGL 3.3 is needed). The GPU's details are in <code>gpu.txt</code> next to the exe.</li>
+<li><b>The exe cannot be replaced</b>: quit the game first.</li>
+</ul>
+</main>
+
+<script>
+function set(l){try{localStorage.oaLang=l}catch(e){}document.body.className=l;document.documentElement.lang=l;document.querySelectorAll('.sw button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.l==l)})}
+document.querySelectorAll('.sw button').forEach(function(b){b.onclick=function(){set(b.dataset.l)}});
+var first=location.hash.slice(1);try{first=first||localStorage.oaLang}catch(e){}
+set((first||navigator.language||'en').slice(0,2)=='hu'?'hu':'en');
+</script>
+</body>
+</html>

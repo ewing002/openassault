@@ -1,5 +1,8 @@
 // The controls on the screen: two sticks that appear under the thumbs, and the buttons. The fire button is also the right
 // stick: hold it and drag to aim while firing. In the menus the touches go through to the game as mouse clicks.
+// The buttons can be moved and resized (edit mode: drag them, - / + for the one touched last, Default, Done); their places are kept
+// in the settings file (TOUCH_<name>=x,y,size as fractions of the screen). TOUCHSHOW 0 off / 1 automatic (a controller hides them
+// until the screen is touched again) / 2 always, TOUCHALPHA how visible they are.
 package hu.openassault.android;
 
 import android.content.*;
@@ -8,19 +11,22 @@ import android.os.*;
 import android.view.*;
 import java.util.*;
 import org.libsdl.app.SDLActivity;
+import org.portui.Ini;
+import org.portui.Ui;
 
 final class TouchPad extends View {
     private static final int MENU = 0, GAME = 1, TAP = 2, ASK = 3, TANK = 16;       // touch::Mode
     // enum Control (src/game/profile.h)
     private static final int FIRE = 8, WEAPON = 9, ROCKET = 10, BOMB = 11, THUNDER = 12, COCKPIT = 13, LOCK = 14;
     private static final int KEY = 1000;                                            // KEY + an Android key code
+    private static final int OPEN_MENU = -1;
 
     private static final class Btn {
         final int mode, act;
-        final String label;
-        float x, y, r;
+        final String id, label;
+        float x, y, r, dx, dy, dr, scale = 1;   // where it is; d*: its default place and size
         int pointer = -1;
-        Btn(int m, int a, String l) { mode = m; act = a; label = l; }
+        Btn(String i, int m, int a, String l) { id = i; mode = m; act = a; label = l; }
     }
     private static final class Stick {
         int pointer = -1;
@@ -30,40 +36,61 @@ final class TouchPad extends View {
 
     private final List<Btn> all = new ArrayList<>();
     private final Stick left = new Stick(), right = new Stick();
-    private final Btn fire, rocket, bomb, thunder, weapon, lock, view, pause, yes, no;
+    private final Btn fire, rocket, bomb, thunder, weapon, lock, view, pause, menu, yes, no;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private final boolean shown, invert, turnLeftHand;
-    private final double curve;
+    private final GameActivity game;
+    private Ini ini;
+    private int show, alpha;
+    private boolean invert, turnLeftHand, padHidden;
+    private double curve;
     private int mode = MENU;
     private float reach;
+    // edit mode
+    private boolean edit;
+    private Btn chosen;
+    private int dragPointer = -1;
+    private float grabX, grabY;
+    private final RectF[] bar = new RectF[4];               // - + Default Done
 
-    TouchPad(Context c, SharedPreferences p) {
+    TouchPad(GameActivity c, Ini settings) {
         super(c);
-        shown = p.getBoolean("buttons", true);
-        invert = p.getBoolean("invert", false);
-        turnLeftHand = p.getInt("layout", 0) == 1;
-        curve = new double[]{2.2, 1.6, 1.15}[p.getInt("sense", 1)];
-        fire = add(GAME, FIRE, "");
-        rocket = add(GAME, ROCKET, "");
-        bomb = add(GAME, BOMB, "");
-        thunder = add(GAME, THUNDER, "");
-        weapon = add(GAME, WEAPON, "");
-        lock = add(GAME, LOCK, "");
-        view = add(GAME, COCKPIT, "");
-        pause = add(GAME, KEY + KeyEvent.KEYCODE_ESCAPE, "");
-        yes = add(ASK, KEY + KeyEvent.KEYCODE_Y, c.getString(R.string.yes));
-        no = add(ASK, KEY + KeyEvent.KEYCODE_N, c.getString(R.string.no));
+        game = c;
+        fire = add("fire", GAME, FIRE, "");
+        rocket = add("rocket", GAME, ROCKET, "");
+        bomb = add("bomb", GAME, BOMB, "");
+        thunder = add("thunder", GAME, THUNDER, "");
+        weapon = add("weapon", GAME, WEAPON, "");
+        lock = add("lock", GAME, LOCK, "");
+        view = add("view", GAME, COCKPIT, "");
+        pause = add("pause", GAME, KEY + KeyEvent.KEYCODE_ESCAPE, "");
+        menu = add("menu", GAME, OPEN_MENU, "");
+        yes = add("yes", ASK, KEY + KeyEvent.KEYCODE_Y, "YES");
+        no = add("no", ASK, KEY + KeyEvent.KEYCODE_N, "NO");
+        for (int i = 0; i < bar.length; i++) bar[i] = new RectF();
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.ROUND);
         text.setTextAlign(Paint.Align.CENTER);
         text.setTypeface(Typeface.DEFAULT_BOLD);
+        reload(settings);
     }
 
-    private Btn add(int mode, int act, String label) {
-        Btn b = new Btn(mode, act, label);
+    private Btn add(String id, int mode, int act, String label) {
+        Btn b = new Btn(id, mode, act, label);
         all.add(b);
         return b;
+    }
+
+    /** the settings again (after the menu or the launcher changed them) */
+    void reload(Ini settings) {
+        ini = settings;
+        show = ini.get("TOUCHSHOW", 1);
+        alpha = Math.max(20, Math.min(100, ini.get("TOUCHALPHA", 100))) * 255 / 100;
+        invert = ini.get("TOUCHINVERT", 0) != 0;
+        turnLeftHand = ini.get("TOUCHLAYOUT", 0) == 1;
+        curve = new double[]{2.2, 1.6, 1.15}[Math.max(0, Math.min(2, ini.get("TOUCHSENSE", 1)))];
+        if (getWidth() > 0) place(getWidth(), getHeight());
+        invalidate();
     }
 
     void show(int m) {
@@ -73,12 +100,23 @@ final class TouchPad extends View {
         invalidate();
     }
 
-    private boolean on(Btn b) { return b.mode == (mode & 15) && (b != view || (mode & TANK) == 0); }
+    void controllerUsed() {
+        if (show == 1 && !padHidden && !edit) { padHidden = true; releaseAll(); invalidate(); }
+    }
 
-    private static void at(Btn b, float x, float y, float r) { b.x = x; b.y = y; b.r = r; }
+    private boolean visible() { return edit || (show != 0 && !padHidden); }
+
+    private boolean on(Btn b) {
+        if (edit) return b.mode == GAME;
+        return b.mode == (mode & 15) && (b != view || (mode & TANK) == 0) && (b.mode != GAME || visible());
+    }
+
+    private static void at(Btn b, float x, float y, float r) { b.dx = x; b.dy = y; b.dr = r; }
 
     /** Clear of the game's own panels: weapons top left, rockets top right, radar bottom right, time bottom left. */
-    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) { place(w, h); }
+
+    private void place(int w, int h) {
         reach = h * .17f;
         left.hx = h * .36f; left.hy = h * .60f;
         right.hx = w - h * .78f; right.hy = h * .74f;
@@ -90,36 +128,48 @@ final class TouchPad extends View {
         at(bomb, w - h * .14f, h * .33f, h * .07f);
         at(pause, w * .5f - h * .40f, h * .065f, h * .05f);
         at(view, w * .5f + h * .40f, h * .065f, h * .05f);
+        at(menu, w * .5f + h * .53f, h * .065f, h * .05f);         // the drop-down menu, in the row of the top buttons
         at(yes, w * .5f - h * .28f, h * .74f, h * .12f);
         at(no, w * .5f + h * .28f, h * .74f, h * .12f);
+        for (Btn b : all) {
+            b.x = b.dx; b.y = b.dy; b.scale = 1;
+            String[] v = ini.str("TOUCH_" + b.id.toUpperCase(Locale.ROOT), "").split(",");
+            if (v.length == 3) try {
+                b.x = Float.parseFloat(v[0]) * w; b.y = Float.parseFloat(v[1]) * h; b.scale = Math.max(0.5f, Math.min(2f, Float.parseFloat(v[2])));
+            } catch (NumberFormatException ignored) { }
+            b.r = b.dr * b.scale;
+        }
     }
 
     // ---- drawing ------------------------------------------------------------------------------------------------
     @Override protected void onDraw(Canvas c) {
-        if (!shown && (mode & 15) == GAME) return;
-        if ((mode & 15) == GAME) { draw(c, left); draw(c, right); }
+        if (edit) c.drawColor(0x66000000);
+        int save = c.saveLayerAlpha(0, 0, getWidth(), getHeight(), edit ? 255 : alpha);
+        if ((mode & 15) == GAME && visible() && !edit) { draw(c, left); draw(c, right); }
         for (Btn b : all) if (on(b)) draw(c, b);
+        c.restoreToCount(save);
+        if (edit) drawEdit(c);
     }
 
     private void draw(Canvas c, Stick s) {
         boolean lit = s.pointer >= 0;
         if (s == right && fire.pointer >= 0) return;                // (the fire button shows it)
         float x = lit ? s.ox : s.hx, y = lit ? s.oy : s.hy;
-        line.setColor(lit ? 0x6060E0A0 : 0x3060E0A0);
+        line.setColor(lit ? 0x60F0A060 : 0x30F0A060);
         line.setStrokeWidth(getHeight() * .005f);
         c.drawCircle(x, y, reach * .9f, line);
-        fill.setColor(lit ? 0x7060E0A0 : 0x2860E0A0);
+        fill.setColor(lit ? 0x70F0A060 : 0x28F0A060);
         c.drawCircle(x + s.x * reach * .9f, y + s.y * reach * .9f, reach * .38f, fill);
     }
 
     private void draw(Canvas c, Btn b) {
-        boolean lit = b.pointer >= 0;
-        int ink = lit ? 0xF0FFFFFF : 0xA0D8FFE8;
+        boolean lit = b.pointer >= 0 || (edit && b == chosen);
+        int ink = lit ? 0xF0FFFFFF : 0xA0FFF0E0;
         float x = b.x, y = b.y, s = b.r * .5f;
-        if (b == fire && lit) { x += right.x * b.r * .5f; y += right.y * b.r * .5f; }
-        fill.setColor(lit ? 0x80109050 : 0x38002010);
+        if (b == fire && lit && !edit) { x += right.x * b.r * .5f; y += right.y * b.r * .5f; }
+        fill.setColor(lit ? 0x80C86414 : 0x38201006);
         c.drawCircle(x, y, b.r, fill);
-        line.setColor(lit ? 0xC060FFB0 : 0x6060E0A0);
+        line.setColor(lit ? 0xC0FFB060 : 0x60F0A060);
         line.setStrokeWidth(getHeight() * .005f);
         c.drawCircle(x, y, b.r, line);
         fill.setColor(ink);
@@ -162,11 +212,93 @@ final class TouchPad extends View {
             c.drawRect(x - s, y - s * .6f, x + s * .4f, y + s * .6f, line);
             path.moveTo(x + s * .5f, y); path.lineTo(x + s * 1.1f, y - s * .6f); path.lineTo(x + s * 1.1f, y + s * .6f); path.close();
             c.drawPath(path, fill);
+        } else if (b == menu) {         // three lines
+            for (int i = -1; i <= 1; i++) c.drawLine(x - s * .75f, y + i * s * .55f, x + s * .75f, y + i * s * .55f, line);
         } else {
             text.setColor(ink);
             text.setTextSize(b.r * .5f);
-            c.drawText(b.label, x, y + b.r * .18f, text);
+            c.drawText(Ui.t(b.label), x, y + b.r * .18f, text);
         }
+    }
+
+    private void drawEdit(Canvas c) {
+        int w = getWidth(), h = getHeight();
+        text.setTextSize(h * .04f);
+        text.setColor(0xFFFFFFFF);
+        c.drawText(Ui.t("DRAG THE BUTTONS WHERE YOU WANT THEM"), w * .5f, h * .62f, text);
+        text.setTextSize(h * .03f);
+        text.setColor(0xFFD0D0D0);
+        c.drawText(Ui.t("- AND +: THE SIZE OF THE ONE TOUCHED LAST"), w * .5f, h * .68f, text);
+        String[] names = {"-", "+", Ui.t("DEFAULT"), Ui.t("DONE")};
+        float bw = h * .19f, bh = h * .10f, gap = h * .03f, x0 = w * .5f - (4 * bw + 3 * gap) / 2, y0 = h * .74f;
+        for (int i = 0; i < 4; i++) {
+            bar[i].set(x0 + i * (bw + gap), y0, x0 + i * (bw + gap) + bw, y0 + bh);
+            fill.setColor(i == 3 ? 0xE0F08C28 : 0xC0303030);
+            c.drawRoundRect(bar[i], bh * .25f, bh * .25f, fill);
+            text.setColor(i == 3 ? 0xFF181008 : 0xFFFFFFFF);
+            text.setTextSize(h * (i < 2 ? .06f : .035f));
+            c.drawText(names[i], bar[i].centerX(), bar[i].centerY() + text.getTextSize() * .35f, text);
+        }
+    }
+
+    // ---- edit mode --------------------------------------------------------------------------------------------------
+    boolean editing() { return edit; }
+
+    void edit(boolean on) {
+        if (edit == on) return;
+        if (!on) save();
+        edit = on;
+        chosen = null;
+        GameActivity.nativeSetting("menu", on ? 1 : 0);          // the game stands while the buttons are moved
+        releaseAll();
+        invalidate();
+        if (!on && getContext() instanceof GameActivity && ((GameActivity) getContext()).getIntent().getStringArrayExtra("args") != null
+                && Arrays.asList(((GameActivity) getContext()).getIntent().getStringArrayExtra("args")).contains("--touch-edit")) game.finish();   // started for this from the launcher
+    }
+
+    private void save() {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0) return;
+        for (Btn b : all) {
+            if (b.mode != GAME) continue;
+            String k = "TOUCH_" + b.id.toUpperCase(Locale.ROOT);
+            boolean moved = Math.abs(b.x - b.dx) > 1 || Math.abs(b.y - b.dy) > 1 || Math.abs(b.scale - 1) > 0.01f;
+            ini.set(k, moved ? String.format(Locale.ROOT, "%.4f,%.4f,%.2f", b.x / w, b.y / h, b.scale) : "");
+        }
+    }
+
+    private boolean editTouch(MotionEvent e) {
+        int i = e.getActionIndex();
+        float x = e.getX(i), y = e.getY(i);
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN:
+                for (int k = 0; k < 4; k++) if (bar[k].contains(x, y)) {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    if (k < 2 && chosen != null) { chosen.scale = Math.max(0.5f, Math.min(2f, chosen.scale + (k == 0 ? -0.1f : 0.1f))); chosen.r = chosen.dr * chosen.scale; }
+                    if (k == 2) for (Btn b : all) { b.x = b.dx; b.y = b.dy; b.scale = 1; b.r = b.dr; }
+                    if (k == 3) edit(false);
+                    invalidate();
+                    return true;
+                }
+                Btn b = find(x, y);
+                if (b != null) { chosen = b; dragPointer = e.getPointerId(i); grabX = x - b.x; grabY = y - b.y; invalidate(); }
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                for (int k = 0; k < e.getPointerCount(); k++)
+                    if (e.getPointerId(k) == dragPointer && chosen != null) {
+                        chosen.x = Math.max(0, Math.min(getWidth(), e.getX(k) - grabX));
+                        chosen.y = Math.max(0, Math.min(getHeight(), e.getY(k) - grabY));
+                        invalidate();
+                    }
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (e.getPointerId(i) == dragPointer) dragPointer = -1;
+                return true;
+        }
+        return true;
     }
 
     // ---- the touches --------------------------------------------------------------------------------------------
@@ -186,13 +318,15 @@ final class TouchPad extends View {
     private void down(Btn b, int id) {
         b.pointer = id;
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        if (b.act >= KEY) tap(b.act - KEY); else GameActivity.nativeButton(b.act, true);
+        if (b.act == OPEN_MENU) game.openMenu();
+        else if (b.act >= KEY) tap(b.act - KEY);
+        else GameActivity.nativeButton(b.act, true);
     }
 
     private void up(Btn b) {
         if (b.pointer < 0) return;
         b.pointer = -1;
-        if (b.act < KEY) GameActivity.nativeButton(b.act, false);
+        if (b.act >= 0 && b.act < KEY) GameActivity.nativeButton(b.act, false);
     }
 
     private static void grab(Stick s, int id, float x, float y) { s.pointer = id; s.ox = x; s.oy = y; s.x = s.y = 0; }
@@ -232,6 +366,8 @@ final class TouchPad extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (edit) return editTouch(e);
+        if (padHidden && e.getActionMasked() == MotionEvent.ACTION_DOWN) { padHidden = false; invalidate(); }
         int kind = mode & 15, i = e.getActionIndex(), id = e.getPointerId(i);
         if (kind == MENU) return false;
         float x = e.getX(i), y = e.getY(i);
@@ -239,7 +375,7 @@ final class TouchPad extends View {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
                 if (kind == TAP) { tap(KeyEvent.KEYCODE_ENTER); return true; }
-                if (kind == GAME && !shown) return true;
+                if (kind == GAME && !visible()) return true;
                 Btn b = find(x, y);
                 if (b != null) {
                     if (b.pointer < 0) {

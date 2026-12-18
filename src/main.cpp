@@ -28,6 +28,7 @@
 #include "assets/font.h"
 #include "ui/text.h"
 #include "ui/hud.h"
+#include "ui/osd.h"
 #include "assets/path.h"
 #include <set>
 #include <array>
@@ -89,6 +90,10 @@ struct Options {
     float crashShot = -1;        // testing: --crashshot s: screenshot s seconds after the first enemy starts falling
     float briefShot = -1;        // testing: --brief seconds: screenshot during the briefing        // testing: --autoaim turns towards the nearest enemy during --fly
     bool fullscreen = false;
+    bool benchmark = false;      // --benchmark: the same flight at full speed, then benchmark.txt (the launcher's button)
+    float benchSeconds = 20;     // --bench-secs N
+    int preset = -1;             // --preset N: the display settings of tuning step N for this run (not saved)
+    int tuneFps = 0;             // --tune FPS: find the finest preset that holds it, save it, write tune.txt
     bool menu = true;            // start with the main menu (off for --level/--mission/test options/--nomenu)
     // pilots and savegames (menu games only)
     bool saving = false;         // write savegames at mission changes
@@ -159,8 +164,13 @@ static bool parseArgs(int argc, char** argv, Options& o) {
             std::string s = next(); for (auto& c : s) if (c == ',') c = ' ';
             std::istringstream is(s); for (float& f : o.cam) is >> f; o.haveCam = true;
         } else if (a == "--nomenu") o.menu = false;
+        else if (a == "--play") {}                                   // the launcher's Play: the normal start with the menu
+        else if (a == "--benchmark") o.benchmark = true;
+        else if (a == "--bench-secs") o.benchSeconds = std::max(2.f, float(std::atof(next().c_str())));
+        else if (a == "--preset") o.preset = std::atoi(next().c_str());
+        else if (a == "--tune") o.tuneFps = std::max(10, std::atoi(next().c_str()));
         else { usage(); return false; }
-        if (a != "--game" && a != "--fullscreen" && a != "--size" && a != "--mute" && a != "--chase" && a != "--cockpit") o.menu = false;
+        if (a != "--game" && a != "--fullscreen" && a != "--size" && a != "--mute" && a != "--chase" && a != "--cockpit" && a != "--play") o.menu = false;
     }
     return true;
 }
@@ -250,9 +260,12 @@ static void applyVideo(SDL_Window* win, const Settings& s) {
 }
 static void setFullscreen(SDL_Window* win, Settings& s, bool on) {
     s.fullscreen = on; applyVideo(win, s); profile::saveSettings(s);
+    osd::show(lang::trUtf8(on ? "Fullscreen on" : "Fullscreen off"));
 }
-static bool fullscreenKey(const SDL_Event& e) {
-    return e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) && (e.key.keysym.mod & KMOD_ALT);
+static bool fullscreenKey(const SDL_Event& e) {     // Alt+Enter, or F11 alone (Ctrl+F11: FPS, Shift+F11: the frame recorder)
+    if (e.type != SDL_KEYDOWN || e.key.repeat) return false;
+    if (e.key.keysym.sym == SDLK_F11) return !(e.key.keysym.mod & (KMOD_CTRL | KMOD_SHIFT | KMOD_ALT));
+    return (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) && (e.key.keysym.mod & KMOD_ALT);
 }
 
 static SDL_Event keyEvent(SDL_Keycode k) {      // controller -> keyboard for menus and prompts
@@ -2627,8 +2640,11 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             }
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE) { if (opt.menu) askQuit = true; else running = false; }
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F12) takeShot = true;
-            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F11 && !e.key.repeat) startRec = true;      // port: short frame recorder
-            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F10 && !e.key.repeat) opt.showFps = !opt.showFps;   // port: FPS counter on/off
+            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F11 && (e.key.keysym.mod & KMOD_SHIFT) && !e.key.repeat) startRec = true;   // port: short frame recorder
+            if (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.sym == SDLK_F10 || (e.key.keysym.sym == SDLK_F11 && (e.key.keysym.mod & KMOD_CTRL)))) {   // port: FPS on/off
+                opt.showFps = !opt.showFps; opt.settings.fps = opt.showFps; profile::saveSettings(opt.settings);
+                osd::show(lang::trUtf8(opt.showFps ? "FPS on" : "FPS off"));
+            }
             if (e.type == SDL_KEYDOWN && e.key.keysym.sym >= SDLK_1 && e.key.keysym.sym <= SDLK_3) combat.selectWeapon(int(e.key.keysym.sym - SDLK_1));
             if (pressed(CChangeWeapon, e)) { for (int q = 1; q <= 3; q++) { int nw = (combat.arms.sel + q) % 3; if (nw < 2 || combat.arms.weapon3) { combat.selectWeapon(nw); break; } } }
             if (e.type == SDL_MOUSEWHEEL && flying) { int d = e.wheel.y > 0 ? 2 : 1; for (int q = 0; q < 3; q++) { int nw = (combat.arms.sel + d * (q + 1)) % 3; if (nw < 2 || combat.arms.weapon3) { combat.selectWeapon(nw); break; } } }
@@ -2663,6 +2679,26 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
         Uint64 now = SDL_GetPerformanceCounter();
         float dt = std::min(0.1f, float(now - last) / float(SDL_GetPerformanceFrequency())); last = now;
         if (askQuit) dt = 0;
+        {   // Android: the drop-down menu (PlayMenu.java) holds the game and every change shows at once
+            std::string sk; int sv;
+            while (touch::nextSetting(sk, sv)) {
+                std::printf("menu setting %s=%d\n", sk.c_str(), sv);
+                bool* flag = sk == "ENERGYANIM" ? &opt.settings.energyAnim : sk == "ENH_WATER" ? &opt.settings.enhWater : sk == "ENH_SKY" ? &opt.settings.enhSky
+                           : sk == "ENH_BARRIER" ? &opt.settings.enhBarrier : sk == "ENH_SEAMS" ? &opt.settings.enhSeams : sk == "ENH_HOSTAGES" ? &opt.settings.enhHostages : nullptr;
+                if (flag) *flag = sv != 0;
+                else if (sk == "FPS") opt.showFps = opt.settings.fps = sv != 0;
+                else if (sk == "MUSICVOLUME" || sk == "SFXVOLUME") {
+                    (sk == "MUSICVOLUME" ? opt.settings.musicVolume : opt.settings.sfxVolume) = std::clamp(sv, 0, 100);
+                    audio.masterVolume = 0.8f * float(opt.settings.sfxVolume) / 100.f;
+                    audio.musicVolume = 0.55f * float(opt.settings.musicVolume) / 100.f / std::max(0.01f, audio.masterVolume);
+                } else if (sk == "VIEWDISTANCE") {
+                    opt.settings.viewDistance = std::clamp(sv, 50, 500);
+                    std::string sc = currentScape; currentScape.clear(); if (!sc.empty()) applyScapeByName(sc);
+                }
+                if (sk != "menu") profile::saveSettings(opt.settings);
+            }
+            if (touch::menuOpen()) dt = 0;
+        }
         if (!speakQueued.empty()) { speak(speakQueued.c_str()); speakQueued.clear(); }
         if (!voiceQueue.empty() && !(briefVoice && audio.playing(briefVoice))) {     // next part of a briefing voice
             char path[64]; std::snprintf(path, sizeof path, "SPEAK_E\\LEVEL%02d\\%s", opt.level, voiceQueue.front().c_str());
@@ -2704,7 +2740,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
             if (!b && (wasBriefing || currentMusic.empty()) && !mission.music.empty() && deathTimer <= 0) playMusic(mission.music, true);
             wasBriefing = b;
         }
-        if (std::getenv("XA_SKIPBRIEF") && briefing.active()) briefing.skip();   // testing: skip the briefing like the Space key
+        if ((std::getenv("XA_SKIPBRIEF") || opt.benchmark) && briefing.active()) briefing.skip();   // testing: skip the briefing like the Space key
         if (briefing.heliArrived) {                 // HELIMOTION finished (or skipped): continue from its end point
             briefing.heliArrived = false;
             heli.pos = briefing.heliPos; heli.yaw = briefing.heliYaw; heli.vel = {}; heli.landed = false;
@@ -2881,6 +2917,7 @@ static int runGame(Options& opt, GameFS& fs, SDL_Window* win, Audio& audio) {
                 in.yawRate = std::clamp(in.yawRate + (stick(STurn) + touch::axis(STurn)) * 1.6f, -1.6f, 1.6f);
                 in.strafe = std::clamp(in.strafe + stick(SDrift) + touch::axis(SDrift), -1.f, 1.f);
                 in.lift = std::clamp(in.lift + stick(SHeight) + touch::axis(SHeight), -1.f, 1.f);
+                if (opt.benchmark) { in.forward = 0.55f; in.strafe = 0; { const float g = coll.groundBelow(heli.pos + Vec3{0, 0, 1}); in.lift = g > -1e8f && heli.pos.z - g < 45.f ? 0.4f : 0.f; } in.yawRate = 0.22f; }   // a wide climbing circle over the level
                 if (std::getenv("XA_PADDEBUG")) std::printf("pad in f %.2f y %.2f s %.2f l %.2f pos %.1f %.1f %.1f\n", in.forward, in.yawRate, in.strafe, in.lift, heli.pos.x, heli.pos.y, heli.pos.z);
             }
             bool gun = scripted > 0 ? (opt.fire & 1) : held(CFire);
@@ -4087,8 +4124,32 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
         static float fpsAcc = 0, fpsShown = 0; static int fpsFrames = 0;
         fpsAcc += dt; fpsFrames++;
         if (fpsAcc >= 0.5f) { fpsShown = float(fpsFrames) / fpsAcc; fpsAcc = 0; fpsFrames = 0; }
-        if (opt.showFps && flying && dt > 0) { char fb[24]; std::snprintf(fb, sizeof fb, "FPS %.0f", fpsShown); const uint8_t fc[4] = {255, 220, 90, 240}; text.draw(hud, text.small, fb, 8.f, 80.f, fc); }
         if (!hud.empty()) r.drawHud(hud, w, h);
+        osd::draw(r, w, h, dt, opt.showFps && flying && dt > 0 ? fpsShown : -1.f);
+        if (opt.benchmark && flying && !briefing.active()) {   // --benchmark: frame times of the flight, from its second second
+            static std::vector<double> times; static Uint64 last = 0; static double spent = 0;
+            const Uint64 now = SDL_GetPerformanceCounter();
+            if (last) { const double ft = double(now - last) / double(SDL_GetPerformanceFrequency()); spent += ft; if (spent > 1.0) times.push_back(ft); }
+            last = now;
+            if (spent > 1.0 + opt.benchSeconds && !times.empty()) {
+                double sum = 0; for (double t : times) sum += t;
+                std::vector<double> st = times; std::sort(st.begin(), st.end(), std::greater<double>());
+                const size_t k = std::max<size_t>(1, st.size() / 100); double worst = 0; for (size_t i = 0; i < k; i++) worst += st[i];
+                const double avg = double(times.size()) / sum, low = double(k) / worst;
+                char line[300];
+                std::snprintf(line, sizeof line, "%s: %.0f FPS, %s: %.0f FPS  (%dx%d, HD %s, %s %d%%, %s %d)", lang::trUtf8("average").c_str(), avg,
+                              lang::trUtf8("slowest 1%").c_str(), low, w, h, opt.settings.hdTextures ? "on" : "off", lang::trUtf8("View distance").c_str(),
+                              opt.settings.viewDistance, "detail", opt.settings.viewRange);
+                std::printf("BENCHMARK %.1f %.1f %s\n", avg, low, line);
+                std::string out = std::getenv("XA_BENCHOUT") ? std::getenv("XA_BENCHOUT") : "";
+                if (out.empty()) if (char* b = appBasePath()) { out = std::string(b) + "benchmark.txt"; SDL_free(b); }
+                if (FILE* bf = std::fopen(out.c_str(), std::getenv("XA_BENCHOUT") ? "w" : "a")) {
+                    if (std::getenv("XA_BENCHOUT")) std::fprintf(bf, "%.2f %.2f\n", avg, low); else std::fprintf(bf, "%s\n", line);   // --tune reads the numbers
+                    std::fclose(bf);
+                }
+                running = false;
+            }
+        }
         banner.time -= dt; goalBanner.time -= dt; pickupMsg.time -= dt;
         for (auto& m : netMsgs) m.time -= dt;
 
@@ -4185,11 +4246,94 @@ std::printf("pickwi %s: model %s set %s hidden %d setHidden %d pos %.1f %.1f %.1
     return exitCode;
 }
 
+// The steps of --tune, finest first: what the launcher's "Tune the settings" may change (the Enhanced choices stay the player's).
+struct TunePreset { bool hd; int view, detail; };
+static const TunePreset kTune[] = {{true, 300, 2}, {true, 200, 2}, {true, 150, 2}, {true, 100, 2}, {false, 100, 2}, {false, 100, 1}, {false, 70, 0}};
+static void applyPreset(Settings& s, int k) {
+    if (k < 0 || k >= int(std::size(kTune))) return;
+    s.hdTextures = kTune[k].hd; s.viewDistance = kTune[k].view; s.viewRange = kTune[k].detail;
+}
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+extern "C" int launcher_main(int argc, char** argv);
+
+// --tune FPS: every step as its own short benchmark (a fresh process: HD textures are loaded at the start), the finest whose
+// average holds the target and whose slowest 1% holds three quarters of it is saved; tune.txt says which (the launcher shows it)
+static int runTune(const Options& opt, const char* self) {
+    std::string base = ".";
+    if (char* b = appBasePath()) { base = b; SDL_free(b); }
+    int chosen = -1; double chosenFps = 0, bestFps = 0; int best = int(std::size(kTune)) - 1;
+    for (int k = 0; k < int(std::size(kTune)) && chosen < 0; k++) {
+        const std::string out = base + "tune_step.txt";
+        std::remove(out.c_str());
+        std::string cmd = "\"" + std::string(self) + "\" --benchmark --bench-secs 8 --preset " + std::to_string(k) + " --game \"" + opt.game + "\"";
+        SetEnvironmentVariableA("XA_BENCHOUT", out.c_str());
+        STARTUPINFOA si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+        std::vector<char> c(cmd.begin(), cmd.end()); c.push_back(0);
+        if (!CreateProcessA(self, c.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) break;
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        double avg = 0, low = 0;
+        if (FILE* f = std::fopen(out.c_str(), "r")) { if (std::fscanf(f, "%lf %lf", &avg, &low) != 2) avg = 0; std::fclose(f); }
+        std::remove(out.c_str());
+        std::printf("tune step %d: %.1f FPS (1%% %.1f)\n", k, avg, low);
+        if (avg >= opt.tuneFps && low >= opt.tuneFps * 0.75) { chosen = k; chosenFps = avg; }
+        if (avg > bestFps) { bestFps = avg; best = k; }
+    }
+    SetEnvironmentVariableA("XA_BENCHOUT", nullptr);
+    const int k = chosen >= 0 ? chosen : best;
+    Settings st = profile::loadSettings();
+    applyPreset(st, k);
+    profile::saveSettings(st);
+    if (char* b = appBasePath()) { lang::init(b); SDL_free(b); }
+    lang::set(st.language.empty() ? "EN" : st.language);
+    const char* detail[] = {"low", "medium", "high"};
+    if (FILE* f = std::fopen((base + "tune.txt").c_str(), "w")) {
+        std::fprintf(f, "%d %s %s, %s %d%%, %s (%.0f FPS)\n", chosen >= 0 ? 1 : 0, lang::trUtf8("HD textures").c_str(), kTune[k].hd ? "on" : "off",
+                     lang::trUtf8("View distance").c_str(), kTune[k].view, detail[kTune[k].detail], chosen >= 0 ? chosenFps : bestFps);
+        std::fclose(f);
+    }
+    return 0;
+}
+#endif
+
+// "" in the settings: the system's language when the game has a translation for it, else English
+static std::string systemLanguage() {
+    std::string code = "EN";
+    if (SDL_Locale* loc = SDL_GetPreferredLocales()) {
+        if (loc[0].language) { code = loc[0].language; for (auto& c : code) c = char(std::toupper(static_cast<unsigned char>(c))); }
+        SDL_free(loc);
+    }
+    const auto v = lang::available();
+    return std::find(v.begin(), v.end(), code) != v.end() ? code : "EN";
+}
+
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // Started without arguments (or with --launcher): the launcher window. The exe is a window program; console output goes
+    // to a pipe when one is given (tests), else to the console it was started from.
+    if (argc == 1 || (argc >= 2 && std::strcmp(argv[1], "--launcher") == 0)) return launcher_main(argc, argv);
+    {
+        HANDLE so = GetStdHandle(STD_OUTPUT_HANDLE);
+        if ((so == nullptr || so == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+            if (!std::freopen("CONOUT$", "w", stdout)) {}
+            if (!std::freopen("CONOUT$", "w", stderr)) {}
+        }
+    }
+#endif
     if (const char* lf = std::getenv("XA_LOG")) { if (!std::freopen(lf, "w", stdout)) {} }      // Android: the console output as a file
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     Options opt;
     if (!parseArgs(argc, argv, opt)) return 1;
+#ifdef _WIN32
+    if (opt.tuneFps > 0) {
+        if (opt.game == ".") if (char* b = appBasePath()) { opt.game = b; SDL_free(b); }
+        return runTune(opt, argv[0]);
+    }
+#endif
     if (std::getenv("XA_PROTOTEST")) {   // testing: a State packet survives the trip through a socket (milestone 3)
         net::UdpSocket a, b;
         if (!a.open(0) || !b.open(0)) { std::printf("open failed\n"); return 1; }
@@ -4237,7 +4381,8 @@ int main(int argc, char** argv) {
     if (!fs.resolve(lv)) return fatal("Game data not found: %s\\%s\nPut openassault.exe into the game folder or use --game <folder>.", opt.game.c_str(), lv);
 
     if (const char* dd = std::getenv("XA_DUMPDAT")) {          // testing: XA_DUMPDAT=DATA\MENU\GFX\X.DAT -> /tmp/dump.tga
-        Font f; if (f.load(fs, dd)) { writeTga("/tmp/dump.tga", f.texW, f.texH, f.rgba); std::printf("%dx%d\n", f.texW, f.texH); }
+        const char* out = std::getenv("XA_DUMPOUT") ? std::getenv("XA_DUMPOUT") : "/tmp/dump.tga";   // (tools/launcher_art.py: the title picture)
+        Font f; if (f.load(fs, dd)) { writeTga(out, f.texW, f.texH, f.rgba); std::printf("%dx%d\n", f.texW, f.texH); }
         return 0;
     }
     if (!opt.exportLang.empty()) {
@@ -4311,7 +4456,9 @@ int main(int argc, char** argv) {
     opt.settings = profile::loadSettings();
     if (char* base = appBasePath()) { lang::init(base); SDL_free(base); }
     if (const char* l = std::getenv("XA_LANG")) opt.settings.language = l;     // testing: XA_LANG=EN / HU
-    lang::set(opt.settings.language);
+    lang::set(opt.settings.language.empty() ? systemLanguage() : opt.settings.language);
+    if (opt.preset >= 0) applyPreset(opt.settings, opt.preset);       // --tune's steps; not saved (nothing is saved without the menu)
+    opt.showFps = opt.showFps || opt.settings.fps;
     if (opt.netExtrasArg >= 0) opt.settings.netExtras = opt.netExtrasArg;
     if (opt.netBotVehArg >= 0) opt.settings.netBotVehicle = opt.netBotVehArg;
     if (opt.netCollideArg >= 0) opt.settings.netCollide = opt.netCollideArg != 0;
@@ -4322,13 +4469,13 @@ int main(int argc, char** argv) {
     opt.settings.fullscreen = true; opt.settings.fullW = opt.settings.fullH = 0;   // always: hides the status and navigation bars
 #endif
     if (opt.settings.fullscreen && opt.shot.empty()) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-    if (!opt.shot.empty()) flags |= SDL_WINDOW_HIDDEN;
+    if (!opt.shot.empty() || std::getenv("XA_HIDDEN")) flags |= SDL_WINDOW_HIDDEN;   // (testing: XA_HIDDEN=1, e.g. the benchmark)
     SDL_Window* win = SDL_CreateWindow("OpenAssault", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, opt.width, opt.height, flags);
     if (!win) return fatal("Could not create window: %s", SDL_GetError());
     if (opt.settings.fullscreen && opt.settings.fullW > 0 && opt.shot.empty()) applyVideo(win, opt.settings);   // own fullscreen resolution
     SDL_GLContext ctx = SDL_GL_CreateContext(win);
     if (!ctx) return fatal("OpenGL 3.3 context failed: %s\nUpdate the graphics driver.", SDL_GetError());
-    SDL_GL_SetSwapInterval(1);
+    SDL_GL_SetSwapInterval(opt.benchmark ? 0 : 1);                 // the benchmark runs at full speed
     if (!gl::load(SDL_GL_GetProcAddress)) return fatal("Failed to load OpenGL 3.3 functions");
     {   // diagnostics: which GPU / depth buffer the driver really gave (written next to the game as gpu.txt)
         int depthBits = 0, samples = 0; SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depthBits); SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &samples);

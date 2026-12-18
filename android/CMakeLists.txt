@@ -20,6 +20,7 @@ add_subdirectory(${SDL_SRC} ${CMAKE_BINARY_DIR}/sdl2 EXCLUDE_FROM_ALL SYSTEM)
 
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 file(GLOB_RECURSE ENGINE CONFIGURE_DEPENDS ${SRC}/*.cpp ${SRC}/*.c)
+list(FILTER ENGINE EXCLUDE REGEX "/src/launcher/")      # the PC launcher (Win32); on Android it is the Java one
 add_library(main SHARED ${ENGINE})
 target_include_directories(main PRIVATE ${SRC})
 target_compile_options(main PRIVATE -w)

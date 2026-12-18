@@ -1,34 +1,48 @@
-// Starts the game, imports the player's own copy of it into the app's folder, and holds the controls' settings.
+// OpenAssault's launcher on Android: the shared launcher of the ports (org.portui, the same as the PC's lui.c) with the game's own
+// settings. Everything goes to the game's settings file, SAVEGAME/OPENASSAULT.CFG in the game's folder (the app's external files),
+// which the game reads at its start; the keys are the game's own (src/game/profile.cpp).
 package hu.openassault.android;
 
-import android.app.*;
-import android.content.*;
+import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.*;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
-import android.view.*;
-import android.widget.*;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.*;
 import java.util.*;
 import java.util.zip.*;
+import org.portui.*;
 
-public class LauncherActivity extends Activity {
-    private static final int GREEN = 0xFF1E8A52;
+public class LauncherActivity extends PortLauncher {
     /** What the game reads (names in the original's folder); nothing else is copied. */
     private static final List<String> WANTED = Arrays.asList("data", "data.sfx", "music", "hdtex", "init.cfg");
+    private static final int[] TARGET = {30, 45, 60, 90, 120};
+    /** The steps of the tuning, finest first: the same as kTune in src/main.cpp. */
+    private static final int[][] TUNE = {{1, 300, 2}, {1, 200, 2}, {1, 150, 2}, {1, 100, 2}, {0, 100, 2}, {0, 100, 1}, {0, 70, 0}};
+    private static final String[] DETAIL = {"Low", "Medium", "High"};
+    private static final int IMPORT_FOLDER = 101, IMPORT_ZIP = 102;
+    private String benchBefore;
+    private int tuneStep = -1, tuneBest = -1;
+    private double tuneBestFps;
+    private boolean importing;
 
     static File dataDir(Context c) {
         File d = c.getExternalFilesDir(null);
         return d != null ? d : c.getFilesDir();
     }
 
-    @Override protected void onResume() {
-        super.onResume();
-        prepare();
-        build();
+    @Override protected File settingsFile() { return new File(dataDir(this), "SAVEGAME/OPENASSAULT.CFG"); }
+    @Override protected String title() { return "OpenAssault"; }
+    @Override protected String subtitle() { return "Extreme Assault (1997) - native port"; }
+    @Override protected int accent() { return 0xFFF08C28; }
+    @Override protected Intent game(String... args) { return new Intent(this, GameActivity.class).putExtra("args", args); }
+
+    @Override protected void onCreate(android.os.Bundle b) {
+        tables();
+        super.onCreate(b);
     }
 
     private static File child(File d, String name) {
@@ -37,174 +51,206 @@ public class LauncherActivity extends Activity {
         return null;
     }
 
-    private boolean ready() {
+    @Override protected boolean ready() {
         File d = child(dataDir(this), "DATA"), l = d == null ? null : child(d, "LEVEL01");
         return l != null && child(l, "OBJECT.TYP") != null;
     }
 
-    /** The translations out of the APK (after every update), (English; the player changes it in the game). */
-    private void prepare() {
+    @Override protected String status() {
+        if (importing) return Ui.t("Copying the files ...");
+        if (!ready()) return Ui.t("The game's files are missing: import them from your Extreme Assault");
+        String b = lastBench();
+        return Ui.t("Ready for take-off") + (b.isEmpty() ? "" : "\n\n" + Ui.t("Last benchmark") + ":\n" + b);
+    }
+
+    /** The original game's numbered text tables (lang/<CODE>/DATA/...) out of the APK into files/lang, after every update; the
+     *  .txt files are copied by Lang.install. The game finds them through XA_LANGDIR (GameActivity). */
+    private void tables() {
         try {
             long now = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
-            SharedPreferences p = getSharedPreferences("ui", MODE_PRIVATE);
-            File dir = dataDir(this), lang = new File(dir, "lang"), cfg = new File(dir, "SAVEGAME/OPENASSAULT.CFG");
-            if (p.getLong("lang", 0) != now || !lang.isDirectory()) {
-                try (ZipInputStream z = new ZipInputStream(getAssets().open("lang.zip"))) {
-                    for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
-                        File f = new File(lang, e.getName());
-                        f.getParentFile().mkdirs();
-                        copy(z, f);
-                    }
-                }
-                p.edit().putLong("lang", now).apply();
-            }
-            if (!cfg.exists()) {
-                cfg.getParentFile().mkdirs();
-                try (OutputStream o = new FileOutputStream(cfg)) {
-                    o.write(("LANGUAGE=EN\n").getBytes("US-ASCII"));
+            android.content.SharedPreferences p = getSharedPreferences("ui", MODE_PRIVATE);
+            File lang = new File(getFilesDir(), "lang");
+            if (p.getLong("tables", 0) == now && lang.isDirectory()) return;
+            try (ZipInputStream z = new ZipInputStream(getAssets().open("lang.zip"))) {
+                for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                    String n = e.getName().replace('\\', '/');
+                    if (e.isDirectory() || n.startsWith("/") || n.contains("..")) continue;
+                    File f = new File(lang, n);
+                    f.getParentFile().mkdirs();
+                    copy(z, f);
                 }
             }
-        } catch (Exception e) { toast(e.toString()); }
+            p.edit().putLong("tables", now).apply();
+        } catch (Exception ignored) { }
     }
 
-    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    @Override protected void settings() {
+        LinearLayout d = page("Display");
+        displaySettings(ui, d, true);
 
-    private TextView text(String s, float sp, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sp);
-        t.setTextColor(color);
-        t.setGravity(Gravity.CENTER);
-        return t;
+        LinearLayout s = page("Sound");
+        ui.toggle(s, "Music", null, "MUSIC", 1, null);
+        ui.slider(s, "Music volume", null, "MUSICVOLUME", 70, 0, 100, 5, "%", () -> ui.get("MUSIC", 1) != 0);
+        ui.slider(s, "Effects volume", null, "SFXVOLUME", 100, 0, 100, 5, "%", null);
+        ui.toggle(s, "Speech", "The spoken messages in the missions.", "SPEAK", 1, null);
+        ui.choice(s, "Briefing", "How the briefings are given.", "BRIEFING", 1, new String[]{"Text", "Text and voice", "Voice"}, new int[]{0, 1, 2}, null);
+
+        LinearLayout t = page("Touch controls");
+        touchSettings(ui, t, true);
+        ui.choice(t, "Sticks", "Which thumb turns the helicopter.", "TOUCHLAYOUT", 0, new String[]{"Left: fly, right: turn", "Left: fly and turn"}, new int[]{0, 1}, null);
+        ui.choice(t, "Turning", "How quickly the stick turns.", "TOUCHSENSE", 1, new String[]{"Fine", "Medium", "Quick"}, new int[]{0, 1, 2}, null);
+        ui.toggle(t, "Invert height", "Pushing the turning stick up descends.", "TOUCHINVERT", 0, null);
+        ui.toggle(t, "Vibration", "Hits and explosions.", "VIBRATE", 1, null);
+        ui.button(t, "Move and resize the buttons", () -> start("--touch-edit"));
+
+        LinearLayout c = page("Controller");
+        TextView who = ui.note(c, "");
+        ui.watch(() -> { String n = Ui.controllerName(); who.setText(n.isEmpty() ? Ui.t("No controller found (it can be connected at any time)") : Ui.t("Connected") + ": " + n); });
+        ui.padButton(c, "Fire", "PADN8", "righttrigger");
+        ui.padButton(c, "Rocket", "PADN10", "lefttrigger");
+        ui.padButton(c, "Next weapon", "PADN9", "y");
+        ui.padButton(c, "Smart bomb", "PADN11", "b");
+        ui.padButton(c, "Thunderbolt", "PADN12", "x");
+        ui.padButton(c, "View", "PADN13", "back");
+        ui.padButton(c, "Lock target 1", "PADN14", "rightstick");
+        ui.padButton(c, "Lock target 2", "PADN15", "leftstick");
+        ui.padButton(c, "Up", "PADN4", "rightshoulder");
+        ui.padButton(c, "Down", "PADN5", "leftshoulder");
+        ui.note(c, "Tap, then press the button. The sticks: Options > Controls in the game. The menu in the game: the Guide (Home) button.");
+        ui.choice(c, "Rumble", null, "RUMBLE", 2, new String[]{"Off", "Low", "High"}, new int[]{0, 1, 2}, null);
+
+        LinearLayout g = page("Game");
+        ui.toggle(g, "Cheats", "The CHEATS page in the main menu.", "CHEATMENU", 0, null);
+        ui.toggle(g, "Infinite shield", "Cheat: the shield never drops (no score).", "INFHEALTH", 0, () -> ui.get("CHEATMENU", 0) != 0);
+        ui.toggle(g, "Infinite weapons", "Cheat: every weapon full (no score).", "INFAMMO", 0, () -> ui.get("CHEATMENU", 0) != 0);
+        autostartSettings(g);
+        String[] fps = new String[TARGET.length];
+        for (int i = 0; i < fps.length; i++) fps[i] = TARGET[i] + " FPS";
+        ui.list(g, "Target FPS", "What the button below aims at.", fps,
+            () -> { for (int i = 0; i < TARGET.length; i++) if (TARGET[i] == ui.get("TARGETFPS", 60)) return i; return 2; }, i -> ui.set("TARGETFPS", TARGET[i]));
+        ui.button(g, "Tune the settings to it", () -> { tuneStep = 0; tuneBest = -1; tuneBestFps = 0; tuneNext(); });
+        commonButtons(g);
+        ui.button(g, "Run benchmark", () -> { benchBefore = lastBench() + benchFile().length(); start("--benchmark"); });
+        ui.button(g, "Open screenshots folder", () -> ui.ask("Open screenshots folder", Ui.t("The pictures are here:") + "\n" + new File(dataDir(this), "screenshots").getPath(), null, null));
+        resetButton(g);
+
+        LinearLayout e = page("Enhanced");
+        ui.toggle(e, "Enhanced gameplay and visuals", "The main switch of the additions below. Off: as the original.", "ENERGYANIM", 0, null);
+        ui.note(e, "Visuals");
+        enhancedVisuals(ui, e, true);
+        ui.note(e, "Gameplay");
+        ui.toggle(e, "Hostages run to you", "Enhanced: the hostages run to the landed helicopter.", "ENH_HOSTAGES", 0, this::enhanced);
+        ui.toggle(e, "Save at every mission", "Enhanced: also where the original does not save.", "ENH_SAVEALL", 0, this::enhanced);
+        ui.toggle(e, "Extras are not targets", "Enhanced: the lock skips the extras.", "ENH_NOEXTRALOCK", 0, this::enhanced);
+
+        languageSettings(page("Language"));
+
+        LinearLayout f = page("Game files");
+        TextView have = ui.note(f, "");
+        ui.watch(() -> have.setText(Ui.t(ready() ? "The game's files are here" : "Choose your own Extreme Assault folder (the one with DATA and DATA.SFX), or a ZIP of it.")));
+        ui.button(f, "Import from a folder", () -> pickImport(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT_FOLDER));
+        ui.button(f, "Import from a ZIP", () -> pickImport(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), IMPORT_ZIP));
+        ui.note(f, "Only DATA, DATA.SFX, MUSIC, HDTEX and INIT.CFG are copied; the originals are not changed.");
     }
 
-    private Button button(int s, boolean main, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setTextColor(0xFFFFFFFF);
-        b.setTextSize(main ? 22 : 15);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(12));
-        g.setColor(main ? GREEN : 0xFF22302A);
-        b.setBackground(g);
-        b.setOnClickListener(l);
-        return b;
-    }
+    private boolean enhanced() { return ui.get("ENERGYANIM", 0) != 0; }
 
-    private void build() {
-        boolean ok = ready();
-        LinearLayout root = new LinearLayout(this), bar = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(dp(40), dp(16), dp(40), dp(16));
-        root.setBackgroundColor(0xFF0C1612);
-        root.addView(text(getString(R.string.app_name), 34, 0xFFFFFFFF));
-        root.addView(text(getString(ok ? R.string.ready : R.string.missing), 15, ok ? 0xFF8FC98F : 0xFFE0B090));
-        Button play = button(R.string.play, true, v -> startActivity(new Intent(this, GameActivity.class)));
-        play.setEnabled(ok);
-        play.setAlpha(ok ? 1 : .35f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(280), dp(72));
-        lp.setMargins(0, dp(22), 0, dp(26));
-        root.addView(play, lp);
-        bar.setGravity(Gravity.CENTER);
-        Button[] bs = {
-            button(R.string.import_folder, false, v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(
-                    DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
-                    "com.android.externalstorage.documents", "primary:Download")), 1)),
-            button(R.string.import_zip, false, v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip")
-                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed"})
-                    .addCategory(Intent.CATEGORY_OPENABLE), 2)),
-            button(R.string.settings, false, v -> settings()),
-            button(R.string.help, false, v -> new AlertDialog.Builder(this).setTitle(R.string.help)
-                    .setMessage(R.string.helptext).setPositiveButton(R.string.ok, null).show())};
-        for (Button b : bs) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(50));
-            p.setMargins(dp(6), 0, dp(6), 0);
-            b.setPadding(dp(18), 0, dp(18), 0);
-            bar.addView(b, p);
+    /** Shared with the menu in the game (PlayMenu): what can change while the game runs. */
+    static void displaySettings(Ui ui, LinearLayout d, boolean launcher) {
+        if (launcher) {
+            ui.toggle(d, "HD textures", "Upscaled textures from the HDTEX folder, and your own edited ones. Off: the original 256 x 256 pages.", "HDTEXTURES", 1, null);
+            ui.choice(d, "Detail", "The original's detail level (DETAILSIGHT).", "DETAILSIGHT", 2, DETAIL, new int[]{0, 1, 2}, null);
         }
-        root.addView(bar);
-        setContentView(root);
+        ui.slider(d, "View distance", launcher ? "100% is the original's." : null, "VIEWDISTANCE", 100, 50, 500, 10, "%", null);
+        ui.toggle(d, "Show FPS", launcher ? "Frames per second in the corner." : null, "FPS", 0, null);
+        if (launcher) ui.note(d, "Most of this can be changed during the game too: the small button at the top right.");
     }
 
-    private void pick(Intent i, int code) {
-        try { startActivityForResult(i, code); } catch (ActivityNotFoundException e) { toast(e.toString()); }
+    /** The Enhanced visual additions; they work only with the main switch on (Enhanced page). */
+    static void enhancedVisuals(Ui ui, LinearLayout d, boolean launcher) {
+        java.util.function.BooleanSupplier on = () -> ui.get("ENERGYANIM", 0) != 0;
+        ui.toggle(d, "Rippling water", launcher ? "Enhanced: waves, sun glitter and foam on the rivers and seas." : null, "ENH_WATER", 0, on);
+        ui.toggle(d, "Sky into the fog", launcher ? "Enhanced: the lower sky blends into the fog colour." : null, "ENH_SKY", 0, on);
+        ui.toggle(d, "Energy walls shimmer", launcher ? "Enhanced: bright bands run up the energy barriers." : null, "ENH_BARRIER", 0, on);
+        ui.toggle(d, "Soft texture seams", launcher ? "Enhanced: blurs the edges where two landscape pages meet." : null, "ENH_SEAMS", 0, on);
     }
 
-    // ---- the settings (the picture's and the sound's are in the game's own menus) --------------------------------
-    private void settings() {
-        SharedPreferences pref = getSharedPreferences("ui", MODE_PRIVATE);
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding(dp(24), dp(8), dp(24), 0);
-        Spinner layout = spinner(l, R.string.s_layout, pref.getInt("layout", 0), R.string.s_layout_a, R.string.s_layout_b);
-        Spinner sense = spinner(l, R.string.s_sense, pref.getInt("sense", 1), R.string.s_low, R.string.s_mid, R.string.s_high);
-        Switch invert = sw(l, R.string.s_invert, pref.getBoolean("invert", false));
-        Switch buttons = sw(l, R.string.s_buttons, pref.getBoolean("buttons", true));
-        Switch vibrate = sw(l, R.string.s_vibrate, pref.getBoolean("vibrate", true));
-        ScrollView s = new ScrollView(this);
-        s.addView(l);
-        // commit: the game runs in a process of its own and reads the file
-        new AlertDialog.Builder(this).setTitle(R.string.settings).setView(s).setPositiveButton(R.string.ok, (d, w) ->
-            pref.edit().putInt("layout", layout.getSelectedItemPosition()).putInt("sense", sense.getSelectedItemPosition())
-                .putBoolean("invert", invert.isChecked()).putBoolean("buttons", buttons.isChecked())
-                .putBoolean("vibrate", vibrate.isChecked()).commit()).show();
+    static void touchSettings(Ui ui, LinearLayout t, boolean hints) {
+        ui.choice(t, "Touch buttons", hints ? "Automatic: they disappear while a controller is used." : null,
+            "TOUCHSHOW", 1, new String[]{"Off", "Automatic", "Always"}, new int[]{0, 1, 2}, null);
+        ui.slider(t, "Visibility of the buttons", null, "TOUCHALPHA", 100, 20, 100, 5, "%", () -> ui.get("TOUCHSHOW", 1) != 0);
     }
 
-    private Spinner spinner(LinearLayout l, int title, int now, int... values) {
-        LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(title);
-        t.setTextSize(16);
-        Spinner s = new Spinner(this);
-        String[] names = new String[values.length];
-        for (int i = 0; i < names.length; i++) names[i] = getString(values[i]);
-        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
-        s.setSelection(now);
-        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        r.addView(s);
-        l.addView(r, new LinearLayout.LayoutParams(-1, dp(48)));
-        return s;
+    @Override protected void original() {
+        String[] k = {"HDTEXTURES", "ENERGYANIM", "ENH_BARRIER", "ENH_WATER", "ENH_HOSTAGES", "ENH_SKY", "ENH_SEAMS", "ENH_SAVEALL", "ENH_NOEXTRALOCK", "FPS", "CHEATMENU", "INFHEALTH", "INFAMMO", "VIEWDISTANCE"};
+        for (String key : k) ui.set(key, key.equals("VIEWDISTANCE") ? 100 : 0);
+    }
+    @Override protected void reset() { ini.reset("language"); }
+
+    // ---- benchmark and tuning (the game's --benchmark; the tuning is a row of short benchmarks with --preset, one after the other)
+    private File benchFile() { return new File(dataDir(this), "benchmark.txt"); }
+    private File stepFile() { return new File(dataDir(this), "tune_step.txt"); }
+    private String lastBench() { String[] l = Files.read(benchFile()).trim().split("\n"); return l[l.length - 1].trim(); }
+
+    private void tuneNext() {
+        stepFile().delete();
+        start("--benchmark", "--bench-secs", "8", "--preset", "" + tuneStep, "--benchout", stepFile().getPath());
     }
 
-    private Switch sw(LinearLayout l, int title, boolean on) {
-        Switch s = new Switch(this);
-        s.setText(title);
-        s.setTextSize(16);
-        s.setChecked(on);
-        l.addView(s, new LinearLayout.LayoutParams(-1, dp(48)));
-        return s;
+    @Override protected void back() {
+        if (tuneStep >= 0) {
+            String[] r = Files.read(stepFile()).trim().split(" ");
+            stepFile().delete();
+            if (r.length < 2) { tuneStep = -1; ui.ask("Tune the settings to it", "The benchmark was stopped before its end.", null, null); return; }
+            double avg = Double.parseDouble(r[0]), low = Double.parseDouble(r[1]);
+            int target = ui.get("TARGETFPS", 60);
+            boolean ok = avg >= target && low >= target * 0.75;
+            if (avg > tuneBestFps) { tuneBestFps = avg; tuneBest = tuneStep; }
+            if (!ok && tuneStep + 1 < TUNE.length) { tuneStep++; tuneNext(); return; }
+            int k = ok ? tuneStep : tuneBest;
+            tuneStep = -1;
+            ui.set("HDTEXTURES", TUNE[k][0]); ui.set("VIEWDISTANCE", TUNE[k][1]); ui.set("DETAILSIGHT", TUNE[k][2]);
+            ui.ask("Tune the settings to it", Ui.t(ok ? "Set" : "The target cannot be reached; the fastest is set") + ": " + Ui.t("HD textures") + " "
+                + Ui.t(TUNE[k][0] != 0 ? "on" : "off") + ", " + Ui.t("View distance") + " " + TUNE[k][1] + "%, " + Ui.t("Detail") + " " + Ui.t(DETAIL[TUNE[k][2]])
+                + " (" + Math.round(ok ? avg : tuneBestFps) + " FPS)", null, null);
+            return;
+        }
+        if (benchBefore == null) return;
+        boolean done = !benchBefore.equals(lastBench() + benchFile().length());
+        benchBefore = null;
+        ui.ask("Run benchmark", done ? lastBench() : "The benchmark was stopped before its end.", null, null);
     }
 
-    // ---- the import ---------------------------------------------------------------------------------------------
+    // ---- importing the game's files: a folder (any depth up to 3 below the chosen one) or a ZIP with the game's folder in it
+    private void pickImport(Intent in, int what) {
+        if (importing) return;
+        try { startActivityForResult(in, what); } catch (android.content.ActivityNotFoundException e) { ui.ask("Game files", e.toString(), null, null); }
+    }
+
     @Override protected void onActivityResult(int req, int res, Intent in) {
-        if ((req != 1 && req != 2) || res != RESULT_OK || in == null || in.getData() == null) return;
+        if (req != IMPORT_FOLDER && req != IMPORT_ZIP) { super.onActivityResult(req, res, in); return; }
+        if (res != RESULT_OK || in == null || in.getData() == null) return;
         final Uri uri = in.getData();
-        final ProgressDialog pd = new ProgressDialog(this);
-        pd.setCancelable(false);
-        pd.setMessage("…");
-        pd.show();
+        importing = true;
+        ui.changed();
         new Thread(() -> {
             String msg;
             try {
-                boolean got = req == 1 ? scan(uri, DocumentsContract.getTreeDocumentId(uri), 0, pd) : importZip(uri, pd);
-                msg = getString(got ? R.string.found : R.string.none);
-            } catch (Exception e) { msg = getString(R.string.failed, e.toString()); }
+                boolean got = req == IMPORT_FOLDER ? scan(uri, DocumentsContract.getTreeDocumentId(uri), 0) : importZip(uri);
+                msg = got ? "The game's files were imported" : "Extreme Assault was not found there (a folder with DATA and DATA.SFX in it).";
+            } catch (Exception e) { msg = e.toString(); }
             final String m = msg;
             runOnUiThread(() -> {
-                if (isDestroyed()) return;
-                pd.dismiss();
-                build();
-                toast(m);
+                importing = false;
+                if (isFinishing()) return;
+                ui.changed();
+                ui.ask("Game files", m, null, null);
             });
         }).start();
     }
 
-    /** rel: a name relative to the game's folder. */
-    private static boolean wanted(String rel) {
+    /** rel: a name relative to the game's folder */
+    private static boolean wantedPath(String rel) {
         int cut = rel.indexOf('/');
         return WANTED.contains((cut < 0 ? rel : rel.substring(0, cut)).toLowerCase(Locale.ROOT));
     }
@@ -215,8 +261,7 @@ public class LauncherActivity extends Activity {
         return n.startsWith("/") || n.contains("../") || n.endsWith("..") || n.contains(":") ? null : n;
     }
 
-    /** A zip with the game's folder at any depth: the folder that has DATA/LEVEL01/OBJECT.TYP in it. */
-    private boolean importZip(Uri uri, ProgressDialog pd) throws IOException {
+    private boolean importZip(Uri uri) throws IOException {
         String root = null, tail = "data/level01/object.typ";
         try (ZipInputStream z = new ZipInputStream(new BufferedInputStream(getContentResolver().openInputStream(uri), 1 << 17))) {
             for (ZipEntry e; root == null && (e = z.getNextEntry()) != null; ) {
@@ -228,10 +273,10 @@ public class LauncherActivity extends Activity {
         try (ZipInputStream z = new ZipInputStream(new BufferedInputStream(getContentResolver().openInputStream(uri), 1 << 17))) {
             for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
                 String n = safeName(e);
-                if (n == null || e.isDirectory() || n.endsWith("/") || !n.startsWith(root) || !wanted(n.substring(root.length()))) continue;
+                if (n == null || e.isDirectory() || n.endsWith("/") || !n.startsWith(root) || !wantedPath(n.substring(root.length()))) continue;
                 File f = new File(dataDir(this), n.substring(root.length()));
                 f.getParentFile().mkdirs();
-                write(z, f, pd);
+                copy(z, f);
             }
         }
         return true;
@@ -242,11 +287,6 @@ public class LauncherActivity extends Activity {
         try (OutputStream o = new FileOutputStream(f)) {
             for (int k; (k = i.read(buf)) > 0; ) o.write(buf, 0, k);
         }
-    }
-
-    private void write(InputStream i, File f, ProgressDialog pd) throws IOException {
-        runOnUiThread(() -> pd.setMessage(getString(R.string.copying, f.getName())));
-        copy(i, f);
     }
 
     private static final class Doc { String id, name; boolean dir; }
@@ -272,29 +312,27 @@ public class LauncherActivity extends Activity {
         return null;
     }
 
-    private boolean scan(Uri tree, String id, int depth, ProgressDialog pd) throws IOException {
+    private boolean scan(Uri tree, String id, int depth) throws IOException {
         List<Doc> l = list(tree, id);
         Doc data = find(l, "DATA", true), level = data == null ? null : find(list(tree, data.id), "LEVEL01", true);
         if (level != null && find(list(tree, level.id), "OBJECT.TYP", false) != null) {
             List<Doc> w = new ArrayList<>();
-            for (Doc d : l) if (wanted(d.name)) w.add(d);
-            copy(tree, w, dataDir(this), 0, pd);
+            for (Doc d : l) if (WANTED.contains(d.name.toLowerCase(Locale.ROOT))) w.add(d);
+            copyDocs(tree, w, dataDir(this), 0);
             return true;
         }
-        if (depth < 3) for (Doc d : l) if (d.dir && scan(tree, d.id, depth + 1, pd)) return true;
+        if (depth < 3) for (Doc d : l) if (d.dir && scan(tree, d.id, depth + 1)) return true;
         return false;
     }
 
-    private void copy(Uri tree, List<Doc> l, File to, int depth, ProgressDialog pd) throws IOException {
+    private void copyDocs(Uri tree, List<Doc> l, File to, int depth) throws IOException {
         if (!to.isDirectory() && !to.mkdirs()) throw new IOException(to.getPath());
         for (Doc d : l) {
             File f = new File(to, d.name);
             if (d.dir) {
-                if (depth < 6) copy(tree, list(tree, d.id), f, depth + 1, pd);
+                if (depth < 6) copyDocs(tree, list(tree, d.id), f, depth + 1);
             } else {
-                try (InputStream i = getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, d.id))) {
-                    write(i, f, pd);
-                }
+                try (InputStream i = getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, d.id))) { copy(i, f); }
             }
         }
     }

@@ -337,9 +337,10 @@ void Renderer::uploadSprites(const SpriteLib& sp) {
     gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, GLint(gl::CLAMP_TO_EDGE));
 }
 
-int Renderer::uploadFont(const uint8_t* rgba, int w, int h) {
+int Renderer::uploadFont(const uint8_t* rgba, int w, int h, int replace) {
     GLuint t = 0;
-    gl::GenTextures(1, &t);
+    const bool reuse = replace >= 0 && size_t(replace) < fontTex_.size();
+    if (reuse) t = fontTex_[size_t(replace)]; else gl::GenTextures(1, &t);
     gl::BindTexture(gl::TEXTURE_2D, t);
     gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
     gl::TexImage2D(gl::TEXTURE_2D, 0, GLint(gl::RGBA8), w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba);
@@ -347,6 +348,11 @@ int Renderer::uploadFont(const uint8_t* rgba, int w, int h) {
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, GLint(gl::NEAREST));
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, GLint(gl::CLAMP_TO_EDGE));
     gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, GLint(gl::CLAMP_TO_EDGE));
+    if (reuse) {   // the port's own texts (osd.cpp): smooth, they are drawn at their own size
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, GLint(gl::LINEAR));
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, GLint(gl::LINEAR));
+        return replace;
+    }
     fontTex_.push_back(t);
     return int(fontTex_.size()) - 1;
 }

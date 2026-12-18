@@ -16,6 +16,10 @@ float axis(StickFn f);                       // -1..1, positive = forward, turn 
 bool held(Control c);
 bool pressed(Control c, const SDL_Event& e); // the button went down in this event
 void rumble(float strength, int ms);         // the phone's own vibrator
+// The drop-down menu of the activity (PlayMenu.java) changes settings while the game stands: "menu" 1 / 0 opens / closes it,
+// the others are the keys of OPENASSAULT.CFG (FPS, MUSICVOLUME, VIEWDISTANCE, ENH_WATER ...). Taken one by one by the game loop.
+bool nextSetting(std::string& key, int& value);
+bool menuOpen();
 }
 
 } // namespace xa

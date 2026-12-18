@@ -31,7 +31,7 @@ public:
         float x0, y0, x1, y1; uint8_t rgba[4];
         int font = -1; float u0 = 0, v0 = 0, u1 = 0, v1 = 0;                  // optional font texture
     };
-    int uploadFont(const uint8_t* rgba, int w, int h);                     // returns font texture index
+    int uploadFont(const uint8_t* rgba, int w, int h, int replace = -1);   // returns font texture index; replace: reuse that index (osd.cpp)
     bool init(std::string& err);
     Renderer() = default;
     Renderer(const Renderer&) = delete;

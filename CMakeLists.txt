@@ -51,8 +51,9 @@ else()
   set(XA_SDL SDL2::SDL2)
 endif()
 
-add_executable(openassault
+add_executable(openassault WIN32
   src/main.cpp
+  src/ui/osd.cpp
   src/render/glapi.cpp
   src/render/renderer.cpp
   src/audio/audio.cpp
@@ -70,6 +71,17 @@ if(TARGET SDL2::SDL2main)
   target_link_libraries(openassault PRIVATE SDL2::SDL2main)
 endif()
 target_link_libraries(openassault PRIVATE ${XA_SDL})
+# Windows: the launcher (src/launcher, plain Win32 / GDI in C) is part of openassault.exe: started without arguments it opens
+if(WIN32)
+  target_sources(openassault PRIVATE src/launcher/launcher.c src/launcher/lui.c src/launcher/lang.c)
+  set_source_files_properties(src/launcher/launcher.c src/launcher/lui.c src/launcher/lang.c PROPERTIES COMPILE_DEFINITIONS "LUI_SDL_STATIC;_CRT_SECURE_NO_WARNINGS")
+  target_link_libraries(openassault PRIVATE comdlg32 shell32 ole32 gdi32 user32)
+  # the icon is made from the player's own game (tools/make_icon.py); without it the exe has the plain Windows icon
+  if(EXISTS ${CMAKE_BINARY_DIR}/openassault.ico)
+    file(WRITE ${CMAKE_BINARY_DIR}/openassault_icon.rc "1 ICON \"openassault.ico\"\n")
+    target_sources(openassault PRIVATE ${CMAKE_BINARY_DIR}/openassault_icon.rc)
+  endif()
+endif()
 if(MSVC)
   target_compile_options(xacore PRIVATE /W4)
   target_compile_definitions(xacore PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -78,17 +90,6 @@ else()
 endif()
 if(MINGW)
   target_link_options(openassault PRIVATE -static -static-libgcc -static-libstdc++)
-endif()
-# Windows launcher: play, language, HD textures, translation template and texture export with buttons
-if(WIN32)
-  if(MSVC)
-    add_executable(OpenAssaultLauncher WIN32 tools/launcher/launcher.cpp tools/launcher/launcher.manifest)
-  else()
-    add_executable(OpenAssaultLauncher WIN32 tools/launcher/launcher.cpp tools/launcher/launcher_mingw.rc)
-    target_link_options(OpenAssaultLauncher PRIVATE -municode -static -static-libgcc -static-libstdc++)
-  endif()
-  target_compile_definitions(OpenAssaultLauncher PRIVATE UNICODE _UNICODE)
-  target_link_libraries(OpenAssaultLauncher PRIVATE comctl32 shell32)
 endif()
 add_executable(xa_check tools/xa_check.cpp)
 target_link_libraries(xa_check PRIVATE xacore)

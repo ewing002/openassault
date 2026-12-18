@@ -324,14 +324,15 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - `lang/<KÓD>/` (a repóban; telepítéskor `<játék>\openassault\lang`, a zipben `OpenAssault/lang`): az eredeti
   `[n]{szöveg}` táblák fordításai az eredeti útvonalon (`DATA\MENU\TEXT\GFX.CHR`, `DATA\GLOBAL\TEXT\INGAME.CHR`,
   `DATA\LEVELnn\MISSIONS\MISSION.CHR`), UTF-8-ban. A meglévő azonosítók felülírják az eredetit, a hiányzók angolok maradnak.
-  A port saját szövegei: `lang/<KÓD>/PORT.TXT` („angol = fordítás”, `@name = ` a menüben látszó név).
+  A port saját szövegei 2026-12-18 óta: `lang/game/<kód>.txt` („angol => fordítás”, `language => Név`; a régi `PORT.TXT`-t még
+  olvassa). A launcher szövegei: `lang/<kód>.txt`. Alapból a rendszer nyelve, ha van hozzá fordítás (`LANGUAGE=` üres), különben angol.
 - `src/core/lang.*`: keresi a `lang` mappát (exe mappája, szülője, nagyszülője), `overlay` (TextDB::load hívja),
-  `tr` (port-szövegek), `toFont` (UTF-8 → betűkód). Alapból angol (2026-12-17 óta; `OPENASSAULT.CFG LANGUAGE=HU` magyar), a menüben
+  `tr` (port-szövegek), `toFont` (UTF-8 → betűkód). Alapból a rendszer nyelve (2026-12-18 óta; `OPENASSAULT.CFG LANGUAGE=HU` magyar), a menüben
   Beállítások → Nyelv váltja (a menü szövegei azonnal), `XA_LANG=EN` tesztre. Az EN az eredeti szöveg változatlanul.
 - Betűk: a CP850-es betűkészletekből hiányzó É Á Ó Ő Ű ő ű betöltéskor készül (`Font::addHungarian`: a sima betű +
   az ó ékezete, duplán a hosszúaknál) a szabad 0x91 0x92 0x98 0x9b 0x9c 0x9d 0x9e cellákba.
 - `py tools\langcheck.py HU`: lefordítatlan azonosítók, ismeretlen betűk, 128 karakternél hosszabb futószövegek,
-  valamint a PORT.TXT kulcsai a `lang::portStrings()` listájához mérve. **Új `lang::tr()` szöveget ebbe a listába is fel kell venni.**
+  valamint a `lang/game/<kód>.txt` (régen PORT.TXT) kulcsai a `lang::portStrings()` listájához mérve. **Új `lang::tr()` szöveget ebbe a listába is fel kell venni.**
 - Új nyelv sablonja: `openassault.exe --export-lang DE` → `lang\DE\` az eredeti angol táblákkal (a felhasználó
   játékadataiból, CP850 → UTF-8, változatlan elrendezéssel) és egy „angol = angol” PORT.TXT-vel; meglévő mappát
   nem ír felül. Az eredeti szöveget a repó és a zip nem tartalmazza. Fordítói leírás: `lang/README.TXT` (angolul).
@@ -339,26 +340,34 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
 - A beszéd (SPEAK_E) angol marad; a grafikába égetett feliratok (pl. a HUD „SCORE”) sem fordíthatók.
 - A Y/Z mellett az I is „igen” a kérdéseknél.
 
-## Indító (OpenAssaultLauncher.exe, csak Windows)
-- `tools/launcher/launcher.cpp`: tiszta Win32 (comctl32 v6 manifesttel, DPI-tudatos), az openassault.exe mellett fut.
-  Funkciók: Játék indítása, Nyelv (a `lang` mappák + `@name`), HD textúrák és Teljes képernyő. Ezeket az
-  `<exe>\SAVEGAME\OPENASSAULT.CFG` LANGUAGE / HDTEXTURES / FULLSCREEN kulcsába írja, a többi sort meghagyja.
-  Fordítás készítése (`--export-lang`), Textúrák kinyerése (`--extract <lang szülője>\textures`), mappák és útmutató
-  megnyitása. Az openassault.exe-t rejtve, `XA_NOBOX=1`-gyel futtatja, és a kilépési kódból ír saját üzenetet.
-- Automatikus indítás (a felhasználó minden launcherre érvényes szabálya): ha nincs egér- vagy billentyűbevitel, a
-  beállított idő után magától indítja a játékot (Ki/3/5/10/15/20/30/60 mp, alapból 10; `SAVEGAME\LAUNCHER.CFG`
-  `AUTOSTART=N`). A visszaszámlálás a Játék gombon látszik. 100 ms-os időzítő, 1 mp türelmi idő, utána a 4 px-nél
-  nagyobb egérmozgás, a lenyomott gomb vagy bármely beállítás megérintése leállítja. Az ablak középen nyílik és előtérbe
-  kerül. `OA_LAUNCHER_TEST=1` kikapcsolja a bevitel figyelését (UI-teszthez; a 123-as azonosító az időválasztó).
-- `GAMEDIR=` a `LAUNCHER.CFG`-ben: ha az exe fölött nincs DATA (pl. `D:\ai\compiled\Extreme Assault`), a launcher
-  innen veszi a játék mappáját, és `--game`-mel indítja a játékot. A `deploy.py` a `compiled` mappát is frissíti
-  (exe, launcher, xa_check, lang), és beírja a `GAMEDIR`-t.
-- A szövegei angolok, és a játékéval együtt fordíthatók: `lang/<KÓD>/PORT.TXT`. A listájuk a `lang::portStrings()`
-  végén van; új szövegnél ide is fel kell venni.
-- A `deploy.py` a build mappából a launchert is kirakja az exe mellé és a zipbe.
-- UI-teszt: indítás, `PrintWindow` képernyőkép, `BM_CLICK` a gombokra. A vezérlő-azonosítók: 100 Play, 101 Lang,
-  102 HD, 103 Full, 104 Code, 105 MakeLang, 106 LangFolder, 107 Guide, 108 Extract, 109 HdFolder. Vigyázz: a
-  mappanyitó gombok Explorert nyitnak a felhasználó képernyőjén.
+## Launcher (2026-12-18, a felhasználó portszabályai szerint, a Walker launchere alapján)
+- PC: az `openassault.exe` argumentum nélkül (vagy `--launcher`) a launchert nyitja; a Play `--play --game <játék>`-kal indítja
+  újra. Bármely más kapcsoló (tesztek) a launcher nélkül indít. Az exe WIN32 alrendszerű; a konzolkimenet csövön megy (tesztek),
+  konzolból indítva a szülő konzoljára. A külön `OpenAssaultLauncher.exe` megszűnt (a deploy törli a régit).
+- Kód: `src/launcher/lui.c/.h`, `lang.c/.h` a Walkerből másolva (`D:\ai\workdir\walker-amiga\src`); egy eltérés: `LUI_SDL_STATIC`
+  (az SDL az exébe van linkelve, nincs SDL2.dll). `src/launcher/launcher.c`: az OpenAssault oldalai (Képernyő, Hang, Billentyűk
+  és egér, Kontroller, Játék, Bővített, Nyelv, Játékfájlok), Eredeti, import (mappa / ZIP a Windows tar.exe-jével), textúra-kimentés,
+  benchmark, hozzáigazítás, nyelv hozzáadása. Verzió: `VERSION` itt és `VER`/`VC` az `android/tools/build.py`-ban, együtt emelni.
+  A „Bővített” oldal a felhasználó kérésére külön oldal (a szabály 7 oldalt sorol, ez a 8.).
+- Beállítások: a játék saját `SAVEGAME\OPENASSAULT.CFG`-je, `[openassault]` szakasszal (a launcher Windows ini-függvényekkel írja;
+  egy régi, szakasz nélküli fájl elejére a launcher beírja). A játék a kulcsokat nagybetűsítve olvassa, és mentéskor a nem saját
+  sorait (AUTOSTART, TARGETFPS, TOUCH_* ...) a fájl akkori állapotából megtartja (`saveSettings`). `KEYN<n>` / `PADN<n>`: a billentyűk
+  és kontrollergombok nevei (SDL-nevek, „Mouse Left”), ezek nyernek a `KEY<n>` / `PAD<n>` felett; PADN-ből csak az első gomb él.
+- Képek és ikon: `py tools\launcher_art.py <exe> <játék> <kimenet> [--android <res>]` a játék saját címképéből (TITEL.DAT) és egy
+  repülésből: `launcher\scene.bmp`, `launcher\logo.bmp`, `openassault.ico` (a build mappába téve a CMake befordítja, id 1). Nem a
+  `data\` mappába: Windowson az a játék DATA mappája. Repóba és kiadásba nem kerülnek (a játék grafikája).
+- Új kapcsolók: `--benchmark [--bench-secs N] [--preset N]` (L1, rögzített kör, vsync nélkül, `benchmark.txt`; `XA_BENCHOUT=f`
+  csak a két számot írja), `--tune FPS` (a `kTune` lépései külön folyamatban, `tune.txt`), `XA_HIDDEN=1` rejtett ablak,
+  `XA_DUMPOUT` (az `XA_DUMPDAT` kimenete), `XA_LANGDIR` (Android). F11 = teljes képernyő, Ctrl+F11 / F10 = FPS, Shift+F11 = a
+  képkocka-felvevő (korábban F11). FPS és üzenetek valódi betűvel: `src/ui/osd.*` (Windows: Segoe UI GDI-vel, Android: Roboto
+  a `GameActivity.renderText`-tel), `Renderer::uploadFont(..., replace)`.
+- Tesztek: `OA_LAUNCHER_TEST=1` (a bevitel nem állítja le a visszaszámlálást, nincs üzenetablak), `OA_LAUNCHER_TEST_SHOT=<oldal>:<f.bmp>`
+  (ablak nélkül kép egy oldalról), `openassault.exe --launcher --template | --game-template f | --import-texts f | --import <mappa|zip>`.
+- Android: `android/app/java/org/portui/` a Walkerből (két eltérés: `PortLauncher.settingsFile()`, az `Ini` kis-nagybetű-független
+  kulcsai). `LauncherActivity` (PortLauncher), `PlayMenu` (a jobb felső gomb vagy a kontroller Guide gombja; a játék áll alatta,
+  `touch::nextSetting` / `menuOpen`), `TouchPad` (áthelyezés / átméretezés, `TOUCH_<név>=x,y,méret`, TOUCHSHOW / TOUCHALPHA, kontrollernél
+  automatikusan eltűnik). A hozzáigazítás Androidon a launcherből egymás után indított rövid benchmarkok sora.
+- Leírás: `docs/manual.html` (magyar + angol, egy fájl); a deploy az exe mellé, a build az APK-ba teszi.
 
 ## HD textúracsomag
 `tools/hdtex/`: `dump.cpp` kiírja a pályák egyedi lapjait (1045 lap, 756 egyedi), `esr.py` a
@@ -402,7 +411,7 @@ ne írd felül), és utána töröld őket.
 
 - Player shots (Dec 2026): the crosshair is projected from heli.pos + aim*180, the guns sit 1.6 below the centre; parallel shots ran under the crosshair. They now converge on the crosshair point (180 units) unless a target is locked. The original (RE 0x693c6: straight ahead) was not re-checked; revert in main.cpp (toCross) if it feels wrong.
 
-- F11 frame recorder (Dec 2026): the next 120 frames (every frame, at most 1280 wide, BMP) go to <exe>\screenshots\rec_<n>\f<nnn>_L<level>M<mission>_x_y_z_yaw.bmp (about 2 MB each, ~230 MB). For flicker. XA_AUTOREC=1 records at once (tests). F12 names: openassault_<n>_L<level>M<mission>_x_y_z_yaw_pitch_roll.bmp.
+- Shift+F11 frame recorder (Dec 2026; plain F11 until 2026-12-18): the next 120 frames (every frame, at most 1280 wide, BMP) go to <exe>\screenshots\rec_<n>\f<nnn>_L<level>M<mission>_x_y_z_yaw.bmp (about 2 MB each, ~230 MB). For flicker. XA_AUTOREC=1 records at once (tests). F12 names: openassault_<n>_L<level>M<mission>_x_y_z_yaw_pitch_roll.bmp.
 
 - Turret drawing (Dec 2026, the user: the L2 M9 ship guns shot at him without facing him). The gun models point along -y
   at part angle 0 (measured on all six levels: rohr pivot -> austritt muzzles, rest yaw pi; Rz(turm) turns like the world

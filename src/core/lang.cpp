@@ -1,6 +1,7 @@
 #include "lang.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -14,6 +15,7 @@ namespace {
 std::string g_code = "EN";
 fs::path g_root;                                  // the lang folder
 std::map<std::string, std::string> g_port;        // English -> font-coded translation
+std::map<std::string, std::string> g_portUtf;     // English -> translation (UTF-8)
 
 std::string readFile(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
@@ -59,25 +61,52 @@ fs::path findCaseless(const fs::path& dir, const std::string& rel) {
     return cur;
 }
 
-void loadPort() {
-    g_port.clear();
-    fs::path d = langDir(g_code);
-    if (d.empty()) return;
-    std::istringstream in(readFile(d / "PORT.TXT"));
+std::string lowerAscii(std::string s) { for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c))); return s; }
+
+// The port's own texts: lang/game/<code>.txt ("English => translation", "language => <name>"; shared with the launcher's lang.c),
+// or the older lang/<CODE>/PORT.TXT ("English = translation", "@name = <name>").
+fs::path gameFile(const std::string& code) {
+    if (g_root.empty()) return {};
+    std::error_code ec;
+    fs::path f = g_root / "game" / (lowerAscii(code) + ".txt");
+    return fs::is_regular_file(f, ec) ? f : fs::path();
+}
+
+// key -> value of the language's port text file; "@name" is the language's own name
+std::map<std::string, std::string> readPort(const std::string& code) {
+    std::map<std::string, std::string> m;
+    fs::path f = gameFile(code);
+    bool arrow = !f.empty();
+    if (!arrow) { fs::path d = langDir(code); if (d.empty()) return m; f = d / "PORT.TXT"; }
+    std::istringstream in(readFile(f));
     std::string line;
     while (std::getline(in, line)) {
         line = trim(line);
         if (line.empty() || line[0] == '#') continue;
-        size_t eq = line.find(" = ");
+        size_t eq = line.find(arrow ? "=>" : " = ");
         if (eq == std::string::npos) continue;
-        g_port[trim(line.substr(0, eq))] = toFont(trim(line.substr(eq + 3)));
+        std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + (arrow ? 2 : 3)));
+        if (v.empty()) continue;                    // not translated: stays English
+        if (arrow && k == "language") k = "@name";
+        m[k] = v;
     }
+    return m;
+}
+
+void loadPort() {
+    g_port.clear(); g_portUtf.clear();
+    if (g_code == "EN") return;
+    for (auto& [k, v] : readPort(g_code)) { g_port[k] = toFont(v); g_portUtf[k] = v; }
 }
 } // namespace
 
 void init(const std::string& exeDir) {
     g_root.clear();
     fs::path base(exeDir);
+    if (const char* d = std::getenv("XA_LANGDIR")) {             // Android: the launcher keeps lang in the app's own folder
+        std::error_code ec;
+        if (fs::is_directory(d, ec)) { g_root = d; loadPort(); return; }
+    }
     for (fs::path p : {base / "lang", base.parent_path() / "lang", base.parent_path().parent_path() / "lang"}) {
         std::error_code ec;
         if (fs::is_directory(p, ec)) { g_root = p; break; }
@@ -87,7 +116,7 @@ void init(const std::string& exeDir) {
 
 void set(const std::string& code) {
     g_code = code.empty() ? "EN" : upperAscii(code);
-    if (g_code != "EN" && langDir(g_code).empty()) g_code = "EN";
+    if (g_code != "EN" && langDir(g_code).empty() && gameFile(g_code).empty()) g_code = "EN";
     loadPort();
 }
 
@@ -98,21 +127,23 @@ std::vector<std::string> available() {
     std::error_code ec;
     if (!g_root.empty())
         for (const auto& e : fs::directory_iterator(g_root, ec))
-            if (e.is_directory() && upperAscii(e.path().filename().string()) != "EN") v.push_back(upperAscii(e.path().filename().string()));
+            if (e.is_directory() && upperAscii(e.path().filename().string()) != "EN" && lowerAscii(e.path().filename().string()) != "game")
+                v.push_back(upperAscii(e.path().filename().string()));
+    if (!g_root.empty())
+        for (const auto& e : fs::directory_iterator(g_root / "game", ec))
+            if (e.path().extension() == ".txt") {
+                std::string c = upperAscii(e.path().stem().string());
+                if (c != "EN" && std::find(v.begin(), v.end(), c) == v.end()) v.push_back(c);
+            }
     std::sort(v.begin() + 1, v.end());
     return v;
 }
 
 std::string displayName(const std::string& code) {
     if (upperAscii(code) == "EN") return "English";
-    fs::path d = langDir(code);
-    std::istringstream in(readFile(d / "PORT.TXT"));
-    std::string line;
-    while (std::getline(in, line)) {
-        line = trim(line);
-        if (line.rfind("@name = ", 0) == 0) return toFont(trim(line.substr(8)));
-    }
-    return code;
+    auto m = readPort(code);
+    auto it = m.find("@name");
+    return it != m.end() ? toFont(it->second) : code;
 }
 
 std::string nextLanguage(const std::string& code) {
@@ -134,6 +165,11 @@ void overlay(const std::string& relPath, std::vector<std::pair<int, std::string>
         auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& e) { return e.first == id; });
         if (it != entries.end()) it->second = text; else entries.push_back({id, text});
     }
+}
+
+std::string trUtf8(const std::string& english) {
+    auto it = g_portUtf.find(english);
+    return it != g_portUtf.end() ? it->second : english;
 }
 
 const std::string& tr(const std::string& english) {
@@ -180,17 +216,8 @@ const std::vector<std::string>& portStrings() {
         "Stick forward/back", "Stick turn", "Stick drift", "Stick height", "Stick height enabled", "Controller setup",
         "LEFT X", "LEFT Y", "RIGHT X", "RIGHT Y", "LEFT X INV", "LEFT Y INV", "RIGHT X INV", "RIGHT Y INV",
         "DPAD UP", "DPAD DOWN", "DPAD LEFT", "DPAD RIGHT",
-        // OpenAssaultLauncher.exe (tools/launcher; also uses Language, HD textures, Fullscreen)
-        "Play", "Settings", "Auto start", "Cheats", "Cheat menu in the game", "Infinite health", "Infinite ammo (all weapons)", "Off", "Translation", "Textures", "Language code", "Create translation",
-        "Open translations folder", "Translation guide", "Export textures", "Open HDTEX folder",
-        "Makes a copy of the original English texts for a new language; translate the files in it.",
-        "Exports the game's textures as PNG pictures. Edit or upscale them and put them into the HDTEX folder under the same name: they are used when HD textures are on.",
-        "openassault.exe is not next to the launcher.", "openassault.exe could not be started.",
-        "Type a code of 2-8 letters for the new language, e.g. DE (EN is the original).",
-        "This language already exists; its folder opens now.", "The translation could not be created:",
-        "The original texts are copied. Translate the files in the folder that opens now (see the translation guide), then choose the language here.",
-        "The translation guide (README.TXT in the lang folder) is missing.", "The textures could not be exported:",
-        "The textures are exported (INDEX.TXT lists which level uses them). Put your edited copies into the HDTEX folder under the same name."};
+        // in-game messages (FPS, ...)
+        "Show FPS", "FPS on", "FPS off", "average", "slowest 1%", "Benchmark", "Fullscreen on", "Fullscreen off"};
     return v;
 }
 
@@ -248,19 +275,19 @@ bool exportTemplate(const std::string& codeIn, const std::string& exeDir,
         f << cp850ToUtf8(text);
         if (f) written++;
     }
-    fs::create_directories(dir, ec);
-    std::ofstream port(dir / "PORT.TXT", std::ios::binary);
-    const char nl = '\n';
-    port << "# OpenAssault - the port's own texts (UTF-8). Format: English text = translation" << nl
-         << "# Translate only the right side. Lines starting with # are comments." << nl
-         << "# @name is the language name shown in Options > Language." << nl
-         << "# The DATA folder holds the original game texts: translate the text inside each [n]{...}, keep the" << nl
-         << "# numbers and braces. Entries you delete stay English. Lines starting with ; are comments." << nl
-         << "@name = " << c << nl << nl;
-    for (const auto& s : portStrings()) port << s << " = " << s << nl;
-    if (!port) { message = "Could not write " + (dir / "PORT.TXT").string(); return false; }
+    // the port's own texts: lang/game/<code>.txt, the launcher's format (only when it is not there yet)
+    fs::path game = root / "game" / (lowerAscii(c) + ".txt");
+    if (!fs::exists(game, ec)) {
+        fs::create_directories(root / "game", ec);
+        std::ofstream port(game, std::ios::binary);
+        const char nl = '\n';
+        port << "# texts: game" << nl << "# Write the translations after the arrows, save it as UTF-8. A line without a translation stays English." << nl
+             << "# The original game's own texts are the numbered tables in lang/" << c << "/DATA: translate the text inside each [n]{...}." << nl
+             << "language => " << c << nl << nl;
+        for (const auto& t : portStrings()) port << t << " => " << nl;
+    }
     message = "Translation template written to " + dir.string() + " (" + std::to_string(written) +
-              " text tables + PORT.TXT). Translate the texts, then choose the language in Options > Language.";
+              " text tables) and " + game.string() + ". Translate the texts, then choose the language in Options > Language.";
     return written > 0;
 }
 
@@ -290,3 +317,11 @@ void parseTable(const std::string& t, std::vector<std::pair<int, std::string>>& 
 }
 
 } // namespace xa::lang
+
+// the launcher (src/launcher/launcher.c) writes these into the game's text template
+extern "C" const char* const* oa_game_texts(int* n) {
+    static std::vector<const char*> v;
+    if (v.empty()) for (const auto& t : xa::lang::portStrings()) v.push_back(t.c_str());
+    *n = int(v.size());
+    return v.data();
+}
