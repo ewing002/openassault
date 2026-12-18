@@ -46,5 +46,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     man = os.path.join(here, "docs", "manual.html")
     if os.path.exists(man):
         z.write(man, "OpenAssault/manual.html")
+    for n in ("scene.bmp", "logo.bmp"):                 # our own drawings (tools/make_art.py), nothing from the game
+        z.write(os.path.join(here, "art", "launcher", n), "OpenAssault/launcher/" + n)
     z.writestr("OpenAssault/README.txt", INSTALL)
 print("packaged", out)

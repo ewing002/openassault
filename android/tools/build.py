@@ -18,7 +18,7 @@ os.environ['JAVA_HOME'] = JDK
 os.environ['PATH'] = os.path.join(JDK, 'bin') + os.pathsep + os.environ['PATH']
 
 VER, VC = '1.6.0', 2          # the version: the same as VERSION in src/launcher/launcher.c
-ART = os.environ.get('OA_ART', 'D:/ai/workdir/openassault/art')   # tools/launcher_art.py: pictures and icon from the player's own game
+ART = os.environ.get('OA_ART', SRC + '/art')   # tools/make_art.py: our own drawn pictures and icons (none from the game)
 PCEXE = SRC + '/build/openassault.exe'
 GAME = os.path.dirname(SRC)
 
@@ -80,11 +80,9 @@ def package():
              '<item name="android:windowBackground">@android:color/black</item>%s</style></resources>')
     write(res + '/values/styles.xml', style % '')
     write(res + '/values-v28/styles.xml', style % '<item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>')
-    # the icon from the title picture of the player's own game (not in the repository); a drawn one without it
-    if not os.path.isdir(ART + '/res') and os.path.exists(PCEXE) and os.path.isdir(GAME + '/DATA'):
-        run(sys.executable, SRC + '/tools/launcher_art.py', PCEXE, GAME, ART, '--android', ART + '/res')
-    if os.path.isdir(ART + '/res'):
-        shutil.copytree(ART + '/res', res, dirs_exist_ok=True)
+    # the icons drawn by tools/make_art.py (in the repository); a plain one without them
+    if os.path.isdir(ART + '/android/res'):
+        shutil.copytree(ART + '/android/res', res, dirs_exist_ok=True)
     else:
         icon(res + '/mipmap-xxhdpi/ic_launcher.png')
     run(BT + '/aapt2.exe', 'compile', '--dir', res, '-o', w + '/res.zip')

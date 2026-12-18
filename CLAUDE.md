@@ -353,9 +353,10 @@ módban a hang nélküli szöveg látszik); billentyű-átkiosztás; teljes kép
   egy régi, szakasz nélküli fájl elejére a launcher beírja). A játék a kulcsokat nagybetűsítve olvassa, és mentéskor a nem saját
   sorait (AUTOSTART, TARGETFPS, TOUCH_* ...) a fájl akkori állapotából megtartja (`saveSettings`). `KEYN<n>` / `PADN<n>`: a billentyűk
   és kontrollergombok nevei (SDL-nevek, „Mouse Left”), ezek nyernek a `KEY<n>` / `PAD<n>` felett; PADN-ből csak az első gomb él.
-- Képek és ikon: `py tools\launcher_art.py <exe> <játék> <kimenet> [--android <res>]` a játék saját címképéből (TITEL.DAT) és egy
-  repülésből: `launcher\scene.bmp`, `launcher\logo.bmp`, `openassault.ico` (a build mappába téve a CMake befordítja, id 1). Nem a
-  `data\` mappába: Windowson az a játék DATA mappája. Repóba és kiadásba nem kerülnek (a játék grafikája).
+- Képek és ikon (2026-12-18 óta saját rajz, a felhasználó szabálya: semmi nem készülhet az eredeti képeiből): `py tools\make_art.py`
+  kódból rajzolja az `art\` mappába (`launcher\scene.bmp`, `launcher\logo.bmp`, `openassault.ico`, `android\res\mipmap-*`); ezek a
+  repóban vannak és a kiadásba is mennek. A CMake az `art\openassault.ico`-t fordítja be (id 1). A képek az exe mellett a `launcher\`
+  mappában vannak, nem a `data\`-ban: Windowson az a játék DATA mappája. A régi `launcher_art.py` (a játék címképéből) törölve.
 - Új kapcsolók: `--benchmark [--bench-secs N] [--preset N]` (L1, rögzített kör, vsync nélkül, `benchmark.txt`; `XA_BENCHOUT=f`
   csak a két számot írja), `--tune FPS` (a `kTune` lépései külön folyamatban, `tune.txt`), `XA_HIDDEN=1` rejtett ablak,
   `XA_DUMPOUT` (az `XA_DUMPDAT` kimenete), `XA_LANGDIR` (Android). F11 = teljes képernyő, Ctrl+F11 / F10 = FPS, Shift+F11 = a

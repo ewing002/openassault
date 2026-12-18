@@ -2,8 +2,8 @@
 
 usage: py tools/deploy.py <path\\to\\openassault.exe> [game root, default: the folder above openassault-src]
 Copies the exe (the launcher is part of it since 1.6) to <root>\\openassault\\ and <root>\\openassault\\bin\\, with the
-translations (lang\\), the manual (docs\\manual.html) and the launcher's pictures made from the player's game (<build>\\launcher\\,
-tools/launcher_art.py), and replaces the exe, lang and manual inside <root>\\OpenAssault.zip. The common start folder
+translations (lang\\), the manual (docs\\manual.html) and the launcher's pictures (art\\launcher\\, our own drawings made by
+tools/make_art.py), and replaces the exe, lang, manual and pictures inside <root>\\OpenAssault.zip. The common start folder
 D:\\ai\\compiled\\Extreme Assault gets the same plus xa_check.exe and the Android APK; there SAVEGAME\\LAUNCHER.CFG GAMEDIR=
 points the launcher at <root>, because the data is not above that folder.
 A running exe cannot be replaced: then it is written as openassault.new.exe (the next deploy, or the player, renames it).
@@ -48,7 +48,7 @@ def put_extras(d):
         shutil.copytree(langsrc, os.path.join(d, "lang"), dirs_exist_ok=True)
     if os.path.exists(manual):
         shutil.copy2(manual, d)
-    pics = os.path.join(build, "launcher")              # not "data": on Windows that is the game's DATA folder
+    pics = os.path.join(here, "art", "launcher")        # not "data": on Windows that is the game's DATA folder
     if os.path.isdir(pics):
         os.makedirs(os.path.join(d, "launcher"), exist_ok=True)
         for n in ("scene.bmp", "logo.bmp"):
@@ -63,7 +63,8 @@ put_extras(os.path.join(root, "openassault", "bin"))
 src = os.path.join(root, "OpenAssault.zip")
 if os.path.exists(src):
     tmp = src + ".new"
-    drop = {"OpenAssault/openassault.exe", "OpenAssault/OpenAssaultLauncher.exe", "OpenAssault/manual.html"}
+    drop = {"OpenAssault/openassault.exe", "OpenAssault/OpenAssaultLauncher.exe", "OpenAssault/manual.html",
+            "OpenAssault/launcher/scene.bmp", "OpenAssault/launcher/logo.bmp"}
     with zipfile.ZipFile(src) as a, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as b:
         for i in a.infolist():
             if i.filename.startswith("OpenAssault/lang/") or i.filename in drop:
@@ -72,6 +73,8 @@ if os.path.exists(src):
         b.writestr("OpenAssault/openassault.exe", data)
         if os.path.exists(manual):
             b.write(manual, "OpenAssault/manual.html")
+        for n in ("scene.bmp", "logo.bmp"):
+            b.write(os.path.join(here, "art", "launcher", n), "OpenAssault/launcher/" + n)
         for base, _, files in os.walk(langsrc):
             for f in files:
                 p = os.path.join(base, f)
